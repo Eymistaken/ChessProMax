@@ -1,0 +1,901 @@
+import { Chess } from 'chess.js';
+import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
+import { createAnalyzer } from './analysis/index.ts';
+import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove } from './core/game.ts';
+import { settings, type Settings } from './core/settings.ts';
+import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
+import { t, colorName } from './core/i18n.ts';
+import { audio } from './audio/audio.ts';
+import { Stage, type QualityLevel } from './render/stage.ts';
+import { BoardView } from './render/board.ts';
+import { BoardInput } from './render/input.ts';
+import { Fx } from './fx/kit.ts';
+import { Director } from './fx/director.ts';
+import { verdictIsBig } from './fx/sequences.ts';
+import { clock } from './fx/tween.ts';
+import { C } from './fx/palette.ts';
+import { Hud } from './ui/hud.ts';
+import { Menu, openCredits } from './ui/menu.ts';
+import { Review } from './ui/gameover.ts';
+import { openSettings } from './ui/settingsPanel.ts';
+import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
+import { h, icon } from './ui/dom.ts';
+import { ATTRACT_GAMES } from './core/famous.ts';
+
+type Mode = 'boot' | 'menu' | 'game' | 'replay';
+
+const SAVE_KEY = 'current-game';
+
+export class App {
+  stage = new Stage();
+  board!: BoardView;
+  fx!: Fx;
+  director!: Director;
+  input!: BoardInput;
+  hud!: Hud;
+  menu!: Menu;
+  review!: Review;
+  skipPill!: SkipPill;
+  analyzer!: Analyzer;
+  game: Game | null = null;
+  mode: Mode = 'boot';
+
+  private queue: Promise<void> = Promise.resolve();
+  private moveBusy = 0;
+  private modal = false;
+  private clockHeld = false;
+  private lastPulse = -1;
+  private attractToken = 0;
+  private attractPromise: Promise<void> = Promise.resolve();
+  private replayToken = 0;
+  private saveTick = 0;
+  private fpsSamples: number[] = [];
+  private qualityLevel: QualityLevel = 2;
+  private reelClose: HTMLElement | null = null;
+
+  async boot(): Promise<void> {
+    const s = await settings.load();
+    await audio.init();
+    if (!audio.manifest.pieces.some((p) => p.id === s.pieceSet) && audio.manifest.pieces.length) {
+      settings.update({ pieceSet: audio.manifest.defaultPieces ?? audio.manifest.pieces[0].id });
+    }
+    this.qualityLevel = this.pickQuality(s.quality);
+    const res = this.resolutionFor(this.qualityLevel);
+    this.stage.showEval = s.showEvalBar;
+    await this.stage.init(document.getElementById('stage')!, { resolution: res, quality: this.qualityLevel });
+    this.board = new BoardView(this.stage);
+    this.board.setTheme(s.boardTheme);
+    await this.board.setPieceSet(settings.get().pieceSet);
+    this.fx = new Fx(this.stage, this.board, audio);
+    this.director = new Director(this.fx, this.board);
+    this.director.onBusy = (b, heavy) => this.onDirectorBusy(b, heavy);
+    this.review = new Review({
+      highlights: () => void this.playHighlights(),
+      rematch: () => this.rematch(),
+      home: () => this.showMenu(),
+    });
+    this.skipPill = new SkipPill(() => this.director.skip());
+    this.buildHud();
+    this.menu = new Menu(document.getElementById('screens')!, {
+      resume: () => void this.resumeSaved(),
+      start: (o) => void this.startGame(o.tc, o.names),
+      settings: () => openSettings(),
+      credits: () => openCredits(),
+      quit: () => void this.quit(),
+    });
+    this.input = new BoardInput(this.stage, this.board, {
+      enabled: () => this.inputEnabled(),
+      canPick: (sq) => {
+        const g = this.game;
+        if (!g) return false;
+        const p = g.pieceAt(sq);
+        return !!p && p.color === g.turn;
+      },
+      targets: (sq) => (this.game?.legalMovesFrom(sq) ?? []).map((m) => ({ to: m.to, capture: !!m.captured })),
+      commit: (from, to) => void this.commit(from, to),
+      onPick: () => audio.play('select', { gain: 0.5 }),
+      onIllegal: () => audio.play('illegal', { gain: 0.5 }),
+      onBlockedTap: () => {
+        if (this.director.busy) this.director.skip();
+      },
+    });
+    this.analyzer = createAnalyzer();
+    this.hud.setStatus(t('engineLoading'));
+    this.analyzer.ready
+      .then(() => this.hud.setStatus(''))
+      .catch(() => this.hud.setStatus(t('engineOff')));
+    setTimeout(() => {
+      if (this.analyzer.failed) this.hud.setStatus(t('engineOff'));
+    }, 8000);
+
+    this.applySettings(settings.get(), []);
+    settings.onChange((v, changed) => this.applySettings(v, changed));
+    this.stage.onTick((dt) => this.tick(dt));
+    this.stage.onResize((L) => {
+      this.hud.layout(L);
+      this.fx.reset();
+    });
+    this.hud.layout(this.stage.layout);
+
+    window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void this.autoPause();
+    });
+    window.addEventListener('pagehide', () => this.persistNow());
+    window.addEventListener('beforeunload', () => this.persistNow());
+
+    if (isTauri && settings.get().fullscreen) void setFullscreen(true);
+    document.getElementById('boot')?.classList.add('done');
+    setTimeout(() => document.getElementById('boot')?.remove(), 900);
+
+    const saved = await loadJSON<SavedGame>(SAVE_KEY);
+    if (saved && saved.v === 1 && !saved.result && saved.plies.length > 0) {
+      await this.resumeSaved(saved);
+    } else {
+      this.showMenu();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Settings & quality
+  // ------------------------------------------------------------------
+
+  private pickQuality(q: Settings['quality']): QualityLevel {
+    if (q === 'low') return 0;
+    if (q === 'medium') return 1;
+    if (q === 'high') return 2;
+    const px = window.screen.width * window.screen.height * (window.devicePixelRatio || 1) ** 2;
+    const cores = navigator.hardwareConcurrency || 4;
+    if (cores <= 2) return 0;
+    if (px > 5_000_000 || cores <= 4) return 1;
+    return 2;
+  }
+
+  private resolutionFor(q: QualityLevel): number {
+    const dpr = window.devicePixelRatio || 1;
+    const px = window.innerWidth * window.innerHeight;
+    if (q === 0) return Math.min(dpr, 1) * (px > 3_000_000 ? 0.6 : 0.8);
+    if (q === 1) return Math.min(dpr, 1.25) * (px > 5_000_000 ? 0.75 : 1);
+    return Math.min(dpr, 2);
+  }
+
+  private applyQuality(q: QualityLevel): void {
+    this.qualityLevel = q;
+    this.fx.quality = q;
+    this.stage.quality = q;
+    this.fx.bank.allowHeavy = q >= 1;
+    this.fx.wp.max = q === 0 ? 350 : q === 1 ? 900 : 1800;
+    this.fx.wp.density = q === 0 ? 0.45 : q === 1 ? 0.75 : 1;
+    this.fx.sp.max = this.fx.wp.max;
+    this.fx.sp.density = this.fx.wp.density;
+    this.stage.grain.visible = q >= 1;
+    const res = this.resolutionFor(q);
+    const r = this.stage.app.renderer;
+    if (Math.abs(r.resolution - res) > 0.01) {
+      r.resolution = res;
+      r.resize(window.innerWidth, window.innerHeight, res);
+    }
+  }
+
+  applySettings(s: Settings, changed: (keyof Settings)[]): void {
+    const all = changed.length === 0;
+    const has = (k: keyof Settings) => all || changed.includes(k);
+    document.documentElement.lang = s.lang;
+    this.fx.I = s.fxIntensity;
+    this.fx.F = s.fxFrequency;
+    this.fx.on = { ...s.fx };
+    this.fx.safe = s.photosensitiveSafe;
+    this.fx.captionLang = s.captionLang;
+    this.stage.camera.shakeEnabled = s.fx.shake;
+    this.stage.camera.shakeScale = s.photosensitiveSafe ? 0.4 : 1;
+    audio.setVolumes({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume * (this.mode === 'menu' ? 0.35 : 1), ui: s.uiVolume });
+    this.director.musicOn = s.musicVolume > 0.01;
+    if (has('boardTheme')) this.board.setTheme(s.boardTheme);
+    if (has('coordinates')) {
+      this.board.showCoords = s.coordinates;
+      this.board.drawBoard();
+    }
+    if (has('legalDots')) {
+      this.board.showDots = s.legalDots;
+      this.board.redrawHighlights();
+    }
+    if (!all && has('pieceSet')) void this.board.setPieceSet(s.pieceSet).then(() => this.game && this.hud.updateMaterial(this.game));
+    if (has('showEvalBar') && this.stage.showEval !== s.showEvalBar) {
+      this.stage.showEval = s.showEvalBar;
+      this.stage.relayout(true);
+    }
+    if (has('quality')) this.applyQuality(this.pickQuality(s.quality));
+    if (!all && has('lang')) this.buildHud();
+    if (!all && has('verdicts') && this.game) this.hud.updateMoves(this.game.plies, s.verdicts === 'live');
+  }
+
+  private buildHud(): void {
+    const old = this.hud;
+    this.hud = new Hud(document.getElementById('hud')!, {
+      takeback: () => void this.takeback(),
+      draw: () => void this.offerDraw(),
+      resign: () => void this.resign(),
+      settings: () => {
+        this.modal = true;
+        openSettings(() => (this.modal = false));
+      },
+      menu: () => void this.toMenu(),
+      fullscreen: () => void this.toggleFullscreen(),
+      pause: () => void this.pause(),
+    });
+    if (old) {
+      old.root.remove();
+    }
+    this.hud.layout(this.stage.layout);
+    this.hud.show(this.mode === 'game');
+    if (this.game) this.refreshHud();
+  }
+
+  // ------------------------------------------------------------------
+  // Frame tick
+  // ------------------------------------------------------------------
+
+  private tick(dt: number): void {
+    clock.update(dt);
+    this.fx.update();
+    const g = this.game;
+    if (g && this.mode === 'game') {
+      const now = performance.now();
+      if (g.tick(now)) void this.onGameEnd();
+      this.hud.updateClocks(g, now);
+      if (g.isTimed && !g.isOver && g.isClockRunning() && g.tc) {
+        const ms = g.timeLeft(g.turn, now);
+        const lowLine = Math.min(30_000, Math.max(10_000, g.tc.initialMs * 0.1));
+        if (ms < lowLine) {
+          const sec = Math.floor(ms / 1000);
+          if (sec !== this.lastPulse && !this.director.busy) {
+            this.lastPulse = sec;
+            this.director.lowTimePulse(g.turn, ms);
+          }
+        }
+      }
+      this.saveTick += dt;
+      if (this.saveTick > 3000 && g.isClockRunning()) {
+        this.saveTick = 0;
+        this.persist();
+      }
+    }
+    // Adaptive quality: watch frame times while effects run.
+    if (settings.get().quality === 'auto' && this.director.busy) {
+      this.fpsSamples.push(dt);
+      if (this.fpsSamples.length >= 90) {
+        const avg = this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length;
+        this.fpsSamples = [];
+        if (avg > 26 && this.qualityLevel > 0) {
+          this.applyQuality((this.qualityLevel - 1) as QualityLevel);
+          console.info('[quality] lowered to', this.qualityLevel, 'avg frame', avg.toFixed(1));
+        }
+      }
+    }
+  }
+
+  private inputEnabled(): boolean {
+    const g = this.game;
+    return (
+      this.mode === 'game' &&
+      !!g &&
+      !g.isOver &&
+      !g.isPaused &&
+      !this.director.busy &&
+      this.moveBusy === 0 &&
+      !this.modal
+    );
+  }
+
+  private onDirectorBusy(b: boolean, heavy: boolean): void {
+    this.skipPill.show(b && heavy && this.mode !== 'menu');
+    this.hud.dim(b && heavy);
+    const g = this.game;
+    if (!g || this.mode !== 'game') return;
+    if (b && settings.get().pauseClockDuringFx && !this.clockHeld) {
+      this.clockHeld = true;
+      g.holdClock();
+    } else if (!b && this.clockHeld) {
+      this.clockHeld = false;
+      g.releaseClock();
+    }
+  }
+
+  private enqueue(fn: () => Promise<void>): Promise<void> {
+    const p = this.queue.then(fn).catch((err) => console.error('[queue]', err));
+    this.queue = p;
+    return p;
+  }
+
+  // ------------------------------------------------------------------
+  // Menu / game lifecycle
+  // ------------------------------------------------------------------
+
+  showMenu(): void {
+    this.replayToken++;
+    this.review.close();
+    this.closeReelButton();
+    this.mode = 'menu';
+    this.hud.show(false);
+    this.setLayout('menu');
+    this.fx.reset();
+    this.director.clearBadge();
+    this.applySettings(settings.get(), ['masterVolume']);
+    void loadJSON<SavedGame>(SAVE_KEY).then((saved) => this.menu.show(saved));
+    this.board.setLastMove(null);
+    this.board.setCheck(null);
+    this.input.clearSelection();
+    this.attractPromise = this.runAttract();
+  }
+
+  /** Stop the title-screen attract loop and wait until it let go of the board. */
+  private async stopAttract(): Promise<void> {
+    this.attractToken++;
+    this.director.skip();
+    await this.attractPromise;
+    this.fx.reset();
+    this.setLayout('game');
+  }
+
+  private setLayout(mode: 'game' | 'menu' | 'cinema'): void {
+    if (this.stage.layoutMode === mode) return;
+    this.stage.layoutMode = mode;
+    this.stage.relayout(true);
+  }
+
+  /** Real-time wait that ends early when `alive()` turns false. */
+  private async idle(ms: number, alive: () => boolean): Promise<void> {
+    const end = performance.now() + ms;
+    while (alive() && performance.now() < end) await clock.wait(Math.min(100, end - performance.now()), false);
+  }
+
+  async startGame(tc: TimeControl | null, names: { w: string; b: string }): Promise<void> {
+    this.menu.hide();
+    await this.stopAttract();
+    this.review.close();
+    this.fx.reset();
+    const g = new Game({ tc, names });
+    this.game = g;
+    this.mode = 'game';
+    this.applySettings(settings.get(), ['masterVolume']);
+    this.director.newGame();
+    this.board.setPosition(g.chess.board());
+    this.board.setLastMove(null);
+    this.board.setCheck(null);
+    this.hud.resetEval();
+    this.refreshHud();
+    this.hud.show(true);
+    this.persist();
+    const sub = tc ? `${tc.initialMs / 60000}+${tc.incrementMs / 1000}` : t('untimed');
+    this.moveBusy++;
+    try {
+      await this.director.playIntro({ w: (names.w || t('white')).toUpperCase(), b: (names.b || t('black')).toUpperCase() }, sub.toUpperCase());
+    } finally {
+      this.moveBusy--;
+    }
+    g.setPaused(false);
+    this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+  }
+
+  async resumeSaved(saved?: SavedGame | null): Promise<void> {
+    await this.stopAttract();
+    const data = saved ?? (await loadJSON<SavedGame>(SAVE_KEY));
+    if (!data) {
+      this.showMenu();
+      return;
+    }
+    this.menu.hide();
+    this.fx.reset();
+    const g = Game.restore(data);
+    this.game = g;
+    this.mode = 'game';
+    this.applySettings(settings.get(), ['masterVolume']);
+    this.director.newGame();
+    this.board.setPosition(g.chess.board());
+    const last = g.plies[g.plies.length - 1];
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    this.updateCheck();
+    this.hud.resetEval();
+    this.refreshHud();
+    this.hud.show(true);
+    if (g.isOver) {
+      void this.onGameEnd(true);
+      return;
+    }
+    this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    this.modal = true;
+    await curtain(t('resumeTitle'), `${g.names.w || t('white')} ${t('vs')} ${g.names.b || t('black')} · ${t('moveN', { n: Math.ceil(g.plies.length / 2) })} — ${t('resumeHint')}`, {
+      label: t('home'),
+      onClick: () => {
+        this.modal = false;
+        this.showMenu();
+      },
+    });
+    if (this.mode !== 'game' || this.game !== g) return;
+    this.modal = false;
+    g.setPaused(false);
+    this.director.pickMusic(0.1);
+  }
+
+  private refreshHud(): void {
+    const g = this.game;
+    if (!g) return;
+    this.hud.setNames(g.names);
+    this.hud.updateClocks(g);
+    this.hud.updateMaterial(g);
+    this.hud.updateMoves(g.plies, settings.get().verdicts === 'live' || g.isOver);
+    this.hud.updateTension(g.plies);
+  }
+
+  private persist(): void {
+    if (!this.game || this.mode === 'replay') return;
+    saveJSONSoon(SAVE_KEY, this.game.serialize(), 300);
+  }
+
+  private persistNow(): void {
+    if (!this.game || this.mode === 'replay') return;
+    void saveJSON(SAVE_KEY, this.game.serialize());
+  }
+
+  private updateCheck(): void {
+    const g = this.game;
+    if (!g) return;
+    this.board.setCheck(g.chess.inCheck() ? g.kingSquare(g.turn) : null);
+  }
+
+  // ------------------------------------------------------------------
+  // Moves
+  // ------------------------------------------------------------------
+
+  private async commit(from: string, to: string): Promise<void> {
+    const g = this.game;
+    if (!g || !this.inputEnabled()) return;
+    if (!g.isLegal(from, to)) {
+      audio.play('illegal', { gain: 0.5 });
+      return;
+    }
+    let promotion: PieceType | undefined;
+    if (g.needsPromotion(from, to)) {
+      if (settings.get().autoQueen) promotion = 'q';
+      else {
+        const v = this.board.pieceAt(from);
+        const dest = this.stage.squareCenter(to);
+        const sp = this.stage.worldToScreen(dest.x, dest.y);
+        this.modal = true;
+        const choice = await pickPromotion(g.turn, sp.x, sp.y, this.stage.layout.sq);
+        this.modal = false;
+        if (!choice) {
+          if (v) {
+            const home = this.stage.squareCenter(from);
+            v.position.set(home.x, home.y);
+            v.setLift(0);
+          }
+          return;
+        }
+        promotion = choice;
+      }
+    }
+    await this.applyMove({ from, to, promotion });
+  }
+
+  private dramaCtx(g: Game, color: Color): DramaContext {
+    const opp: Color = color === 'w' ? 'b' : 'w';
+    return {
+      clockMsMover: g.isTimed ? g.timeLeft(color) : undefined,
+      clockMsOpponent: g.isTimed ? g.timeLeft(opp) : undefined,
+      recentScores: g.plies.slice(-9, -1).map((p) => p.drama ?? 0),
+    };
+  }
+
+  private async applyMove(input: MoveInput): Promise<void> {
+    const g = this.game!;
+    const fenBefore = g.fen;
+    const history = g.plies.map((p) => p.uci);
+    const applied = g.move(input);
+    if (!applied) {
+      audio.play('illegal', { gain: 0.5 });
+      this.board.sync(g.chess.board());
+      return;
+    }
+    this.moveBusy++;
+    this.input.clearSelection();
+    this.director.resetLowTime(applied.ply.color);
+    let facts: MoveFacts;
+    try {
+      facts = this.analyzer.facts(fenBefore, applied.ply.uci, history);
+    } catch (err) {
+      console.error('[facts]', err);
+      facts = this.fallbackFacts(applied, fenBefore, g.plies.length);
+    }
+    const drama = this.analyzer.drama(facts, null, this.dramaCtx(g, facts.color));
+    applied.ply.drama = drama.score;
+    applied.ply.primary = drama.primary;
+    this.refreshHud();
+    this.persist();
+    const plyIndex = g.plies.length - 1;
+    const verdictP = this.analyzer.failed ? null : this.analyzer.verdict(facts);
+
+    const seq = this.enqueue(async () => {
+      await this.director.playMove({ facts, drama, applied });
+      if (this.game !== g) return;
+      this.board.sync(g.chess.board());
+      this.board.setLastMove([applied.ply.from, applied.ply.to]);
+      this.updateCheck();
+      this.hud.updateMaterial(g);
+    });
+    void seq.finally(() => {
+      this.moveBusy = Math.max(0, this.moveBusy - 1);
+      if (applied.result) void this.onGameEnd();
+    });
+
+    if (verdictP) {
+      verdictP
+        .then((v) => {
+          if (this.game !== g || !g.plies[plyIndex]) return;
+          const ply = g.plies[plyIndex];
+          if (v.basis === 'none') return;
+          ply.verdict = v;
+          ply.classification = v.classification;
+          const finalDrama = this.analyzer.drama(facts, v, this.dramaCtx(g, facts.color));
+          ply.drama = Math.max(ply.drama ?? 0, finalDrama.score);
+          this.refreshHud();
+          this.persist();
+          const latest = () => this.game === g && g.plies.length - 1 === plyIndex && !g.isOver;
+          void this.enqueue(async () => {
+            await this.director.playVerdict(v, facts, latest() && this.mode === 'game', settings.get().verdicts);
+          });
+        })
+        .catch((err) => console.warn('[verdict]', err))
+        .finally(() => {
+          if (this.game === g && !g.isOver && g.plies.length - 1 === plyIndex && this.mode === 'game') {
+            this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+          }
+        });
+    } else if (!applied.result) {
+      this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+    }
+  }
+
+  private fallbackFacts(a: AppliedMove, fenBefore: string, ply: number): MoveFacts {
+    return {
+      ply,
+      color: a.ply.color,
+      san: a.ply.san,
+      uci: a.ply.uci,
+      from: a.ply.from,
+      to: a.ply.to,
+      piece: a.ply.piece,
+      captured: a.ply.captured,
+      promotion: a.ply.promotion,
+      isCheck: a.ply.san.includes('+') || a.ply.san.includes('#'),
+      isMate: a.ply.san.includes('#'),
+      isStalemate: false,
+      isDraw: !!a.result && !a.result.winner,
+      isCastle: a.rookMove ? (a.rookMove.from[0] === 'h' ? 'k' : 'q') : null,
+      isEnPassant: !!a.epCaptureSquare,
+      materialBefore: { w: 0, b: 0 },
+      materialAfter: { w: 0, b: 0 },
+      motifs: [],
+      fenBefore,
+      fenAfter: a.ply.fenAfter,
+      legalMovesBefore: 20,
+      phase: 'middlegame',
+    };
+  }
+
+  private async onGameEnd(restored = false): Promise<void> {
+    const g = this.game;
+    if (!g || !g.result || (g as any)._ended) return;
+    (g as any)._ended = true;
+    this.analyzer.stop();
+    this.input.clearSelection();
+    this.hud.setEvalFinal(g.result.winner);
+    this.persistNow();
+    if (!restored) {
+      await this.queue;
+      await this.director.playEnd(g.result, (c) => g.kingSquare(c));
+    }
+    if (this.game !== g) return;
+    this.refreshHud();
+    const missing = g.plies.filter((p) => !p.verdict).length;
+    this.review.open(g, settings.get().lang, this.analyzer.failed ? 0 : missing);
+    if (missing && !this.analyzer.failed) {
+      await this.completeAnalysis(g);
+      if (this.game === g && this.review.isOpen && this.mode === 'game') {
+        this.refreshHud();
+        this.review.open(g, settings.get().lang, 0);
+      }
+    }
+  }
+
+  private async completeAnalysis(g: Game): Promise<void> {
+    for (let i = 0; i < g.plies.length; i++) {
+      const p = g.plies[i];
+      if (p.verdict) continue;
+      if (this.game !== g) return;
+      try {
+        const facts = this.analyzer.facts(p.fenBefore, p.uci, g.plies.slice(0, i).map((x) => x.uci));
+        const v = await this.analyzer.verdict(facts, { timeMs: 350 });
+        if (v.basis === 'none') continue;
+        p.verdict = v;
+        p.classification = v.classification;
+      } catch {
+        /* keep going */
+      }
+    }
+    this.persistNow();
+  }
+
+  // ------------------------------------------------------------------
+  // Actions
+  // ------------------------------------------------------------------
+
+  private async takeback(): Promise<void> {
+    const g = this.game;
+    if (!g || g.isOver || !g.canUndo() || !this.inputEnabled()) return;
+    const last = g.plies[g.plies.length - 1];
+    const who = colorName(last.color);
+    const other = colorName(last.color === 'w' ? 'b' : 'w');
+    this.modal = true;
+    const ans = await ask(t('takeback'), t('takebackAsk', { who, other }), [
+      { label: t('decline'), value: 'no', kind: 'ghost' },
+      { label: t('accept'), value: 'yes', kind: 'primary' },
+    ]);
+    this.modal = false;
+    if (ans !== 'yes' || this.game !== g) return;
+    this.analyzer.stop();
+    g.undo();
+    this.fx.reset();
+    this.director.clearBadge();
+    this.board.setPosition(g.chess.board());
+    const prev = g.plies[g.plies.length - 1];
+    this.board.setLastMove(prev ? [prev.from, prev.to] : null);
+    this.updateCheck();
+    this.refreshHud();
+    this.persist();
+    audio.play('reverse', { gain: 0.6 });
+    void this.fx.rgbSplit(8, 260);
+    this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+  }
+
+  private async offerDraw(): Promise<void> {
+    const g = this.game;
+    if (!g || g.isOver || !this.inputEnabled()) return;
+    const who = colorName(g.turn);
+    const other = colorName(g.turn === 'w' ? 'b' : 'w');
+    this.modal = true;
+    const ans = await ask(t('offerDraw'), t('drawAsk', { who, other }), [
+      { label: t('decline'), value: 'no', kind: 'ghost' },
+      { label: t('accept'), value: 'yes', kind: 'primary' },
+    ]);
+    this.modal = false;
+    if (ans !== 'yes' || this.game !== g || g.isOver) return;
+    g.agreeDraw();
+    void this.onGameEnd();
+  }
+
+  private async resign(): Promise<void> {
+    const g = this.game;
+    if (!g || g.isOver || !this.inputEnabled()) return;
+    this.modal = true;
+    const ans = await ask(t('resign'), t('resignAsk'), [
+      { label: t('cancel'), value: 'cancel', kind: 'ghost' },
+      { label: t('white'), value: 'w', kind: 'danger' },
+      { label: t('black'), value: 'b', kind: 'danger' },
+    ]);
+    this.modal = false;
+    if ((ans !== 'w' && ans !== 'b') || this.game !== g || g.isOver) return;
+    g.resign(ans);
+    void this.onGameEnd();
+  }
+
+  private async pause(): Promise<void> {
+    const g = this.game;
+    if (!g || g.isOver || this.mode !== 'game' || this.modal) return;
+    g.setPaused(true);
+    this.persistNow();
+    this.modal = true;
+    audio.duck(0.6, 300);
+    await curtain(t('paused'), `${g.names.w || t('white')} ${t('vs')} ${g.names.b || t('black')}`, {
+      label: t('home'),
+      onClick: () => {
+        this.modal = false;
+        audio.unduck(300);
+        this.showMenu();
+      },
+    });
+    if (this.game !== g || this.mode !== 'game') return;
+    this.modal = false;
+    audio.unduck(400);
+    g.setPaused(false);
+  }
+
+  private async autoPause(): Promise<void> {
+    if (this.mode === 'game' && this.game && !this.game.isOver && !this.modal && this.game.plies.length >= 2) await this.pause();
+    else this.persistNow();
+  }
+
+  private async toMenu(): Promise<void> {
+    const g = this.game;
+    if (g && !g.isOver && g.plies.length > 0) {
+      this.modal = true;
+      g.setPaused(true);
+      const ans = await ask(t('menu'), t('leaveAsk'), [
+        { label: t('cancel'), value: 'no', kind: 'ghost' },
+        { label: t('home'), value: 'yes', kind: 'primary' },
+      ]);
+      this.modal = false;
+      if (ans !== 'yes') {
+        g.setPaused(false);
+        return;
+      }
+      this.persistNow();
+    }
+    this.showMenu();
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    const on = await toggleFullscreen();
+    settings.update({ fullscreen: on });
+  }
+
+  private rematch(): void {
+    const g = this.game;
+    if (!g) return;
+    // Swap colors for the rematch.
+    void this.startGame(g.tc, { w: g.names.b, b: g.names.w });
+  }
+
+  private async quit(): Promise<void> {
+    this.persistNow();
+    await flushSaves();
+    await quitApp();
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      void this.toggleFullscreen();
+    } else if (e.key === 'Escape') {
+      if (this.director.busy) this.director.skip();
+      else if (this.mode === 'replay') this.stopHighlights();
+    } else if (e.key === ' ' && this.director.busy) {
+      this.director.skip();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Highlights reel
+  // ------------------------------------------------------------------
+
+  private showReelButton(): void {
+    this.closeReelButton();
+    this.reelClose = h('button', { class: 'reel-close', onclick: () => this.stopHighlights() }, icon('close', 18), h('span', {}, t('close')));
+    document.body.appendChild(this.reelClose);
+  }
+
+  private closeReelButton(): void {
+    this.reelClose?.remove();
+    this.reelClose = null;
+  }
+
+  private stopHighlights(): void {
+    this.replayToken++;
+    this.director.skip();
+  }
+
+  private async playHighlights(): Promise<void> {
+    const g = this.game;
+    if (!g) return;
+    const token = ++this.replayToken;
+    this.review.close();
+    this.mode = 'replay';
+    this.hud.show(false);
+    this.setLayout('cinema');
+    this.showReelButton();
+    this.fx.reset();
+    const scored = g.plies.map((p, i) => ({ i, d: (p.drama ?? 0) + (p.verdict && verdictIsBig(p.verdict) ? 25 : 0) }));
+    let picks = scored.filter((x) => x.d >= 40).sort((a, b) => b.d - a.d).slice(0, 7);
+    if (picks.length < 3) picks = [...scored].sort((a, b) => b.d - a.d).slice(0, Math.min(4, scored.length));
+    const lastIdx = g.plies.length - 1;
+    if (g.result?.reason === 'checkmate' && !picks.some((p) => p.i === lastIdx)) picks.push({ i: lastIdx, d: 100 });
+    picks.sort((a, b) => a.i - b.i);
+    audio.music.play('epic', { force: true, fadeMs: 1200 });
+    try {
+      for (const pk of picks) {
+        if (token !== this.replayToken) break;
+        const p = g.plies[pk.i];
+        const tmp = new Game({ tc: null, startFen: p.fenBefore });
+        this.board.setPosition(tmp.chess.board());
+        this.board.setLastMove(null);
+        this.board.setCheck(tmp.chess.inCheck() ? tmp.kingSquare(tmp.turn) : null);
+        this.director.clearBadge();
+        await this.fx.caption(`${Math.floor(pk.i / 2) + 1}${p.color === 'w' ? '.' : '...'} ${p.san}`, 'subtitle', { color: C.bone, accent: C.gold, hold: 650, size: 1.5, sub: (p.color === 'w' ? g.names.w || t('white') : g.names.b || t('black')).toUpperCase() });
+        if (token !== this.replayToken) break;
+        const applied = tmp.move({ from: p.from, to: p.to, promotion: p.promotion });
+        if (!applied) continue;
+        const facts = this.analyzer.facts(p.fenBefore, p.uci);
+        const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: [] });
+        const lv = Math.max(3, this.director.computeLevel(drama, facts));
+        await this.director.playMove({ facts, drama, applied, replay: true, forceLevel: lv });
+        if (p.verdict && verdictIsBig(p.verdict) && token === this.replayToken) await this.director.playVerdict(p.verdict, facts, true, 'live');
+        await this.fx.settle(300);
+        await clock.wait(500, false);
+      }
+    } catch (err) {
+      console.error('[highlights]', err);
+    }
+    this.fx.reset();
+    this.closeReelButton();
+    if (this.game !== g) return;
+    this.mode = 'game';
+    this.setLayout('game');
+    this.board.setPosition(g.chess.board());
+    const last = g.plies[g.plies.length - 1];
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    this.updateCheck();
+    this.hud.show(true);
+    this.review.open(g, settings.get().lang, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // Attract mode (famous games playing behind the menu)
+  // ------------------------------------------------------------------
+
+  private async runAttract(): Promise<void> {
+    const token = ++this.attractToken;
+    const games = [...ATTRACT_GAMES].sort(() => Math.random() - 0.5);
+    const saveOn = { ...this.fx.on };
+    const saveI = this.fx.I;
+    this.fx.on = { ...saveOn, captions: false, letterbox: false };
+    this.fx.I = Math.min(0.75, saveI || 0.6);
+    this.director.pickMusic(0.05);
+    try {
+      let gi = 0;
+      while (token === this.attractToken && this.mode === 'menu') {
+        const game = games[gi++ % games.length];
+        const g = new Game({ tc: null });
+        this.board.setPosition(g.chess.board());
+        this.board.setLastMove(null);
+        this.board.setCheck(null);
+        this.director.newGame();
+        const alive = () => token === this.attractToken && this.mode === 'menu';
+        await this.idle(1400, alive);
+        for (const san of game.moves) {
+          if (token !== this.attractToken || this.mode !== 'menu') break;
+          const scratch = new Chess(g.fen);
+          let m;
+          try {
+            m = scratch.move(san);
+          } catch {
+            break;
+          }
+          const fenBefore = g.fen;
+          const applied = g.move({ from: m.from, to: m.to, promotion: m.promotion as PieceType | undefined });
+          if (!applied) break;
+          const facts = this.analyzer.facts(fenBefore, applied.ply.uci);
+          const drama = this.analyzer.drama(facts, null, { recentScores: g.plies.slice(-9, -1).map((p) => p.drama ?? 0) });
+          applied.ply.drama = drama.score;
+          await this.director.playMove({ facts, drama, applied, replay: true });
+          if (token !== this.attractToken) break;
+          this.board.sync(g.chess.board());
+          this.board.setLastMove([applied.ply.from, applied.ply.to]);
+          this.board.setCheck(g.chess.inCheck() ? g.kingSquare(g.turn) : null);
+          if (applied.result) {
+            await this.idle(2600, alive);
+            break;
+          }
+          await this.idle(1500 + Math.random() * 700, alive);
+        }
+        await this.idle(1200, alive);
+      }
+    } finally {
+      this.fx.on = { ...settings.get().fx };
+      this.fx.I = settings.get().fxIntensity;
+      if (token === this.attractToken || this.mode !== 'menu') this.fx.reset();
+    }
+  }
+}
+
+export { toast };

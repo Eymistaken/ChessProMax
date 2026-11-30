@@ -1,0 +1,2024 @@
+{
+  "version": 1,
+  "pieces": [
+    {
+      "id": "cburnett",
+      "name": "CBurnett",
+      "author": "Colin M.L. Burnett",
+      "license": "GPL-2.0-or-later",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/cburnett"
+    },
+    {
+      "id": "merida",
+      "name": "Merida",
+      "author": "Armando Hernandez Marroquin",
+      "license": "GPL-2.0-or-later",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/merida"
+    },
+    {
+      "id": "chessnut",
+      "name": "Chessnut",
+      "author": "Alexis Luengas",
+      "license": "Apache-2.0",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/chessnut"
+    },
+    {
+      "id": "fantasy",
+      "name": "Fantasy",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/fantasy"
+    },
+    {
+      "id": "spatial",
+      "name": "Spatial",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/spatial"
+    },
+    {
+      "id": "celtic",
+      "name": "Celtic",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/celtic"
+    },
+    {
+      "id": "firi",
+      "name": "Firi",
+      "author": "James Faure",
+      "license": "CC-BY-4.0",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/firi"
+    },
+    {
+      "id": "rhosgfx",
+      "name": "RhosGFX",
+      "author": "RhosGFX",
+      "license": "CC0-1.0",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/rhosgfx"
+    }
+  ],
+  "defaultPieces": "cburnett",
+  "sfx": {
+    "move": [
+      {
+        "file": "sfx/move/move-1.ogg",
+        "gain": 0.79,
+        "durationMs": 106
+      },
+      {
+        "file": "sfx/move/move-2.ogg",
+        "gain": 1.05,
+        "durationMs": 299
+      },
+      {
+        "file": "sfx/move/move-3.ogg",
+        "gain": 0.95,
+        "durationMs": 299
+      },
+      {
+        "file": "sfx/move/move-4.ogg",
+        "gain": 0.93,
+        "durationMs": 297
+      },
+      {
+        "file": "sfx/move/move-5.ogg",
+        "gain": 1.14,
+        "durationMs": 300
+      },
+      {
+        "file": "sfx/move/move-6.ogg",
+        "gain": 1.5,
+        "durationMs": 290
+      }
+    ],
+    "capture": [
+      {
+        "file": "sfx/capture/capture-1.ogg",
+        "gain": 0.66,
+        "durationMs": 322
+      },
+      {
+        "file": "sfx/capture/capture-2.ogg",
+        "gain": 0.79,
+        "durationMs": 300
+      },
+      {
+        "file": "sfx/capture/capture-3.ogg",
+        "gain": 1.23,
+        "durationMs": 300
+      },
+      {
+        "file": "sfx/capture/capture-4.ogg",
+        "gain": 0.88,
+        "durationMs": 300
+      },
+      {
+        "file": "sfx/capture/capture-5.ogg",
+        "gain": 1.14,
+        "durationMs": 320
+      },
+      {
+        "file": "sfx/capture/capture-6.ogg",
+        "gain": 1.24,
+        "durationMs": 320
+      }
+    ],
+    "check": [
+      {
+        "file": "sfx/check/check-1.ogg",
+        "gain": 0.98,
+        "durationMs": 1441
+      },
+      {
+        "file": "sfx/check/check-2.ogg",
+        "gain": 1.01,
+        "durationMs": 697
+      },
+      {
+        "file": "sfx/check/check-3.ogg",
+        "gain": 1.0,
+        "durationMs": 120
+      }
+    ],
+    "castle": [
+      {
+        "file": "sfx/castle/castle-1.ogg",
+        "gain": 0.82,
+        "durationMs": 455
+      },
+      {
+        "file": "sfx/castle/castle-2.ogg",
+        "gain": 1.22,
+        "durationMs": 485
+      }
+    ],
+    "promote": [
+      {
+        "file": "sfx/promote/promote-1.ogg",
+        "gain": 1.04,
+        "durationMs": 1643
+      },
+      {
+        "file": "sfx/promote/promote-2.ogg",
+        "gain": 1.0,
+        "durationMs": 1088
+      },
+      {
+        "file": "sfx/promote/promote-3.ogg",
+        "gain": 0.9,
+        "durationMs": 2000
+      }
+    ],
+    "select": [
+      {
+        "file": "sfx/select/select-1.ogg",
+        "gain": 1.0,
+        "durationMs": 350
+      },
+      {
+        "file": "sfx/select/select-2.ogg",
+        "gain": 1.16,
+        "durationMs": 40
+      },
+      {
+        "file": "sfx/select/select-3.ogg",
+        "gain": 0.82,
+        "durationMs": 140
+      }
+    ],
+    "illegal": [
+      {
+        "file": "sfx/illegal/illegal-1.ogg",
+        "gain": 1.14,
+        "durationMs": 218
+      },
+      {
+        "file": "sfx/illegal/illegal-2.ogg",
+        "gain": 0.88,
+        "durationMs": 266
+      }
+    ],
+    "game-start": [
+      {
+        "file": "sfx/game-start/game-start-1.ogg",
+        "gain": 1.24,
+        "durationMs": 558
+      },
+      {
+        "file": "sfx/game-start/game-start-2.ogg",
+        "gain": 0.8,
+        "durationMs": 1163
+      }
+    ],
+    "game-end-win": [
+      {
+        "file": "sfx/game-end-win/game-end-win-1.ogg",
+        "gain": 1.0,
+        "durationMs": 3964
+      },
+      {
+        "file": "sfx/game-end-win/game-end-win-2.ogg",
+        "gain": 1.04,
+        "durationMs": 3121
+      },
+      {
+        "file": "sfx/game-end-win/game-end-win-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2463
+      }
+    ],
+    "game-end-draw": [
+      {
+        "file": "sfx/game-end-draw/game-end-draw-1.ogg",
+        "gain": 0.91,
+        "durationMs": 1140
+      },
+      {
+        "file": "sfx/game-end-draw/game-end-draw-2.ogg",
+        "gain": 1.1,
+        "durationMs": 1324
+      }
+    ],
+    "low-time": [
+      {
+        "file": "sfx/low-time/low-time-1.ogg",
+        "gain": 1.24,
+        "durationMs": 1702
+      },
+      {
+        "file": "sfx/low-time/low-time-2.ogg",
+        "gain": 0.81,
+        "durationMs": 550
+      }
+    ],
+    "tick": [
+      {
+        "file": "sfx/tick/tick-1.ogg",
+        "gain": 0.84,
+        "durationMs": 166
+      },
+      {
+        "file": "sfx/tick/tick-2.ogg",
+        "gain": 1.19,
+        "durationMs": 95
+      }
+    ],
+    "notify": [
+      {
+        "file": "sfx/notify/notify-1.ogg",
+        "gain": 1.15,
+        "durationMs": 499
+      },
+      {
+        "file": "sfx/notify/notify-2.ogg",
+        "gain": 0.87,
+        "durationMs": 324
+      }
+    ],
+    "ui-click": [
+      {
+        "file": "sfx/ui-click/ui-click-1.ogg",
+        "gain": 1.43,
+        "durationMs": 97
+      },
+      {
+        "file": "sfx/ui-click/ui-click-2.ogg",
+        "gain": 0.71,
+        "durationMs": 53
+      },
+      {
+        "file": "sfx/ui-click/ui-click-3.ogg",
+        "gain": 1.0,
+        "durationMs": 91
+      }
+    ],
+    "ui-hover": [
+      {
+        "file": "sfx/ui-hover/ui-hover-1.ogg",
+        "gain": 1.22,
+        "durationMs": 53
+      },
+      {
+        "file": "sfx/ui-hover/ui-hover-2.ogg",
+        "gain": 0.82,
+        "durationMs": 109
+      }
+    ],
+    "ui-toggle": [
+      {
+        "file": "sfx/ui-toggle/ui-toggle-1.ogg",
+        "gain": 1.19,
+        "durationMs": 123
+      },
+      {
+        "file": "sfx/ui-toggle/ui-toggle-2.ogg",
+        "gain": 0.84,
+        "durationMs": 122
+      }
+    ],
+    "ui-open": [
+      {
+        "file": "sfx/ui-open/ui-open-1.ogg",
+        "gain": 1.17,
+        "durationMs": 148
+      },
+      {
+        "file": "sfx/ui-open/ui-open-2.ogg",
+        "gain": 0.86,
+        "durationMs": 310
+      }
+    ],
+    "ui-close": [
+      {
+        "file": "sfx/ui-close/ui-close-1.ogg",
+        "gain": 1.16,
+        "durationMs": 148
+      },
+      {
+        "file": "sfx/ui-close/ui-close-2.ogg",
+        "gain": 0.86,
+        "durationMs": 314
+      }
+    ],
+    "ui-confirm": [
+      {
+        "file": "sfx/ui-confirm/ui-confirm-1.ogg",
+        "gain": 1.07,
+        "durationMs": 290
+      },
+      {
+        "file": "sfx/ui-confirm/ui-confirm-2.ogg",
+        "gain": 0.93,
+        "durationMs": 539
+      }
+    ],
+    "ui-error": [
+      {
+        "file": "sfx/ui-error/ui-error-1.ogg",
+        "gain": 0.85,
+        "durationMs": 192
+      },
+      {
+        "file": "sfx/ui-error/ui-error-2.ogg",
+        "gain": 1.18,
+        "durationMs": 104
+      }
+    ],
+    "impact": [
+      {
+        "file": "sfx/impact/impact-1.ogg",
+        "gain": 0.98,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-2.ogg",
+        "gain": 0.94,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-3.ogg",
+        "gain": 0.88,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-4.ogg",
+        "gain": 0.89,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-5.ogg",
+        "gain": 1.0,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-6.ogg",
+        "gain": 1.5,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/impact/impact-7.ogg",
+        "gain": 1.14,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/impact/impact-8.ogg",
+        "gain": 1.01,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/impact/impact-9.ogg",
+        "gain": 1.08,
+        "durationMs": 3200
+      }
+    ],
+    "boom": [
+      {
+        "file": "sfx/boom/boom-1.ogg",
+        "gain": 1.19,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/boom/boom-2.ogg",
+        "gain": 1.14,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/boom/boom-3.ogg",
+        "gain": 1.0,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/boom/boom-4.ogg",
+        "gain": 1.0,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/boom/boom-5.ogg",
+        "gain": 0.64,
+        "durationMs": 1714
+      },
+      {
+        "file": "sfx/boom/boom-6.ogg",
+        "gain": 0.65,
+        "durationMs": 3000
+      }
+    ],
+    "whoosh": [
+      {
+        "file": "sfx/whoosh/whoosh-1.ogg",
+        "gain": 0.83,
+        "durationMs": 2236
+      },
+      {
+        "file": "sfx/whoosh/whoosh-2.ogg",
+        "gain": 1.5,
+        "durationMs": 892
+      },
+      {
+        "file": "sfx/whoosh/whoosh-3.ogg",
+        "gain": 0.98,
+        "durationMs": 1574
+      },
+      {
+        "file": "sfx/whoosh/whoosh-4.ogg",
+        "gain": 1.02,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/whoosh/whoosh-5.ogg",
+        "gain": 1.37,
+        "durationMs": 1095
+      },
+      {
+        "file": "sfx/whoosh/whoosh-6.ogg",
+        "gain": 0.96,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/whoosh/whoosh-7.ogg",
+        "gain": 0.87,
+        "durationMs": 1666
+      },
+      {
+        "file": "sfx/whoosh/whoosh-8.ogg",
+        "gain": 1.31,
+        "durationMs": 653
+      }
+    ],
+    "swoosh": [
+      {
+        "file": "sfx/swoosh/swoosh-1.ogg",
+        "gain": 0.73,
+        "durationMs": 426
+      },
+      {
+        "file": "sfx/swoosh/swoosh-2.ogg",
+        "gain": 1.45,
+        "durationMs": 277
+      },
+      {
+        "file": "sfx/swoosh/swoosh-3.ogg",
+        "gain": 1.42,
+        "durationMs": 322
+      },
+      {
+        "file": "sfx/swoosh/swoosh-4.ogg",
+        "gain": 0.92,
+        "durationMs": 377
+      },
+      {
+        "file": "sfx/swoosh/swoosh-5.ogg",
+        "gain": 1.09,
+        "durationMs": 295
+      },
+      {
+        "file": "sfx/swoosh/swoosh-6.ogg",
+        "gain": 0.87,
+        "durationMs": 208
+      }
+    ],
+    "riser": [
+      {
+        "file": "sfx/riser/riser-1.ogg",
+        "gain": 0.66,
+        "durationMs": 4156
+      },
+      {
+        "file": "sfx/riser/riser-2.ogg",
+        "gain": 1.28,
+        "durationMs": 1760
+      },
+      {
+        "file": "sfx/riser/riser-3.ogg",
+        "gain": 1.14,
+        "durationMs": 2450
+      },
+      {
+        "file": "sfx/riser/riser-4.ogg",
+        "gain": 0.91,
+        "durationMs": 3255
+      },
+      {
+        "file": "sfx/riser/riser-5.ogg",
+        "gain": 0.8,
+        "durationMs": 2673
+      },
+      {
+        "file": "sfx/riser/riser-6.ogg",
+        "gain": 1.1,
+        "durationMs": 1752
+      }
+    ],
+    "reverse": [
+      {
+        "file": "sfx/reverse/reverse-1.ogg",
+        "gain": 0.96,
+        "durationMs": 2286
+      },
+      {
+        "file": "sfx/reverse/reverse-2.ogg",
+        "gain": 1.04,
+        "durationMs": 2307
+      },
+      {
+        "file": "sfx/reverse/reverse-3.ogg",
+        "gain": 0.53,
+        "durationMs": 2162
+      },
+      {
+        "file": "sfx/reverse/reverse-4.ogg",
+        "gain": 1.07,
+        "durationMs": 917
+      }
+    ],
+    "glitch": [
+      {
+        "file": "sfx/glitch/glitch-1.ogg",
+        "gain": 0.8,
+        "durationMs": 1200
+      },
+      {
+        "file": "sfx/glitch/glitch-2.ogg",
+        "gain": 1.27,
+        "durationMs": 600
+      },
+      {
+        "file": "sfx/glitch/glitch-3.ogg",
+        "gain": 0.95,
+        "durationMs": 1206
+      },
+      {
+        "file": "sfx/glitch/glitch-4.ogg",
+        "gain": 1.05,
+        "durationMs": 1755
+      },
+      {
+        "file": "sfx/glitch/glitch-5.ogg",
+        "gain": 1.09,
+        "durationMs": 287
+      },
+      {
+        "file": "sfx/glitch/glitch-6.ogg",
+        "gain": 0.24,
+        "durationMs": 900
+      }
+    ],
+    "bass-drop": [
+      {
+        "file": "sfx/bass-drop/bass-drop-1.ogg",
+        "gain": 0.84,
+        "durationMs": 3595
+      },
+      {
+        "file": "sfx/bass-drop/bass-drop-2.ogg",
+        "gain": 0.76,
+        "durationMs": 3962
+      },
+      {
+        "file": "sfx/bass-drop/bass-drop-3.ogg",
+        "gain": 1.5,
+        "durationMs": 2644
+      },
+      {
+        "file": "sfx/bass-drop/bass-drop-4.ogg",
+        "gain": 1.2,
+        "durationMs": 3326
+      }
+    ],
+    "heartbeat": [
+      {
+        "file": "sfx/heartbeat/heartbeat-1.ogg",
+        "gain": 0.39,
+        "durationMs": 1035
+      },
+      {
+        "file": "sfx/heartbeat/heartbeat-2.ogg",
+        "gain": 1.15,
+        "durationMs": 609
+      },
+      {
+        "file": "sfx/heartbeat/heartbeat-3.ogg",
+        "gain": 1.0,
+        "durationMs": 692
+      }
+    ],
+    "shutter": [
+      {
+        "file": "sfx/shutter/shutter-1.ogg",
+        "gain": 1.0,
+        "durationMs": 290
+      },
+      {
+        "file": "sfx/shutter/shutter-2.ogg",
+        "gain": 0.79,
+        "durationMs": 262
+      },
+      {
+        "file": "sfx/shutter/shutter-3.ogg",
+        "gain": 1.22,
+        "durationMs": 477
+      }
+    ],
+    "record-scratch": [
+      {
+        "file": "sfx/record-scratch/record-scratch-1.ogg",
+        "gain": 0.58,
+        "durationMs": 1000
+      },
+      {
+        "file": "sfx/record-scratch/record-scratch-2.ogg",
+        "gain": 1.0,
+        "durationMs": 448
+      },
+      {
+        "file": "sfx/record-scratch/record-scratch-3.ogg",
+        "gain": 1.2,
+        "durationMs": 1299
+      }
+    ],
+    "tape-stop": [
+      {
+        "file": "sfx/tape-stop/tape-stop-1.ogg",
+        "gain": 1.22,
+        "durationMs": 515
+      },
+      {
+        "file": "sfx/tape-stop/tape-stop-2.ogg",
+        "gain": 0.79,
+        "durationMs": 1297
+      },
+      {
+        "file": "sfx/tape-stop/tape-stop-3.ogg",
+        "gain": 1.0,
+        "durationMs": 1119
+      }
+    ],
+    "glass": [
+      {
+        "file": "sfx/glass/glass-1.ogg",
+        "gain": 1.5,
+        "durationMs": 1567
+      },
+      {
+        "file": "sfx/glass/glass-2.ogg",
+        "gain": 0.79,
+        "durationMs": 1424
+      },
+      {
+        "file": "sfx/glass/glass-3.ogg",
+        "gain": 1.0,
+        "durationMs": 851
+      }
+    ],
+    "metal": [
+      {
+        "file": "sfx/metal/metal-1.ogg",
+        "gain": 0.9,
+        "durationMs": 2500
+      },
+      {
+        "file": "sfx/metal/metal-2.ogg",
+        "gain": 1.05,
+        "durationMs": 2010
+      },
+      {
+        "file": "sfx/metal/metal-3.ogg",
+        "gain": 0.99,
+        "durationMs": 896
+      },
+      {
+        "file": "sfx/metal/metal-4.ogg",
+        "gain": 1.01,
+        "durationMs": 677
+      }
+    ],
+    "thunder": [
+      {
+        "file": "sfx/thunder/thunder-1.ogg",
+        "gain": 1.1,
+        "durationMs": 3510
+      },
+      {
+        "file": "sfx/thunder/thunder-2.ogg",
+        "gain": 0.52,
+        "durationMs": 3684
+      },
+      {
+        "file": "sfx/thunder/thunder-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2683
+      }
+    ],
+    "explosion": [
+      {
+        "file": "sfx/explosion/explosion-1.ogg",
+        "gain": 0.7,
+        "durationMs": 3198
+      },
+      {
+        "file": "sfx/explosion/explosion-2.ogg",
+        "gain": 1.45,
+        "durationMs": 2781
+      },
+      {
+        "file": "sfx/explosion/explosion-3.ogg",
+        "gain": 0.95,
+        "durationMs": 1822
+      },
+      {
+        "file": "sfx/explosion/explosion-4.ogg",
+        "gain": 1.05,
+        "durationMs": 3500
+      }
+    ],
+    "zap": [
+      {
+        "file": "sfx/zap/zap-1.ogg",
+        "gain": 0.89,
+        "durationMs": 750
+      },
+      {
+        "file": "sfx/zap/zap-2.ogg",
+        "gain": 1.12,
+        "durationMs": 224
+      },
+      {
+        "file": "sfx/zap/zap-3.ogg",
+        "gain": 1.5,
+        "durationMs": 168
+      },
+      {
+        "file": "sfx/zap/zap-4.ogg",
+        "gain": 0.6,
+        "durationMs": 911
+      }
+    ],
+    "sparkle": [
+      {
+        "file": "sfx/sparkle/sparkle-1.ogg",
+        "gain": 0.94,
+        "durationMs": 2560
+      },
+      {
+        "file": "sfx/sparkle/sparkle-2.ogg",
+        "gain": 1.43,
+        "durationMs": 3000
+      },
+      {
+        "file": "sfx/sparkle/sparkle-3.ogg",
+        "gain": 1.06,
+        "durationMs": 481
+      },
+      {
+        "file": "sfx/sparkle/sparkle-4.ogg",
+        "gain": 0.68,
+        "durationMs": 1233
+      }
+    ],
+    "chime": [
+      {
+        "file": "sfx/chime/chime-1.ogg",
+        "gain": 0.81,
+        "durationMs": 1516
+      },
+      {
+        "file": "sfx/chime/chime-2.ogg",
+        "gain": 1.0,
+        "durationMs": 1522
+      },
+      {
+        "file": "sfx/chime/chime-3.ogg",
+        "gain": 1.5,
+        "durationMs": 934
+      }
+    ],
+    "gong": [
+      {
+        "file": "sfx/gong/gong-1.ogg",
+        "gain": 0.82,
+        "durationMs": 4500
+      },
+      {
+        "file": "sfx/gong/gong-2.ogg",
+        "gain": 1.22,
+        "durationMs": 4500
+      }
+    ],
+    "braam": [
+      {
+        "file": "sfx/braam/braam-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2895
+      },
+      {
+        "file": "sfx/braam/braam-2.ogg",
+        "gain": 0.85,
+        "durationMs": 4000
+      },
+      {
+        "file": "sfx/braam/braam-3.ogg",
+        "gain": 1.2,
+        "durationMs": 3256
+      }
+    ],
+    "choir": [
+      {
+        "file": "sfx/choir/choir-1.ogg",
+        "gain": 0.8,
+        "durationMs": 2322
+      },
+      {
+        "file": "sfx/choir/choir-2.ogg",
+        "gain": 1.0,
+        "durationMs": 921
+      },
+      {
+        "file": "sfx/choir/choir-3.ogg",
+        "gain": 1.06,
+        "durationMs": 3518
+      }
+    ],
+    "crowd": [
+      {
+        "file": "sfx/crowd/crowd-1.ogg",
+        "gain": 1.1,
+        "durationMs": 2810
+      },
+      {
+        "file": "sfx/crowd/crowd-2.ogg",
+        "gain": 1.0,
+        "durationMs": 1592
+      },
+      {
+        "file": "sfx/crowd/crowd-3.ogg",
+        "gain": 0.93,
+        "durationMs": 2716
+      },
+      {
+        "file": "sfx/crowd/crowd-4.ogg",
+        "gain": 0.81,
+        "durationMs": 4000
+      },
+      {
+        "file": "sfx/crowd/crowd-5.ogg",
+        "gain": 1.5,
+        "durationMs": 4000
+      }
+    ],
+    "fail": [
+      {
+        "file": "sfx/fail/fail-1.ogg",
+        "gain": 1.48,
+        "durationMs": 1869
+      },
+      {
+        "file": "sfx/fail/fail-2.ogg",
+        "gain": 0.97,
+        "durationMs": 4000
+      },
+      {
+        "file": "sfx/fail/fail-3.ogg",
+        "gain": 1.0,
+        "durationMs": 1061
+      }
+    ],
+    "punch": [
+      {
+        "file": "sfx/punch/punch-1.ogg",
+        "gain": 0.48,
+        "durationMs": 846
+      },
+      {
+        "file": "sfx/punch/punch-2.ogg",
+        "gain": 1.35,
+        "durationMs": 262
+      },
+      {
+        "file": "sfx/punch/punch-3.ogg",
+        "gain": 1.02,
+        "durationMs": 667
+      },
+      {
+        "file": "sfx/punch/punch-4.ogg",
+        "gain": 0.98,
+        "durationMs": 621
+      }
+    ],
+    "slam": [
+      {
+        "file": "sfx/slam/slam-1.ogg",
+        "gain": 1.05,
+        "durationMs": 1566
+      },
+      {
+        "file": "sfx/slam/slam-2.ogg",
+        "gain": 0.95,
+        "durationMs": 1119
+      },
+      {
+        "file": "sfx/slam/slam-3.ogg",
+        "gain": 0.94,
+        "durationMs": 2035
+      },
+      {
+        "file": "sfx/slam/slam-4.ogg",
+        "gain": 1.09,
+        "durationMs": 532
+      }
+    ],
+    "fire": [
+      {
+        "file": "sfx/fire/fire-1.ogg",
+        "gain": 0.75,
+        "durationMs": 1056
+      },
+      {
+        "file": "sfx/fire/fire-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2480
+      },
+      {
+        "file": "sfx/fire/fire-3.ogg",
+        "gain": 1.26,
+        "durationMs": 762
+      }
+    ],
+    "tick-tock": [
+      {
+        "file": "sfx/tick-tock/tick-tock-1.ogg",
+        "gain": 0.81,
+        "durationMs": 3987
+      },
+      {
+        "file": "sfx/tick-tock/tick-tock-2.ogg",
+        "gain": 1.24,
+        "durationMs": 2000
+      }
+    ]
+  },
+  "music": [
+    {
+      "id": "ossuary-beginning",
+      "file": "music/ossuary-beginning.ogg",
+      "title": "Ossuary 1 - A Beginning",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ossuary%201%20-%20A%20Beginning.mp3",
+      "mood": "calm",
+      "bpm": 54,
+      "durationSec": 184.7,
+      "loop": true
+    },
+    {
+      "id": "sunset-glengorm",
+      "file": "music/sunset-glengorm.ogg",
+      "title": "Sunset at Glengorm",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sunset%20at%20Glengorm.mp3",
+      "mood": "calm",
+      "bpm": 70,
+      "durationSec": 134.5,
+      "loop": true
+    },
+    {
+      "id": "constance",
+      "file": "music/constance.ogg",
+      "title": "Constance",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Constance.mp3",
+      "mood": "tense",
+      "bpm": 83,
+      "durationSec": 139.0,
+      "loop": true
+    },
+    {
+      "id": "impending-boom",
+      "file": "music/impending-boom.ogg",
+      "title": "Impending Boom",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Impending%20Boom.mp3",
+      "mood": "tense",
+      "bpm": 60,
+      "durationSec": 154.2,
+      "loop": true
+    },
+    {
+      "id": "hitman",
+      "file": "music/hitman.ogg",
+      "title": "Hitman",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hitman.mp3",
+      "mood": "intense",
+      "bpm": 76,
+      "durationSec": 198.1,
+      "loop": true
+    },
+    {
+      "id": "lewis-and-dekalb",
+      "file": "music/lewis-and-dekalb.ogg",
+      "title": "Lewis and Dekalb",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lewis%20and%20Dekalb.mp3",
+      "mood": "intense",
+      "bpm": 72,
+      "durationSec": 188.5,
+      "loop": true
+    },
+    {
+      "id": "mta",
+      "file": "music/mta.ogg",
+      "title": "MTA",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/MTA.mp3",
+      "mood": "intense",
+      "bpm": 95,
+      "durationSec": 174.5,
+      "loop": true
+    },
+    {
+      "id": "five-armies",
+      "file": "music/five-armies.ogg",
+      "title": "Five Armies",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3",
+      "mood": "epic",
+      "bpm": 119,
+      "durationSec": 154.2,
+      "loop": true
+    },
+    {
+      "id": "undaunted",
+      "file": "music/undaunted.ogg",
+      "title": "Undaunted",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Undaunted.mp3",
+      "mood": "epic",
+      "bpm": 95,
+      "durationSec": 211.4,
+      "loop": true
+    },
+    {
+      "id": "heroic-age",
+      "file": "music/heroic-age.ogg",
+      "title": "Heroic Age",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3",
+      "mood": "victory",
+      "bpm": 129,
+      "durationSec": 91.5,
+      "loop": false
+    }
+  ],
+  "credits": [
+    {
+      "what": "Chess pieces: CBurnett set (public/assets/pieces/cburnett)",
+      "author": "Colin M.L. Burnett",
+      "license": "GPL-2.0-or-later",
+      "source": "https://en.wikipedia.org/wiki/User:Cburnett"
+    },
+    {
+      "what": "Chess pieces: Merida set (public/assets/pieces/merida)",
+      "author": "Armando Hernandez Marroquin",
+      "license": "GPL-2.0-or-later",
+      "source": "https://github.com/lichess-org/lila/tree/master/public/piece/merida"
+    },
+    {
+      "what": "Chess pieces: Chessnut set (public/assets/pieces/chessnut)",
+      "author": "Alexis Luengas",
+      "license": "Apache-2.0",
+      "source": "https://github.com/LexLuengas/chessnut-pieces"
+    },
+    {
+      "what": "Chess pieces: Fantasy set (public/assets/pieces/fantasy)",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/maurimo/chess-art"
+    },
+    {
+      "what": "Chess pieces: Spatial set (public/assets/pieces/spatial)",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/maurimo/chess-art"
+    },
+    {
+      "what": "Chess pieces: Celtic set (public/assets/pieces/celtic)",
+      "author": "Maurizio Monge",
+      "license": "MIT",
+      "source": "https://github.com/maurimo/chess-art"
+    },
+    {
+      "what": "Chess pieces: Firi set (public/assets/pieces/firi)",
+      "author": "James Faure",
+      "license": "CC-BY-4.0",
+      "source": "https://github.com/jfaure/Firi-pieceset"
+    },
+    {
+      "what": "Chess pieces: RhosGFX set (public/assets/pieces/rhosgfx)",
+      "author": "RhosGFX",
+      "license": "CC0-1.0",
+      "source": "https://rhosgfx.itch.io/"
+    },
+    {
+      "what": "SFX Kenney 'Digital Audio' pack -> zap-4",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/digital-audio"
+    },
+    {
+      "what": "SFX Kenney 'Impact Sounds' pack -> check-1, check-2, punch-4",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/impact-sounds"
+    },
+    {
+      "what": "SFX Kenney 'Interface Sounds' pack -> check-3, glitch-5, illegal-1, illegal-2, select-2, ui-click-1, ui-close-1, ui-close-2, ui-confirm-1, ui-confirm-2, ui-error-1, ui-error-2, ui-open-1, ui-open-2, ui-toggle-1, ui-toggle-2",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/interface-sounds"
+    },
+    {
+      "what": "SFX Kenney 'Music Jingles' pack -> game-end-draw-1, game-end-draw-2, game-start-2, tape-stop-3",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/music-jingles"
+    },
+    {
+      "what": "SFX Kenney 'Sci-fi Sounds' pack -> glitch-6",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/sci-fi-sounds"
+    },
+    {
+      "what": "SFX Kenney 'UI Audio' pack -> ui-click-2, ui-click-3, ui-hover-1, ui-hover-2",
+      "author": "Kenney (kenney.nl)",
+      "license": "CC0 1.0",
+      "source": "https://kenney.nl/assets/ui-audio"
+    },
+    {
+      "what": "SFX \"Wrong Answer\" (freesound #648462) -> fail-3",
+      "author": "-Andreas",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/-Andreas/sounds/648462/"
+    },
+    {
+      "what": "SFX \"bell ding 1.wav\" (freesound #611113) -> chime-1",
+      "author": "5ro4",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/5ro4/sounds/611113/"
+    },
+    {
+      "what": "SFX \"Breaking Glass #1.wav\" (freesound #233607) -> glass-3",
+      "author": "abstraktgeneriert",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/abstraktgeneriert/sounds/233607/"
+    },
+    {
+      "what": "SFX \"Chess_foley.mp3\" (freesound #629181) -> capture-1, capture-2, capture-3, capture-4, castle-1, castle-2, check-1, move-2, move-3, move-4, move-5, select-3",
+      "author": "Amatsuuu",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Amatsuuu/sounds/629181/"
+    },
+    {
+      "what": "SFX \"Glitch\" (freesound #332711) -> glitch-1",
+      "author": "AmicaSys",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AmicaSys/sounds/332711/"
+    },
+    {
+      "what": "SFX \"sword-01.wav\" (freesound #52458) -> metal-3",
+      "author": "audione",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/audione/sounds/52458/"
+    },
+    {
+      "what": "SFX \"Big impact.wav\" (freesound #430977) -> impact-3",
+      "author": "AudioPapkin",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AudioPapkin/sounds/430977/"
+    },
+    {
+      "what": "SFX \"Low impact.wav\" (freesound #430978) -> impact-4",
+      "author": "AudioPapkin",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AudioPapkin/sounds/430978/"
+    },
+    {
+      "what": "SFX \"Cinematic Woosh SFX-015.wav\" (freesound #649445) -> whoosh-4",
+      "author": "AudioPapkin",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AudioPapkin/sounds/649445/"
+    },
+    {
+      "what": "SFX \"Cinematic Woosh SFX-010.wav\" (freesound #648729) -> whoosh-5",
+      "author": "AudioPapkin",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AudioPapkin/sounds/648729/"
+    },
+    {
+      "what": "SFX \"Cinematic Woosh SFX-009.wav\" (freesound #648614) -> whoosh-6",
+      "author": "AudioPapkin",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/AudioPapkin/sounds/648614/"
+    },
+    {
+      "what": "SFX \"Sensor signal\" (freesound #607943) -> low-time-2",
+      "author": "BloodPixelHero",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/BloodPixelHero/sounds/607943/"
+    },
+    {
+      "what": "SFX \"gong.WAV\" (freesound #121800) -> gong-1",
+      "author": "BOSS MUSIC",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/BOSS%20MUSIC/sounds/121800/"
+    },
+    {
+      "what": "SFX \"Simple heartbeat\" (freesound #493132) -> heartbeat-3",
+      "author": "Bpianoholic",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Bpianoholic/sounds/493132/"
+    },
+    {
+      "what": "SFX \"Short Choir\" (freesound #444491) -> choir-1",
+      "author": "Breviceps",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Breviceps/sounds/444491/"
+    },
+    {
+      "what": "SFX \"cymbal-reversed-glassy-resonance.wav\" (freesound #9523) -> reverse-3",
+      "author": "burnttoys",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/burnttoys/sounds/9523/"
+    },
+    {
+      "what": "SFX \"Group Ooh 1\" (freesound #870650) -> crowd-1",
+      "author": "CHallSmith",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/CHallSmith/sounds/870650/"
+    },
+    {
+      "what": "SFX \"Group Wow 1\" (freesound #870653) -> crowd-3",
+      "author": "CHallSmith",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/CHallSmith/sounds/870653/"
+    },
+    {
+      "what": "SFX \"Ding.wav\" (freesound #376807) -> chime-3",
+      "author": "chennes",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/chennes/sounds/376807/"
+    },
+    {
+      "what": "SFX \"Glass Smash.wav\" (freesound #244238) -> glass-2",
+      "author": "chewiesmissus",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/chewiesmissus/sounds/244238/"
+    },
+    {
+      "what": "SFX \"dark riser buildup\" (freesound #683667) -> riser-4",
+      "author": "CogFireStudios",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/CogFireStudios/sounds/683667/"
+    },
+    {
+      "what": "SFX \"Heal - Rpg\" (freesound #562292) -> sparkle-4",
+      "author": "colorsCrimsonTears",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/colorsCrimsonTears/sounds/562292/"
+    },
+    {
+      "what": "SFX \"Haaaa Epiphany Choir\" (freesound #394226) -> choir-3",
+      "author": "daalvinz",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/daalvinz/sounds/394226/"
+    },
+    {
+      "what": "SFX \"Distorted 808.wav\" (freesound #47928) -> tape-stop-2",
+      "author": "dantheman5491",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/dantheman5491/sounds/47928/"
+    },
+    {
+      "what": "SFX \"Explosion drop.mp3\" (freesound #361592) -> bass-drop-3",
+      "author": "Dasgoat",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Dasgoat/sounds/361592/"
+    },
+    {
+      "what": "SFX \"Unsheathed blade\" (freesound #320521) -> metal-1",
+      "author": "deleted_user_2906614",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/deleted_user_2906614/sounds/320521/"
+    },
+    {
+      "what": "SFX \"Throwing / Whip Effect\" (freesound #346373) -> swoosh-5",
+      "author": "denao270",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/denao270/sounds/346373/"
+    },
+    {
+      "what": "SFX \"Cinematic Hit With Horns.wav\" (freesound #427803) -> impact-2",
+      "author": "DeVern",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/DeVern/sounds/427803/"
+    },
+    {
+      "what": "SFX \"BleachHit.wav\" (freesound #423239) -> impact-6",
+      "author": "eardeer",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/eardeer/sounds/423239/"
+    },
+    {
+      "what": "SFX \"punch.wav\" (freesound #104183) -> punch-1",
+      "author": "Ekokubza123",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Ekokubza123/sounds/104183/"
+    },
+    {
+      "what": "SFX \"Piece Placement.mp3\" (freesound #546119) -> move-1",
+      "author": "el_boss",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/el_boss/sounds/546119/"
+    },
+    {
+      "what": "SFX \"Board Start.mp3\" (freesound #546121) -> game-start-1",
+      "author": "el_boss",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/el_boss/sounds/546121/"
+    },
+    {
+      "what": "SFX \"Game Success Fanfare\" (freesound #677859) -> game-end-win-2",
+      "author": "el_boss",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/el_boss/sounds/677859/"
+    },
+    {
+      "what": "SFX \"Metallic Horror Riser FX.wav\" (freesound #545798) -> riser-6",
+      "author": "eldiariosonoro_",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/eldiariosonoro_/sounds/545798/"
+    },
+    {
+      "what": "SFX \"interference.aif\" (freesound #58929) -> glitch-2",
+      "author": "electrosnail",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/electrosnail/sounds/58929/"
+    },
+    {
+      "what": "SFX \"Swoosh Explosion\" (freesound #234555) -> explosion-4",
+      "author": "Electroviolence",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Electroviolence/sounds/234555/"
+    },
+    {
+      "what": "SFX \"Spark\" (freesound #189630) -> zap-3",
+      "author": "elliott.klein",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/elliott.klein/sounds/189630/"
+    },
+    {
+      "what": "SFX \"Woosh\" (freesound #683096) -> whoosh-3",
+      "author": "florianreichelt",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/florianreichelt/sounds/683096/"
+    },
+    {
+      "what": "SFX \"woosh.wav\" (freesound #243400) -> whoosh-2",
+      "author": "freakinbehemoth",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/freakinbehemoth/sounds/243400/"
+    },
+    {
+      "what": "SFX \"Success Fanfare Trumpets.mp3\" (freesound #456966) -> game-end-win-1",
+      "author": "FunWithSound",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/FunWithSound/sounds/456966/"
+    },
+    {
+      "what": "SFX \"Bass Drop - Nasty 001\" (freesound #169713) -> bass-drop-4",
+      "author": "GnoteSoundz",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/GnoteSoundz/sounds/169713/"
+    },
+    {
+      "what": "SFX \"Combust.wav\" (freesound #412558) -> fire-2",
+      "author": "GrimGrum",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/GrimGrum/sounds/412558/"
+    },
+    {
+      "what": "SFX \"swoosh\" (freesound #169867) -> whoosh-1",
+      "author": "Halgrimm",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Halgrimm/sounds/169867/"
+    },
+    {
+      "what": "SFX \"DSGNStngr_basic trailer boom impact\" (freesound #816376) -> boom-2",
+      "author": "harrisonlace",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/harrisonlace/sounds/816376/"
+    },
+    {
+      "what": "SFX \"Punch in the face\" (freesound #390462) -> punch-3",
+      "author": "Huminaatio",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Huminaatio/sounds/390462/"
+    },
+    {
+      "what": "SFX \"DSGNBram_BramDistorted01_InMotionAudio_FREESampleSunday.wav\" (freesound #697057) -> braam-1",
+      "author": "InMotionAudio",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/InMotionAudio/sounds/697057/"
+    },
+    {
+      "what": "SFX \"Cheer 2.wav\" (freesound #333404) -> crowd-4",
+      "author": "jayfrosting",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/jayfrosting/sounds/333404/"
+    },
+    {
+      "what": "SFX \"Chime sound\" (freesound #333629) -> chime-2",
+      "author": "jgreer",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/jgreer/sounds/333629/"
+    },
+    {
+      "what": "SFX \"ELECTRIC_ZAP_001.wav\" (freesound #136542) -> zap-1",
+      "author": "JoelAudio",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/JoelAudio/sounds/136542/"
+    },
+    {
+      "what": "SFX \"Game Powerup\" (freesound #368651) -> promote-2",
+      "author": "Jofae",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Jofae/sounds/368651/"
+    },
+    {
+      "what": "SFX \"Chime Notification\" (freesound #380482) -> notify-2",
+      "author": "Jofae",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Jofae/sounds/380482/"
+    },
+    {
+      "what": "SFX \"Cinematic Low Pitch Impact\" (freesound #408141) -> boom-6",
+      "author": "Jofae",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Jofae/sounds/408141/"
+    },
+    {
+      "what": "SFX \"thunder3.ogg\" (freesound #475094) -> thunder-1",
+      "author": "Josh74000MC",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Josh74000MC/sounds/475094/"
+    },
+    {
+      "what": "SFX \"JM_FX_Boom 01a.wav\" (freesound #201571) -> boom-3",
+      "author": "Julien_Matthey",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Julien_Matthey/sounds/201571/"
+    },
+    {
+      "what": "SFX \"Clock Tick (Tik Tak) Loop\" (freesound #403001) -> tick-2, tick-tock-2",
+      "author": "KaosMakinesi",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/KaosMakinesi/sounds/403001/"
+    },
+    {
+      "what": "SFX \"Bass Impact - Ki_01.mp3\" (freesound #512389) -> boom-4",
+      "author": "Kievinay",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Kievinay/sounds/512389/"
+    },
+    {
+      "what": "SFX \"thud bassy slam.aiff\" (freesound #51817) -> slam-3",
+      "author": "kyles",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/kyles/sounds/51817/"
+    },
+    {
+      "what": "SFX \"swoosh-1.mp3\" (freesound #585257) -> swoosh-3",
+      "author": "lesaucisson",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/lesaucisson/sounds/585257/"
+    },
+    {
+      "what": "SFX \"strike 3 sec.wav\" (freesound #195439) -> thunder-2",
+      "author": "Littlebrojay",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Littlebrojay/sounds/195439/"
+    },
+    {
+      "what": "SFX \"Fail.mp3\" (freesound #335906) -> fail-1",
+      "author": "LittleRainySeasons",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/LittleRainySeasons/sounds/335906/"
+    },
+    {
+      "what": "SFX \"whoosh.wav\" (freesound #332003) -> whoosh-8",
+      "author": "LloydEvans09",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/LloydEvans09/sounds/332003/"
+    },
+    {
+      "what": "SFX \"Reverse Cymbal Shiny\" (freesound #774635) -> reverse-1",
+      "author": "loganzsound",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/loganzsound/sounds/774635/"
+    },
+    {
+      "what": "SFX \"Vinyl Rewind Dark 01\" (freesound #842582) -> tape-stop-1",
+      "author": "loganzsound",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/loganzsound/sounds/842582/"
+    },
+    {
+      "what": "SFX \"spooky gong.wav\" (freesound #207167) -> gong-2",
+      "author": "Logicogonist",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Logicogonist/sounds/207167/"
+    },
+    {
+      "what": "SFX \"record_scratch.wav\" (freesound #71853) -> record-scratch-2",
+      "author": "ludvique",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/ludvique/sounds/71853/"
+    },
+    {
+      "what": "SFX \"Metal Door Slam_SoundSmith.wav\" (freesound #48980) -> slam-2",
+      "author": "Lunardrive",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Lunardrive/sounds/48980/"
+    },
+    {
+      "what": "SFX \"Choir One-Shot\" (freesound #240745) -> choir-2",
+      "author": "majoranman",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/majoranman/sounds/240745/"
+    },
+    {
+      "what": "SFX \"Electric zap.wav\" (freesound #512471) -> zap-2",
+      "author": "michael_grinnell",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/michael_grinnell/sounds/512471/"
+    },
+    {
+      "what": "SFX \"Heavy Heartbeat\" (freesound #276578) -> heartbeat-1",
+      "author": "MickBoere",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/MickBoere/sounds/276578/"
+    },
+    {
+      "what": "SFX \"game-win.mp3\" (freesound #269198) -> game-end-win-3",
+      "author": "mickleness",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/mickleness/sounds/269198/"
+    },
+    {
+      "what": "SFX \"BOOMING PUNCHY EXPLOSION - close, big SCHOEPS MK41.wav\" (freesound #251759) -> explosion-2",
+      "author": "misosound",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/misosound/sounds/251759/"
+    },
+    {
+      "what": "SFX \"Nice Camera click.wav\" (freesound #167556) -> shutter-3",
+      "author": "mmaruska",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/mmaruska/sounds/167556/"
+    },
+    {
+      "what": "SFX \"Item Sparkle\" (freesound #545238) -> sparkle-3",
+      "author": "Mr._Fritz_",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Mr._Fritz_/sounds/545238/"
+    },
+    {
+      "what": "SFX \"Record Scratch #5\" (freesound #431780) -> record-scratch-3",
+      "author": "musicvision31",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/musicvision31/sounds/431780/"
+    },
+    {
+      "what": "SFX \"Door slamming hard\" (freesound #571797) -> slam-1",
+      "author": "NachtmahrTV",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/NachtmahrTV/sounds/571797/"
+    },
+    {
+      "what": "SFX \"Sub Drop Smooth.wav\" (freesound #428073) -> bass-drop-1",
+      "author": "newagesoup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/newagesoup/sounds/428073/"
+    },
+    {
+      "what": "SFX \"Loopable Ticking Clock\" (freesound #212181) -> tick-tock-1",
+      "author": "OwlStorm",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/OwlStorm/sounds/212181/"
+    },
+    {
+      "what": "SFX \"clock-tick-01.flac\" (freesound #534094) -> tick-1",
+      "author": "pbimal",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/pbimal/sounds/534094/"
+    },
+    {
+      "what": "SFX \"woosh fx 3\" (freesound #396190) -> reverse-4",
+      "author": "PivanlaDbrouille",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/PivanlaDbrouille/sounds/396190/"
+    },
+    {
+      "what": "SFX \"heartbeat.wav\" (freesound #541434) -> heartbeat-2",
+      "author": "PollyannaMedia",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/PollyannaMedia/sounds/541434/"
+    },
+    {
+      "what": "SFX \"swoosh.wav\" (freesound #263595) -> swoosh-6",
+      "author": "PorkMuncher",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/PorkMuncher/sounds/263595/"
+    },
+    {
+      "what": "SFX \"Whosh - Reversed/Reverbed breath\" (freesound #181889) -> whoosh-7",
+      "author": "PrdiChlp",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/PrdiChlp/sounds/181889/"
+    },
+    {
+      "what": "SFX \"Level Up\" (freesound #442943) -> promote-1",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/442943/"
+    },
+    {
+      "what": "SFX \"Picking Up A Small Item\" (freesound #822565) -> select-1",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/822565/"
+    },
+    {
+      "what": "SFX \"Dramatic Hit\" (freesound #222517) -> impact-1",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/222517/"
+    },
+    {
+      "what": "SFX \"Whoosh\" (freesound #60013) -> swoosh-1",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/60013/"
+    },
+    {
+      "what": "SFX \"SWOSH-01 44.1kHz\" (freesound #59988) -> swoosh-2",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/59988/"
+    },
+    {
+      "what": "SFX \"Bass Drop\" (freesound #212768) -> bass-drop-2",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/212768/"
+    },
+    {
+      "what": "SFX \"Explosion\" (freesound #182429) -> explosion-3",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/182429/"
+    },
+    {
+      "what": "SFX \"Short Crowd Cheer.flac\" (freesound #182571) -> crowd-5",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/182571/"
+    },
+    {
+      "what": "SFX \"Shine Chime\" (freesound #879797) -> promote-3",
+      "author": "Qvantor",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Qvantor/sounds/879797/"
+    },
+    {
+      "what": "SFX \"Sparkle Burst\" (freesound #880771) -> sparkle-1",
+      "author": "Qvantor",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Qvantor/sounds/880771/"
+    },
+    {
+      "what": "SFX \"Crowd gasp.wav\" (freesound #635110) -> crowd-2",
+      "author": "RadioCounseling",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/RadioCounseling/sounds/635110/"
+    },
+    {
+      "what": "SFX \"Cinematic Boom\" (freesound #559529) -> boom-1",
+      "author": "Rizzard",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Rizzard/sounds/559529/"
+    },
+    {
+      "what": "SFX \"Riser\" (freesound #561207) -> riser-2",
+      "author": "Rizzard",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Rizzard/sounds/561207/"
+    },
+    {
+      "what": "SFX \"Camera Shutter\" (freesound #170229) -> shutter-1",
+      "author": "roachpowder",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/roachpowder/sounds/170229/"
+    },
+    {
+      "what": "SFX \"Beep warning\" (freesound #467882) -> low-time-1",
+      "author": "SamsterBirdies",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/SamsterBirdies/sounds/467882/"
+    },
+    {
+      "what": "SFX \"Explosion large\" (freesound #587886) -> explosion-1",
+      "author": "SamsterBirdies",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/SamsterBirdies/sounds/587886/"
+    },
+    {
+      "what": "SFX \"VHS Glitch\" (freesound #264935) -> glitch-3",
+      "author": "Sassaby",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Sassaby/sounds/264935/"
+    },
+    {
+      "what": "SFX \"record_scratch.wav\" (freesound #43404) -> record-scratch-1",
+      "author": "simkiott",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/simkiott/sounds/43404/"
+    },
+    {
+      "what": "SFX \"Mysterious Sparkle Flourish\" (freesound #844398) -> sparkle-2",
+      "author": "SkySpeira",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/SkySpeira/sounds/844398/"
+    },
+    {
+      "what": "SFX \"boom.wav\" (freesound #157245) -> boom-5",
+      "author": "Snapper4298",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Snapper4298/sounds/157245/"
+    },
+    {
+      "what": "SFX \"whip03.wav\" (freesound #72191) -> swoosh-4",
+      "author": "snowflakes",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/snowflakes/sounds/72191/"
+    },
+    {
+      "what": "SFX \"Simple Riser\" (freesound #840719) -> riser-3",
+      "author": "SoundEffectsForAll",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/SoundEffectsForAll/sounds/840719/"
+    },
+    {
+      "what": "SFX \"Percusive Noise Riser.wav\" (freesound #261415) -> riser-1",
+      "author": "Stereo Surgeon",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Stereo%20Surgeon/sounds/261415/"
+    },
+    {
+      "what": "SFX \"glitch096.wav\" (freesound #2314) -> glitch-4",
+      "author": "syn2x-v0",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/syn2x-v0/sounds/2314/"
+    },
+    {
+      "what": "SFX \"Riser sound effect short.wav\" (freesound #685256) -> riser-5",
+      "author": "syntheffects",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/syntheffects/sounds/685256/"
+    },
+    {
+      "what": "SFX \"horn_fail_wahwah_1.wav\" (freesound #362206) -> fail-2",
+      "author": "TaranP",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/TaranP/sounds/362206/"
+    },
+    {
+      "what": "SFX \"Reversed Crash Cymbal - Low\" (freesound #674292) -> reverse-2",
+      "author": "TheEndOfACycle",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/TheEndOfACycle/sounds/674292/"
+    },
+    {
+      "what": "SFX \"Punch_02.wav\" (freesound #118513) -> punch-2",
+      "author": "thefsoundman",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/thefsoundman/sounds/118513/"
+    },
+    {
+      "what": "SFX \"5DMkII shutter sound.wav\" (freesound #231286) -> shutter-2",
+      "author": "ulose2piranha",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/ulose2piranha/sounds/231286/"
+    },
+    {
+      "what": "SFX \"Sword Contact (with swipe)\" (freesound #591155) -> metal-2",
+      "author": "ultraaxvii",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/ultraaxvii/sounds/591155/"
+    },
+    {
+      "what": "SFX \"Glass Break\" (freesound #221528) -> glass-1",
+      "author": "unfa",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/unfa/sounds/221528/"
+    },
+    {
+      "what": "SFX \"Thunder (Kraków, Poland, 20.05.2013)\" (freesound #188767) -> thunder-3",
+      "author": "vonz",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/vonz/sounds/188767/"
+    },
+    {
+      "what": "SFX \"BRAAM-HIT\" (freesound #431316) -> braam-2",
+      "author": "vykroft",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/vykroft/sounds/431316/"
+    },
+    {
+      "what": "SFX \"Cinematic Trailer Hit Explosion CC0.mp3\" (freesound #513110) -> impact-9",
+      "author": "Wakerone",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Wakerone/sounds/513110/"
+    },
+    {
+      "what": "SFX \"LightRingingClang.mp3\" (freesound #351372) -> metal-4",
+      "author": "wilhellboy",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/wilhellboy/sounds/351372/"
+    },
+    {
+      "what": "SFX \"Short-Fireball-Woosh.flac\" (freesound #267887) -> fire-1",
+      "author": "wjl",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/wjl/sounds/267887/"
+    },
+    {
+      "what": "SFX \"door_close\" (freesound #266682) -> slam-4",
+      "author": "wjtaylor",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/wjtaylor/sounds/266682/"
+    },
+    {
+      "what": "SFX \"IMPACT DOWNER\" (freesound #535554) -> impact-5",
+      "author": "XHALE303",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/XHALE303/sounds/535554/"
+    },
+    {
+      "what": "SFX \"BRAAMS and TIMPANI\" (freesound #592041) -> braam-3",
+      "author": "XHALE303",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/XHALE303/sounds/592041/"
+    },
+    {
+      "what": "SFX \"Hit reverb (natural)\" (freesound #701309) -> impact-7",
+      "author": "xkeril",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/xkeril/sounds/701309/"
+    },
+    {
+      "what": "SFX \"Hit reverb (dark)\" (freesound #701308) -> impact-8",
+      "author": "xkeril",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/xkeril/sounds/701308/"
+    },
+    {
+      "what": "SFX \"Notification Sound\" (freesound #235911) -> notify-1",
+      "author": "yfjesse",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/yfjesse/sounds/235911/"
+    },
+    {
+      "what": "SFX \"Fire Burst Flash\" (freesound #539972) -> fire-3",
+      "author": "Za-Games",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Za-Games/sounds/539972/"
+    },
+    {
+      "what": "SFX \"Moving piece on a boardgame\" (freesound #556387) -> capture-5, capture-6, castle-2, move-6",
+      "author": "zachrau",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/zachrau/sounds/556387/"
+    },
+    {
+      "what": "Music \"Ossuary 1 - A Beginning\" (music/ossuary-beginning.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ossuary%201%20-%20A%20Beginning.mp3"
+    },
+    {
+      "what": "Music \"Sunset at Glengorm\" (music/sunset-glengorm.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sunset%20at%20Glengorm.mp3"
+    },
+    {
+      "what": "Music \"Constance\" (music/constance.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Constance.mp3"
+    },
+    {
+      "what": "Music \"Impending Boom\" (music/impending-boom.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Impending%20Boom.mp3"
+    },
+    {
+      "what": "Music \"Hitman\" (music/hitman.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hitman.mp3"
+    },
+    {
+      "what": "Music \"Lewis and Dekalb\" (music/lewis-and-dekalb.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lewis%20and%20Dekalb.mp3"
+    },
+    {
+      "what": "Music \"MTA\" (music/mta.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/MTA.mp3"
+    },
+    {
+      "what": "Music \"Five Armies\" (music/five-armies.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3"
+    },
+    {
+      "what": "Music \"Undaunted\" (music/undaunted.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Undaunted.mp3"
+    },
+    {
+      "what": "Music \"Heroic Age\" (music/heroic-age.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3"
+    }
+  ]
+}

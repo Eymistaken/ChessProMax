@@ -1,0 +1,136 @@
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+/// Directory for saved games and settings (~/.local/share/<identifier>).
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Atomically write `<key>.json` (write to a temp file, then rename).
+#[tauri::command]
+fn save_state(app: AppHandle, key: String, data: String) -> Result<(), String> {
+    if !valid_key(&key) {
+        return Err("invalid key".into());
+    }
+    let dir = data_dir(&app)?;
+    let tmp = dir.join(format!("{key}.json.tmp"));
+    let dst = dir.join(format!("{key}.json"));
+    fs::write(&tmp, data.as_bytes()).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn load_state(app: AppHandle, key: String) -> Result<Option<String>, String> {
+    if !valid_key(&key) {
+        return Err("invalid key".into());
+    }
+    let path = data_dir(&app)?.join(format!("{key}.json"));
+    match fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn delete_state(app: AppHandle, key: String) -> Result<(), String> {
+    if !valid_key(&key) {
+        return Err("invalid key".into());
+    }
+    let path = data_dir(&app)?.join(format!("{key}.json"));
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn toggle_fullscreen(window: WebviewWindow) -> Result<bool, String> {
+    let on = !window.is_fullscreen().map_err(|e| e.to_string())?;
+    window.set_fullscreen(on).map_err(|e| e.to_string())?;
+    Ok(on)
+}
+
+#[tauri::command]
+fn set_fullscreen(window: WebviewWindow, on: bool) -> Result<(), String> {
+    window.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
+/// Development aid: write a PNG snapshot of the canvas to the data dir.
+#[tauri::command]
+fn debug_snapshot(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, String> {
+    if !cfg!(debug_assertions) || !valid_key(&name) {
+        return Err("unavailable".into());
+    }
+    let path = data_dir(&app)?.join(format!("{name}.png"));
+    fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[cfg(target_os = "linux")]
+fn tune_webkit(window: &WebviewWindow) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+    let _ = window.with_webview(|webview| {
+        let view = webview.inner();
+        if let Some(settings) = view.settings() {
+            settings.set_enable_webgl(true);
+            settings.set_enable_webaudio(true);
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+            settings.set_media_playback_requires_user_gesture(false);
+            settings.set_javascript_can_access_clipboard(true);
+            settings.set_enable_developer_extras(cfg!(debug_assertions));
+            settings.set_enable_write_console_messages_to_stdout(cfg!(debug_assertions));
+        }
+    });
+}
+
+pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        // The DMA-BUF renderer shows a blank window on some NVIDIA setups.
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+            && std::path::Path::new("/proc/driver/nvidia").exists()
+        {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            save_state,
+            load_state,
+            delete_state,
+            toggle_fullscreen,
+            set_fullscreen,
+            debug_snapshot,
+            quit_app
+        ])
+        .setup(|app| {
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                tune_webkit(&window);
+            }
+            let _ = app;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running ChessProMax");
+}

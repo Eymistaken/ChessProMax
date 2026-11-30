@@ -1,0 +1,203 @@
+import { settings, type FxPreset } from '../core/settings.ts';
+import { t } from '../core/i18n.ts';
+import { audio } from '../audio/audio.ts';
+import { TIME_CONTROLS, makeTimeControl, type TimeControl, type SavedGame } from '../core/game.ts';
+import { h, icon } from './dom.ts';
+
+export interface MenuHandlers {
+  resume(): void;
+  start(opts: { tc: TimeControl | null; names: { w: string; b: string } }): void;
+  settings(): void;
+  credits(): void;
+  quit(): void;
+}
+
+function tcLabel(tc: TimeControl | null): string {
+  if (!tc) return t('untimed');
+  return `${tc.initialMs / 60000}+${tc.incrementMs / 1000}`;
+}
+
+/** Title screen with an editorial numbered menu and the new-game composer. */
+export class Menu {
+  el: HTMLElement;
+  private composer: HTMLElement;
+  private list: HTMLElement;
+  private selectedTc: string;
+  private custom = { min: 7, inc: 4 };
+
+  constructor(parent: HTMLElement, private hnd: MenuHandlers) {
+    this.selectedTc = settings.get().lastTimeControl || '5+3';
+    this.list = h('nav', { class: 'menu-list' });
+    this.composer = h('div', { class: 'composer' });
+    this.el = h(
+      'div',
+      { class: 'home' },
+      h(
+        'div',
+        { class: 'home-left' },
+        h(
+          'header',
+          { class: 'brand' },
+          h('div', { class: 'brand-kicker' }, t('appTagline')),
+          h('h1', { class: 'brand-title' }, h('span', { class: 'b1' }, 'CHESS'), h('span', { class: 'b2' }, h('em', {}, 'PRO'), 'MAX')),
+          h('div', { class: 'brand-rule' }),
+        ),
+        this.list,
+        h('footer', { class: 'home-foot', lang: 'en' }, 'v1.0 · Stockfish 19 · ', h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'))),
+      ),
+      this.composer,
+    );
+    parent.appendChild(this.el);
+  }
+
+  show(saved: SavedGame | null): void {
+    this.el.classList.remove('hidden');
+    this.renderList(saved);
+    this.composer.classList.remove('open');
+    requestAnimationFrame(() => this.el.classList.add('in'));
+  }
+
+  hide(): void {
+    this.el.classList.remove('in');
+    this.el.classList.add('hidden');
+  }
+
+  private renderList(saved: SavedGame | null): void {
+    const items: { label: string; meta?: string; fn: () => void; primary?: boolean }[] = [];
+    if (saved && !saved.result && saved.plies.length > 0) {
+      const n = Math.ceil(saved.plies.length / 2);
+      const who = saved.names.w || t('white');
+      const who2 = saved.names.b || t('black');
+      items.push({ label: t('continue'), meta: `${tcLabel(saved.tc)} · ${t('moveN', { n })} · ${who} ${t('vs')} ${who2}`, fn: () => this.hnd.resume(), primary: true });
+    }
+    items.push({ label: t('newGame'), fn: () => this.openComposer() });
+    items.push({ label: t('settings'), fn: () => this.hnd.settings() });
+    items.push({ label: t('credits'), fn: () => this.hnd.credits() });
+    items.push({ label: t('quit'), fn: () => this.hnd.quit() });
+    this.list.replaceChildren(
+      ...items.map((it, i) =>
+        h(
+          'button',
+          {
+            class: 'menu-item' + (it.primary ? ' primary' : ''),
+            style: `--i:${i}`,
+            onclick: () => {
+              audio.unlock();
+              audio.ui('ui-click');
+              it.fn();
+            },
+            onpointerenter: () => audio.ui('ui-hover'),
+          },
+          h('span', { class: 'mi-num' }, String(i + 1).padStart(2, '0')),
+          h('span', { class: 'mi-label' }, it.label),
+          it.meta ? h('span', { class: 'mi-meta' }, it.meta) : null,
+        ),
+      ),
+    );
+  }
+
+  private openComposer(): void {
+    const s = settings.get();
+    const names = { w: s.names.w, b: s.names.b };
+    const groups: { key: 'bullet' | 'blitz' | 'rapid' | 'classical'; label: string }[] = [
+      { key: 'bullet', label: t('bullet') },
+      { key: 'blitz', label: t('blitz') },
+      { key: 'rapid', label: t('rapid') },
+      { key: 'classical', label: t('classical') },
+    ];
+    const chips: HTMLElement[] = [];
+    const chip = (id: string, label: string, sub?: string) => {
+      const b = h('button', { class: 'tc-chip', onclick: () => { audio.ui('ui-click'); this.selectedTc = id; paint(); } }, h('b', {}, label), sub ? h('small', {}, sub) : null);
+      (b as any)._id = id;
+      chips.push(b);
+      return b;
+    };
+    const customMin = h('input', { type: 'number', min: '0.5', max: '180', step: '0.5', value: String(this.custom.min) }) as HTMLInputElement;
+    const customInc = h('input', { type: 'number', min: '0', max: '60', step: '1', value: String(this.custom.inc) }) as HTMLInputElement;
+    customMin.addEventListener('input', () => (this.custom.min = Math.max(0.5, Number(customMin.value) || 5)));
+    customInc.addEventListener('input', () => (this.custom.inc = Math.max(0, Number(customInc.value) || 0)));
+    const customBox = h('div', { class: 'custom-tc' }, h('label', {}, t('minutes'), customMin), h('label', {}, t('increment'), customInc));
+    const paint = () => {
+      chips.forEach((c) => c.classList.toggle('on', (c as any)._id === this.selectedTc));
+      customBox.classList.toggle('on', this.selectedTc === 'custom');
+    };
+    const presetCard = (id: Exclude<FxPreset, 'custom'>, title: string, desc: string, glyph: string) => {
+      const b = h(
+        'button',
+        { class: 'preset-card' + (settings.get().fxPreset === id ? ' on' : ''), 'data-p': id, onclick: () => { audio.ui('ui-toggle'); settings.applyPreset(id); presets.forEach((p) => p.classList.toggle('on', p.dataset.p === id)); } },
+        h('span', { class: 'pc-glyph' }, glyph),
+        h('b', {}, title),
+        h('small', {}, desc),
+      );
+      return b;
+    };
+    const presets = [
+      presetCard('clean', t('presetClean'), t('presetCleanDesc'), 'I'),
+      presetCard('cinematic', t('presetCinematic'), t('presetCinematicDesc'), 'II'),
+      presetCard('chaos', t('presetChaos'), t('presetChaosDesc'), 'III'),
+    ];
+    const wIn = h('input', { type: 'text', maxlength: '18', placeholder: t('whiteName'), value: names.w }) as HTMLInputElement;
+    const bIn = h('input', { type: 'text', maxlength: '18', placeholder: t('blackName'), value: names.b }) as HTMLInputElement;
+    const start = () => {
+      let tc: TimeControl | null = null;
+      if (this.selectedTc === 'custom') tc = makeTimeControl(this.custom.min, this.custom.inc, 'custom');
+      else if (this.selectedTc !== 'untimed') tc = TIME_CONTROLS.find((x) => x.id === this.selectedTc) ?? null;
+      const nm = { w: wIn.value.trim(), b: bIn.value.trim() };
+      settings.update({ names: nm, lastTimeControl: this.selectedTc });
+      audio.ui('ui-confirm');
+      this.hnd.start({ tc, names: nm });
+    };
+    this.composer.replaceChildren(
+      h(
+        'div',
+        { class: 'composer-inner' },
+        h('header', { class: 'composer-head' }, h('h2', {}, t('newGame')), h('button', { class: 'icon-btn', onclick: () => { audio.ui('ui-close'); this.composer.classList.remove('open'); }, 'aria-label': t('close') }, icon('close'))),
+        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('timeControl')),
+          h('div', { class: 'tc-groups' },
+            groups.map((g) => h('div', { class: 'tc-group' }, h('span', { class: 'tc-group-label' }, g.label), h('div', { class: 'tc-row' }, TIME_CONTROLS.filter((x) => x.family === g.key).map((x) => chip(x.id, x.id))))),
+            h('div', { class: 'tc-group' }, h('span', { class: 'tc-group-label' }, '∞'), h('div', { class: 'tc-row' }, chip('untimed', t('untimed')), chip('custom', t('custom')))),
+          ),
+          customBox,
+        ),
+        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, `${t('white')} ${t('vs')} ${t('black')}`), h('div', { class: 'names' }, h('span', { class: 'chip-w name-chip' }), wIn, h('span', { class: 'chip-b name-chip' }), bIn)),
+        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('fxMode')), h('div', { class: 'presets' }, presets)),
+        h('button', { class: 'btn primary big start-btn', onclick: start }, t('start'), icon('play', 20)),
+      ),
+    );
+    paint();
+    requestAnimationFrame(() => this.composer.classList.add('open'));
+  }
+}
+
+export function openCredits(): void {
+  audio.ui('ui-open');
+  const m = audio.manifest;
+  const groups: Record<string, typeof m.credits> = {};
+  for (const c of m.credits ?? []) (groups[c.what.split(':')[0]] ??= []).push(c);
+  const wrap = h(
+    'div',
+    { class: 'drawer-wrap', onclick: (e: MouseEvent) => e.target === wrap && close() },
+    h(
+      'div',
+      { class: 'drawer credits' },
+      h('header', { class: 'drawer-head' }, h('h2', {}, t('creditsTitle')), h('button', { class: 'icon-btn', onclick: () => close(), 'aria-label': t('close') }, icon('close'))),
+      h(
+        'div',
+        { class: 'drawer-body' },
+        h('p', { class: 'credits-intro' }, t('creditsIntro')),
+        h('section', { class: 'set-section' }, h('h3', {}, 'Engine'), h('p', { class: 'credit' }, h('b', {}, 'Stockfish 19 (lite NNUE, WASM)'), ' — The Stockfish developers, GPL-3.0. stockfish.js by Nathan Rugg.')),
+        h('section', { class: 'set-section' }, h('h3', {}, 'Libraries'), h('p', { class: 'credit' }, 'chess.js (BSD-2-Clause), PixiJS & pixi-filters (MIT), Tauri (MIT/Apache-2.0), Fontsource fonts: Anton, Bebas Neue, Cinzel, Oswald, Inter Tight, JetBrains Mono (SIL OFL 1.1). Opening names: lichess-org/chess-openings (CC0).')),
+        h('section', { class: 'set-section' }, h('h3', {}, t('sPieces')), (m.pieces ?? []).map((p) => h('p', { class: 'credit' }, h('b', {}, p.name), ` — ${p.author ?? ''} · ${p.license ?? ''}`))),
+        Object.entries(groups).map(([k, list]) =>
+          h('section', { class: 'set-section' }, h('h3', {}, k), list.map((c) => h('p', { class: 'credit' }, h('b', {}, c.what), ` — ${c.author} · ${c.license}`, c.source ? h('small', {}, c.source) : null))),
+        ),
+      ),
+    ),
+  );
+  const close = () => {
+    audio.ui('ui-close');
+    wrap.classList.add('out');
+    setTimeout(() => wrap.remove(), 220);
+  };
+  document.getElementById('screens')!.appendChild(wrap);
+}

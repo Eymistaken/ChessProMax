@@ -1,0 +1,1648 @@
+import { Container, Graphics, Sprite, Text, TextStyle, type Filter } from 'pixi.js';
+import { GlowFilter, type GlitchFilter, type RGBSplitFilter, type ZoomBlurFilter, type ShockwaveFilter, type BulgePinchFilter, type GodrayFilter, type AdvancedBloomFilter, type TwistFilter, type MotionBlurFilter, type PixelateFilter } from 'pixi-filters';
+import type { ColorMatrixFilter } from 'pixi.js';
+import type { Stage } from '../render/stage.ts';
+import type { BoardView, PieceView } from '../render/board.ts';
+import type { AudioEngine, PlayOpts } from '../audio/audio.ts';
+import type { FxToggles } from '../core/settings.ts';
+import type { Classification } from '../analysis/types.ts';
+import { clock, E, rand, pick, chance, lerp, type Ease } from './tween.ts';
+import { FilterBank, uniforms, type FilterName } from './filters.ts';
+import { Particles, Shards } from './particles.ts';
+import { beamTexture, holeTexture, laserTexture, radialTexture, vignetteTexture } from '../render/textures.ts';
+import { C, CLASS_COLOR, CLASS_SYMBOL } from './palette.ts';
+
+export type Pt = { x: number; y: number };
+
+export type CaptionStyle =
+  | 'slam'
+  | 'trailer'
+  | 'stack'
+  | 'glitch'
+  | 'type'
+  | 'stamp'
+  | 'split'
+  | 'subtitle'
+  | 'outline'
+  | 'pop'
+  | 'impact'
+  | 'whisper';
+
+export interface CaptionOpts {
+  color?: number;
+  accent?: number;
+  hold?: number;
+  /** Relative size multiplier. */
+  size?: number;
+  x?: number;
+  y?: number;
+  sub?: string;
+  rotation?: number;
+  sfx?: boolean;
+  font?: 'anton' | 'bebas' | 'cinzel' | 'oswald' | 'mono';
+}
+
+export type GradeName =
+  | 'mono'
+  | 'noir'
+  | 'redkeep'
+  | 'goldkeep'
+  | 'tealkeep'
+  | 'sepia'
+  | 'cold'
+  | 'warm'
+  | 'tealorange'
+  | 'bleach'
+  | 'negative'
+  | 'vintage'
+  | 'night'
+  | 'technicolor'
+  | 'polaroid'
+  | 'kodachrome'
+  | 'lsd'
+  | 'blood'
+  | 'toxic'
+  | 'dream';
+
+const FONTS: Record<NonNullable<CaptionOpts['font']>, string> = {
+  anton: 'Anton, Impact, sans-serif',
+  bebas: '"Bebas Neue", Anton, sans-serif',
+  cinzel: 'Cinzel, serif',
+  oswald: '"Oswald Variable", Oswald, sans-serif',
+  mono: '"JetBrains Mono", monospace',
+};
+
+/**
+ * The effect toolkit: every primitive used by sequences. All durations are on
+ * the shared fx clock (slow-mo aware, skippable). Each primitive cleans up
+ * after itself; `reset()` is the safety net.
+ */
+export class Fx {
+  stage: Stage;
+  board: BoardView;
+  audio: AudioEngine;
+  bank: FilterBank;
+  wp: Particles;
+  sp: Particles;
+  shards: Shards;
+  /** 0..1 global effect intensity. */
+  I = 0.7;
+  /** 0..1 frequency knob (used by the director). */
+  F = 0.6;
+  on: FxToggles = {
+    camera: true,
+    shake: true,
+    flashes: true,
+    glitch: true,
+    particles: true,
+    captions: true,
+    slowmo: true,
+    colorGrade: true,
+    letterbox: true,
+    lights: true,
+  };
+  safe = false;
+  quality: 0 | 1 | 2 = 2;
+  captionLang: 'tr' | 'en' | 'mix' = 'mix';
+
+  private flashG = new Graphics();
+  private letterTop = new Graphics();
+  private letterBot = new Graphics();
+  private letterAmt = 0;
+  private vignette: Sprite;
+  private vigAmt = 0;
+  private captionLayer = new Container();
+  private bgTextLayer = new Container();
+  badgeLayer = new Container();
+  private worldTop = new Container();
+  private worldUnder = new Container();
+  private spot: Sprite;
+  private cleanups = new Set<() => void>();
+  private pieceGlows = new Map<PieceView, GlowFilter>();
+
+  constructor(stage: Stage, board: BoardView, audio: AudioEngine) {
+    this.stage = stage;
+    this.board = board;
+    this.audio = audio;
+    this.bank = new FilterBank(stage);
+    this.wp = new Particles(stage.overFx);
+    this.shards = new Shards(stage.overFx);
+    stage.overFx.addChild(this.worldTop);
+    stage.underFx.addChild(this.worldUnder);
+    this.spot = new Sprite(holeTexture(512, 0.16, 0.5));
+    this.spot.anchor.set(0.5);
+    this.spot.alpha = 0;
+    this.spot.visible = false;
+    stage.overFx.addChildAt(this.spot, 0);
+    stage.bg.addChild(this.bgTextLayer);
+    stage.overFx.addChild(this.badgeLayer);
+    this.vignette = new Sprite(vignetteTexture());
+    this.vignette.alpha = 0;
+    stage.screenFx.addChild(this.vignette, this.captionLayer);
+    this.sp = new Particles(stage.screenFx);
+    stage.top.addChild(this.letterTop, this.letterBot, this.flashG);
+    stage.onResize(() => this.layoutScreen());
+    this.layoutScreen();
+  }
+
+  // ------------------------------------------------------------------
+  // Frame update
+  // ------------------------------------------------------------------
+
+  private dustAcc = 0;
+
+  update(): void {
+    const dt = clock.lastScaledDt;
+    // Ambient dust motes drifting through the light.
+    if (this.on.particles && this.quality >= 1) {
+      this.dustAcc += clock.lastRealDt;
+      if (this.dustAcc > 260) {
+        this.dustAcc = 0;
+        const L = this.stage.layout;
+        this.sp.emit({ shape: 'dot', x: Math.random() * L.w, y: L.h * (0.2 + Math.random() * 0.8), count: 1, speed: [6, 22], angle: -Math.PI / 2, cone: 1.2, life: [4000, 7000], size: [0.05, 0.12], endSize: 1, colors: [0xffe2b8, 0xece4d4], alpha: 0.22, endAlpha: 0, fadeIn: 0.3, drag: 0.1, wobble: 14 });
+      }
+    }
+    this.wp.update(dt);
+    this.sp.update(dt);
+    this.shards.update(dt);
+    this.bank.update(clock.time, clock.lastRealDt);
+  }
+
+  get sq(): number {
+    return this.stage.layout.sq;
+  }
+
+  get W(): number {
+    return this.stage.layout.w;
+  }
+
+  get H(): number {
+    return this.stage.layout.h;
+  }
+
+  /** Effect magnitude helper: scales a value by intensity. */
+  m(v: number, floor = 0.25): number {
+    return v * (floor + (1 - floor) * this.I);
+  }
+
+  center(sq: string): Pt {
+    return this.stage.squareCenter(sq);
+  }
+
+  toScreen(p: Pt): Pt {
+    return this.stage.worldToScreen(p.x, p.y);
+  }
+
+  private layoutScreen(): void {
+    const L = this.stage.layout;
+    this.vignette.width = L.w;
+    this.vignette.height = L.h;
+    this.wp.unit = L.sq / 64;
+    this.sp.unit = Math.min(L.w, L.h) / 600;
+    this.drawLetterbox();
+  }
+
+  // ------------------------------------------------------------------
+  // Camera
+  // ------------------------------------------------------------------
+
+  /** Move the camera so `p` drifts toward the screen center, zoomed. */
+  focus(p: Pt, zoom: number, dur: number, ease: Ease = E.outExpo, opts: { rot?: number; frac?: number } = {}): Promise<void> {
+    const cam = this.stage.camera;
+    const L = this.stage.layout;
+    const rest = cam.rest(L);
+    if (!this.on.camera) {
+      zoom = 1 + Math.min(0.04, (zoom - 1) * 0.3);
+      opts = { ...opts, rot: 0, frac: 0.15 };
+    }
+    const z = 1 + (zoom - 1) * (0.35 + 0.65 * this.I);
+    const frac = opts.frac ?? Math.min(1, 0.55 + (z - 1) * 0.6);
+    const f = this.frame(lerp(rest.cx, p.x, frac), lerp(rest.cy, p.y, frac), z);
+    return clock.tween(cam, { cx: f.cx, cy: f.cy, zoom: z, rot: (opts.rot ?? 0) * this.I }, dur, ease);
+  }
+
+  /** Keep a zoomed view on the board (no empty margins), like a cropped edit. */
+  frame(cx: number, cy: number, z: number): { cx: number; cy: number } {
+    if (z <= 1.001) return { cx, cy };
+    const L = this.stage.layout;
+    const m = L.sq * 0.45;
+    const axis = (c: number, view: number, a0: number, a1: number) =>
+      a1 - a0 <= view ? (a0 + a1) / 2 : Math.max(a0 + view / 2, Math.min(a1 - view / 2, c));
+    return {
+      cx: axis(cx, L.w / z, L.boardX - m, L.boardX + L.boardSize + m),
+      cy: axis(cy, L.h / z, L.boardY - m, L.boardY + L.boardSize + m),
+    };
+  }
+
+  camTo(t: { cx?: number; cy?: number; zoom?: number; rot?: number }, dur: number, ease: Ease = E.inOutCubic): Promise<void> {
+    const cam = this.stage.camera;
+    const target: Record<string, number> = {};
+    if (t.zoom !== undefined && t.zoom > 1 && t.cx !== undefined && t.cy !== undefined) {
+      const f = this.frame(t.cx, t.cy, t.zoom);
+      t = { ...t, cx: f.cx, cy: f.cy };
+    }
+    if (t.cx !== undefined) target.cx = t.cx;
+    if (t.cy !== undefined) target.cy = t.cy;
+    if (t.zoom !== undefined) target.zoom = this.on.camera ? t.zoom : 1;
+    if (t.rot !== undefined) target.rot = this.on.camera ? t.rot : 0;
+    return clock.tween(cam, target, dur, ease);
+  }
+
+  camReset(dur = 420, ease: Ease = E.inOutCubic): Promise<void> {
+    const cam = this.stage.camera;
+    const r = cam.rest(this.stage.layout);
+    return clock.tween(cam, { cx: r.cx, cy: r.cy, zoom: 1, rot: 0, offX: 0, offY: 0 }, dur, ease);
+  }
+
+  /** Quick zoom pulse (beat bump). */
+  bump(amount = 0.05, dur = 220): Promise<void> {
+    if (!this.on.camera) return Promise.resolve();
+    const cam = this.stage.camera;
+    const base = cam.zoom;
+    const a = this.m(amount);
+    return clock.anim(dur, (k, raw) => {
+      cam.zoom = base + a * Math.sin(Math.PI * raw) * (1 - raw * 0.3);
+    }, E.linear).then(() => {
+      cam.zoom = base;
+    });
+  }
+
+  shake(trauma: number): void {
+    if (!this.on.shake) return;
+    this.stage.camera.addTrauma(this.m(trauma, 0.3) * (this.safe ? 0.4 : 1));
+  }
+
+  kick(dx: number, dy: number): void {
+    if (!this.on.shake) return;
+    const s = this.m(1, 0.3) * (this.safe ? 0.4 : 1);
+    this.stage.camera.kick(dx * s, dy * s);
+  }
+
+  /** Whip pan: fast offset with motion blur, then return. */
+  async whip(dx: number, dy: number, dur = 260): Promise<void> {
+    if (!this.on.camera) return;
+    const cam = this.stage.camera;
+    const mb = this.on.glitch ? this.bank.acquire<MotionBlurFilter>('motionBlur') : null;
+    await clock.anim(dur, (k, raw) => {
+      const s = Math.sin(Math.PI * raw);
+      cam.offX = dx * s * this.I;
+      cam.offY = dy * s * this.I;
+      if (mb) mb.velocity = { x: dx * 0.12 * s, y: dy * 0.12 * s };
+    }, E.linear);
+    cam.offX = cam.offY = 0;
+    if (mb) {
+      mb.velocity = { x: 0, y: 0 };
+      this.bank.release('motionBlur');
+    }
+  }
+
+  /** Slow rotation drift (dutch angle) in radians. */
+  dutch(angle: number, dur: number, ease: Ease = E.outCubic): Promise<void> {
+    if (!this.on.camera) return Promise.resolve();
+    return clock.tween(this.stage.camera, { rot: angle * this.I }, dur, ease);
+  }
+
+  // ------------------------------------------------------------------
+  // Time
+  // ------------------------------------------------------------------
+
+  slowmo(scale: number, rampMs = 120): Promise<void> {
+    if (!this.on.slowmo) return Promise.resolve();
+    const target = lerp(1, scale, 0.5 + 0.5 * this.I);
+    return clock.tween(clock, { timeScale: target }, rampMs, E.outCubic, { scaled: false });
+  }
+
+  speed(scale: number, rampMs = 160): Promise<void> {
+    return clock.tween(clock, { timeScale: scale }, rampMs, E.inOutCubic, { scaled: false });
+  }
+
+  hitStop(ms: number): void {
+    if (!this.on.slowmo) return;
+    clock.hitStop(this.m(ms, 0.4));
+  }
+
+  wait(ms: number, scaled = true): Promise<void> {
+    return clock.wait(ms, scaled);
+  }
+
+  // ------------------------------------------------------------------
+  // Screen overlays
+  // ------------------------------------------------------------------
+
+  async flash(color = 0xffffff, alpha = 0.8, dur = 180, ease: Ease = E.outQuad): Promise<void> {
+    if (!this.on.flashes) alpha *= 0.25;
+    if (this.safe) alpha = Math.min(alpha, 0.22);
+    const a = this.m(alpha, 0.35);
+    const g = this.flashG;
+    const L = this.stage.layout;
+    await clock.anim(dur, (k) => {
+      g.clear();
+      const v = a * (1 - k);
+      if (v > 0.003) g.rect(0, 0, L.w, L.h).fill({ color, alpha: v });
+    }, ease, { scaled: false });
+    g.clear();
+  }
+
+  /** Strobe: a few rapid flashes (disabled in safe mode). */
+  async strobe(color = 0xffffff, count = 3, gap = 70): Promise<void> {
+    if (this.safe || !this.on.flashes) return this.flash(color, 0.3, 200);
+    for (let i = 0; i < count; i++) {
+      void this.flash(color, 0.55, gap * 0.9, E.linear);
+      await clock.wait(gap, false);
+    }
+  }
+
+  async letterbox(on: boolean, dur = 380): Promise<void> {
+    if (!this.on.letterbox && on) return;
+    const from = this.letterAmt;
+    const to = on ? 1 : 0;
+    await clock.anim(dur, (k) => {
+      this.letterAmt = from + (to - from) * k;
+      this.drawLetterbox();
+    }, E.inOutCubic, { scaled: false });
+  }
+
+  private drawLetterbox(): void {
+    const L = this.stage.layout;
+    const barH = this.letterAmt * Math.max(0, (L.h - L.w / 2.39) / 2, L.h * 0.09);
+    this.letterTop.clear();
+    this.letterBot.clear();
+    if (barH < 0.5) return;
+    this.letterTop.rect(0, 0, L.w, barH).fill(0x000000);
+    this.letterBot.rect(0, L.h - barH, L.w, barH).fill(0x000000);
+  }
+
+  vignettePulse(amount: number, dur: number, color = 0x000000): Promise<void> {
+    this.vignette.tint = color;
+    const a = this.m(amount, 0.4);
+    return clock.anim(dur, (k, raw) => {
+      this.vignette.alpha = Math.max(this.vigAmt, a * Math.sin(Math.PI * raw));
+    }, E.linear).then(() => {
+      this.vignette.alpha = this.vigAmt;
+    });
+  }
+
+  vignetteTo(amount: number, dur: number, color = 0x000000): Promise<void> {
+    this.vignette.tint = color;
+    this.vigAmt = amount;
+    return clock.tween(this.vignette, { alpha: amount }, dur, E.inOutCubic);
+  }
+
+  /** Darken everything except a circle around p (world space). */
+  async spotlight(p: Pt, dur: number, darkness = 0.82, radiusSq = 1.6): Promise<void> {
+    if (!this.on.lights) return;
+    const s = this.spot;
+    s.visible = true;
+    s.position.set(p.x, p.y);
+    const size = (this.sq * radiusSq) / 0.16;
+    s.width = s.height = size;
+    await clock.tween(s, { alpha: this.m(darkness, 0.5) }, Math.min(240, dur * 0.3), E.outCubic);
+    await clock.wait(dur * 0.45);
+    await clock.tween(s, { alpha: 0 }, Math.min(320, dur * 0.3), E.inOutCubic);
+    s.visible = false;
+  }
+
+  spotlightOn(p: Pt, darkness = 0.8, radiusSq = 1.6, dur = 220): Promise<void> {
+    if (!this.on.lights) return Promise.resolve();
+    const s = this.spot;
+    s.visible = true;
+    s.position.set(p.x, p.y);
+    s.width = s.height = (this.sq * radiusSq) / 0.16;
+    return clock.tween(s, { alpha: this.m(darkness, 0.5) }, dur, E.outCubic);
+  }
+
+  spotlightOff(dur = 300): Promise<void> {
+    return clock.tween(this.spot, { alpha: 0 }, dur, E.inOutCubic).then(() => {
+      this.spot.visible = false;
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Filters
+  // ------------------------------------------------------------------
+
+  private hold<T extends Filter>(name: FilterName, fn: (f: T) => Promise<void>): Promise<void> {
+    const f = this.bank.acquire<T>(name);
+    if (!f) return Promise.resolve();
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        this.bank.release(name);
+      }
+    };
+    this.cleanups.add(release);
+    return fn(f).finally(() => {
+      release();
+      this.cleanups.delete(release);
+    });
+  }
+
+  rgbSplit(amount = 10, dur = 300): Promise<void> {
+    if (!this.on.glitch) return Promise.resolve();
+    const a = this.m(amount);
+    return this.hold<RGBSplitFilter>('rgbSplit', (f) =>
+      clock.anim(dur, (k) => {
+        const v = a * (1 - k);
+        const ang = Math.random() * Math.PI * 2;
+        f.red = { x: Math.cos(ang) * v, y: Math.sin(ang) * v * 0.4 };
+        f.green = { x: 0, y: 0 };
+        f.blue = { x: -Math.cos(ang) * v, y: -Math.sin(ang) * v * 0.4 };
+      }, E.outQuad),
+    );
+  }
+
+  glitch(dur = 280, amount = 1): Promise<void> {
+    if (!this.on.glitch) return Promise.resolve();
+    const a = this.m(amount) * (this.safe ? 0.4 : 1);
+    return this.hold<GlitchFilter>('glitch', async (f) => {
+      f.offset = 60 * a;
+      f.slices = 10;
+      let acc = 0;
+      await clock.anim(dur, (k) => {
+        acc++;
+        if (acc % 2 === 0) {
+          f.seed = Math.random();
+          f.shuffle();
+          f.refresh();
+        }
+        f.offset = 70 * a * (1 - k * 0.7);
+        f.red = { x: rand(-6, 6) * a, y: 0 };
+        f.blue = { x: rand(-6, 6) * a, y: 0 };
+      }, E.linear, { scaled: false });
+    });
+  }
+
+  vhs(dur = 600, amount = 1): Promise<void> {
+    if (!this.on.glitch) return Promise.resolve();
+    return this.hold('vhs', (f) =>
+      clock.anim(dur, (k, raw) => {
+        uniforms(f).uAmount = this.m(amount) * Math.sin(Math.PI * Math.min(1, raw * 1.4));
+      }, E.linear),
+    );
+  }
+
+  zoomBlur(p: Pt, strength = 0.25, dur = 320): Promise<void> {
+    const s = this.toScreen(p);
+    return this.hold<ZoomBlurFilter>('zoomBlur', (f) => {
+      f.center = { x: s.x, y: s.y };
+      f.innerRadius = this.sq * 0.6;
+      return clock.anim(dur, (k) => {
+        f.strength = this.m(strength) * (1 - k);
+      }, E.outQuad);
+    });
+  }
+
+  shockwave(p: Pt, opts: { amplitude?: number; wavelength?: number; speed?: number; dur?: number; brightness?: number } = {}): Promise<void> {
+    const s = this.toScreen(p);
+    const dur = opts.dur ?? 700;
+    return this.hold<ShockwaveFilter>('shockwave', (f) => {
+      f.center = { x: s.x, y: s.y };
+      f.amplitude = this.m(opts.amplitude ?? 28);
+      f.wavelength = opts.wavelength ?? this.sq * 2.2;
+      f.speed = opts.speed ?? this.sq * 14;
+      f.brightness = opts.brightness ?? 1.15;
+      f.radius = -1;
+      return clock.anim(dur, (k) => {
+        f.time = (k * dur) / 1000;
+      }, E.linear);
+    });
+  }
+
+  bulge(p: Pt, strength = 0.35, dur = 300, radiusSq = 2.4): Promise<void> {
+    const s = this.toScreen(p);
+    return this.hold<BulgePinchFilter>('bulge', (f) => {
+      f.center = { x: s.x / this.W, y: s.y / this.H };
+      f.radius = this.sq * radiusSq;
+      return clock.anim(dur, (k, raw) => {
+        f.strength = this.m(strength) * Math.sin(Math.PI * raw);
+      }, E.linear);
+    });
+  }
+
+  twist(p: Pt, angle = 2, dur = 500, radiusSq = 3): Promise<void> {
+    const s = this.toScreen(p);
+    return this.hold<TwistFilter>('twist', (f) => {
+      f.offset = { x: s.x, y: s.y };
+      f.radius = this.sq * radiusSq;
+      return clock.anim(dur, (k, raw) => {
+        f.angle = this.m(angle) * Math.sin(Math.PI * raw);
+      }, E.linear);
+    });
+  }
+
+  godrays(p: Pt | null, dur = 1200, alpha = 0.6, angle = 30): Promise<void> {
+    if (!this.on.lights) return Promise.resolve();
+    return this.hold<GodrayFilter>('godray', (f) => {
+      if (p) {
+        const s = this.toScreen(p);
+        f.parallel = false;
+        f.center = { x: s.x, y: s.y - this.H * 0.6 };
+      } else {
+        f.parallel = true;
+        f.angle = angle;
+      }
+      return clock.anim(dur, (k, raw) => {
+        f.alpha = this.m(alpha) * Math.sin(Math.PI * raw);
+      }, E.linear);
+    });
+  }
+
+  bloom(scale = 1.2, dur = 600): Promise<void> {
+    if (!this.on.lights) return Promise.resolve();
+    return this.hold<AdvancedBloomFilter>('bloom', (f) =>
+      clock.anim(dur, (k, raw) => {
+        f.bloomScale = this.m(scale) * Math.sin(Math.PI * raw);
+        f.brightness = 1 + 0.15 * Math.sin(Math.PI * raw);
+      }, E.linear),
+    );
+  }
+
+  pixelate(dur = 220, size = 14): Promise<void> {
+    if (!this.on.glitch) return Promise.resolve();
+    return this.hold<PixelateFilter>('pixelate', (f) =>
+      clock.anim(dur, (k) => {
+        const v = Math.max(1, Math.round(size * (1 - k)));
+        f.size = [v, v];
+      }, E.outQuad, { scaled: false }),
+    );
+  }
+
+  /** Anime impact frames: a few frames of hard black/white. */
+  async impactFrames(frames = 3, tint = 0xffffff): Promise<void> {
+    if (this.safe || !this.on.flashes) return;
+    await this.hold('impact', async (f) => {
+      const u = uniforms(f);
+      u.uTint = new Float32Array([((tint >> 16) & 255) / 255, ((tint >> 8) & 255) / 255, (tint & 255) / 255]);
+      for (let i = 0; i < frames; i++) {
+        u.uMix = 1;
+        u.uInvert = i % 2;
+        u.uThreshold = rand(0.35, 0.55);
+        await clock.wait(45, false);
+      }
+      u.uMix = 0;
+    });
+  }
+
+  speedLines(p: Pt, dur = 600, color = 0xffffff, amount = 0.85): Promise<void> {
+    const s = this.toScreen(p);
+    return this.hold('speedLines', (f) => {
+      const u = uniforms(f);
+      u.uCenter = new Float32Array([s.x / this.W, s.y / this.H]);
+      u.uAspect = this.W / this.H;
+      u.uColor = new Float32Array([((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255]);
+      u.uInner = 0.12;
+      return clock.anim(dur, (k, raw) => {
+        u.uAmount = this.m(amount) * Math.min(1, Math.sin(Math.PI * raw) * 1.6);
+      }, E.linear);
+    });
+  }
+
+  lens(amount = 0.06, dur = 500, p?: Pt): Promise<void> {
+    const s = p ? this.toScreen(p) : { x: this.W / 2, y: this.H / 2 };
+    return this.hold('lens', (f) => {
+      const u = uniforms(f);
+      u.uCenter = new Float32Array([s.x / this.W, s.y / this.H]);
+      return clock.anim(dur, (k, raw) => {
+        const v = Math.sin(Math.PI * raw);
+        u.uAmount = this.m(amount) * v;
+        u.uVignette = 0.6 * v * this.I;
+      }, E.linear);
+    });
+  }
+
+  /** Apply a color grade: fade in, hold, fade out. */
+  async grade(name: GradeName, dur = 900, amount = 1, fadeIn = 140, fadeOut = 260): Promise<void> {
+    if (!this.on.colorGrade) return;
+    const strength = Math.min(1, amount * (0.55 + 0.45 * this.I));
+    const hold = Math.max(0, dur - fadeIn - fadeOut);
+    const run = (setter: (v: number) => void) =>
+      clock
+        .anim(fadeIn, (k) => setter(k * strength), E.outCubic)
+        .then(() => clock.wait(hold))
+        .then(() => clock.anim(fadeOut, (k) => setter((1 - k) * strength), E.inOutCubic));
+    if (name === 'redkeep' || name === 'goldkeep' || name === 'tealkeep') {
+      const hue = name === 'redkeep' ? 0.0 : name === 'goldkeep' ? 0.11 : 0.48;
+      return this.hold('selective', (f) => {
+        const u = uniforms(f);
+        u.uHue = hue;
+        u.uRange = name === 'redkeep' ? 0.07 : 0.09;
+        return run((v) => (u.uAmount = v));
+      });
+    }
+    if (name === 'tealorange' || name === 'cold' || name === 'warm' || name === 'blood' || name === 'toxic' || name === 'dream') {
+      const tones: Record<string, [number[], number[], number, number]> = {
+        tealorange: [[0.1, 0.45, 0.5], [1.0, 0.62, 0.3], 1.15, 1.1],
+        cold: [[0.15, 0.3, 0.6], [0.75, 0.9, 1.0], 1.1, 0.7],
+        warm: [[0.45, 0.25, 0.1], [1.0, 0.8, 0.55], 1.08, 1.05],
+        blood: [[0.22, 0.0, 0.0], [1.0, 0.62, 0.52], 1.32, 0.62],
+        toxic: [[0.05, 0.3, 0.1], [0.7, 1.0, 0.45], 1.2, 0.9],
+        dream: [[0.35, 0.2, 0.55], [1.0, 0.8, 0.95], 0.95, 0.9],
+      };
+      const [sh, hi, con, sat] = tones[name];
+      return this.hold('splitTone', (f) => {
+        const u = uniforms(f);
+        u.uShadow = new Float32Array(sh);
+        u.uHighlight = new Float32Array(hi);
+        u.uContrast = con;
+        u.uSaturation = sat;
+        return run((v) => (u.uAmount = v));
+      });
+    }
+    return this.hold<ColorMatrixFilter>('grade', (f) => {
+      f.reset();
+      switch (name) {
+        case 'mono':
+          f.desaturate();
+          break;
+        case 'noir':
+          f.desaturate();
+          f.contrast(0.6, true);
+          break;
+        case 'sepia':
+          f.sepia(false);
+          break;
+        case 'bleach':
+          f.saturate(-0.6, false);
+          f.contrast(0.4, true);
+          break;
+        case 'negative':
+          f.negative(false);
+          break;
+        case 'vintage':
+          f.vintage(false);
+          break;
+        case 'night':
+          f.night(0.4, false);
+          break;
+        case 'technicolor':
+          f.technicolor(false);
+          break;
+        case 'polaroid':
+          f.polaroid(false);
+          break;
+        case 'kodachrome':
+          f.kodachrome(false);
+          break;
+        case 'lsd':
+          f.lsd(false);
+          break;
+        default:
+          f.desaturate();
+      }
+      f.alpha = 0;
+      return run((v) => (f.alpha = v));
+    });
+  }
+
+  crt(dur = 800): Promise<void> {
+    return this.hold('crt', () => clock.wait(dur));
+  }
+
+  oldFilm(dur = 1200): Promise<void> {
+    return this.hold('oldFilm', () => clock.wait(dur));
+  }
+
+  halftone(dur = 500): Promise<void> {
+    return this.hold('dot', () => clock.wait(dur));
+  }
+
+  sketch(dur = 500): Promise<void> {
+    return this.hold('crossHatch', () => clock.wait(dur));
+  }
+
+  // ------------------------------------------------------------------
+  // World effects
+  // ------------------------------------------------------------------
+
+  burst(
+    p: Pt,
+    kind: 'sparks' | 'embers' | 'dust' | 'stars' | 'smoke' | 'glow' | 'debris' | 'confetti' | 'rays' | 'ring' | 'magic' | 'electric',
+    colors: readonly number[] = [0xffffff],
+    power = 1,
+  ): void {
+    if (!this.on.particles) return;
+    const P = this.wp;
+    const pw = power * (0.4 + 0.6 * this.I);
+    const cols = [...colors];
+    switch (kind) {
+      case 'sparks':
+        P.emit({ shape: 'spark', x: p.x, y: p.y, count: 34 * pw, speed: [260, 900], life: [260, 620], size: [0.35, 0.8], endSize: 0.3, colors: cols, drag: 3.2, align: true, stretch: 1.5, gravity: 500 });
+        break;
+      case 'embers':
+        P.emit({ shape: 'ember', x: p.x, y: p.y, count: 26 * pw, spread: 22, speed: [20, 90], angle: -Math.PI / 2, cone: 1.2, life: [900, 1800], size: [0.12, 0.3], endSize: 0.4, colors: cols, drag: 0.6, gravity: -60, wobble: 40, fadeIn: 0.15 });
+        break;
+      case 'dust':
+        P.emit({ shape: 'smoke', x: p.x, y: p.y + this.sq * 0.25, count: 14 * pw, spread: 12, speed: [60, 220], angle: 0, cone: Math.PI * 2, life: [380, 760], size: [0.5, 0.9], endSize: 1.8, colors: cols.length ? cols : [0xd8c7a8], drag: 4, alpha: 0.55, additive: false });
+        break;
+      case 'stars':
+        P.emit({ shape: 'star', x: p.x, y: p.y, count: 18 * pw, spread: 10, speed: [120, 520], life: [500, 1100], size: [0.25, 0.6], endSize: 0, colors: cols, drag: 2.5, spin: 6 });
+        break;
+      case 'smoke':
+        P.emit({ shape: 'smoke', x: p.x, y: p.y, count: 18 * pw, spread: 20, speed: [20, 120], angle: -Math.PI / 2, cone: 1.6, life: [800, 1600], size: [0.7, 1.2], endSize: 2.6, colors: cols.length ? cols : [0x3a3633], drag: 1.4, alpha: 0.5, additive: false, fadeIn: 0.1 });
+        break;
+      case 'glow':
+        P.emit({ shape: 'glow', x: p.x, y: p.y, count: 6 * pw, spread: 6, speed: [0, 40], life: [300, 600], size: [1.6, 2.6], endSize: 1.6, colors: cols, drag: 3, alpha: 0.8 });
+        break;
+      case 'debris':
+        P.emit({ shape: 'shard', x: p.x, y: p.y, count: 22 * pw, spread: 10, speed: [200, 700], life: [500, 1000], size: [0.12, 0.32], endSize: 0.6, colors: cols, drag: 1.2, gravity: 1600, spin: 14, additive: false });
+        break;
+      case 'confetti':
+        P.emit({ shape: 'square', x: p.x, y: p.y, count: 60 * pw, spread: 30, speed: [300, 900], angle: -Math.PI / 2, cone: 2.2, life: [1400, 2600], size: [0.14, 0.26], endSize: 1, colors: cols, drag: 1.6, gravity: 500, spin: 12, additive: false, wobble: 80 });
+        break;
+      case 'rays':
+        P.emit({ shape: 'streak', x: p.x, y: p.y, count: 20 * pw, speed: [500, 1400], life: [220, 420], size: [0.6, 1.4], endSize: 0.2, colors: cols, drag: 2.2, align: true, stretch: 2.5 });
+        break;
+      case 'ring':
+        P.emit({ shape: 'ring', x: p.x, y: p.y, count: 1, speed: [0, 0], life: [420, 420], size: [0.4, 0.4], endSize: 9, colors: cols, alpha: 0.9 });
+        break;
+      case 'magic':
+        P.emit({ shape: 'dot', x: p.x, y: p.y, count: 40 * pw, spread: 30, speed: [30, 260], life: [600, 1400], size: [0.08, 0.22], endSize: 0, colors: cols, drag: 1.2, gravity: -120, wobble: 120, fadeIn: 0.1 });
+        P.emit({ shape: 'star', x: p.x, y: p.y, count: 8 * pw, spread: 20, speed: [40, 200], life: [600, 1200], size: [0.2, 0.45], endSize: 0, colors: cols, drag: 2, spin: 5 });
+        break;
+      case 'electric':
+        P.emit({ shape: 'spark', x: p.x, y: p.y, count: 26 * pw, speed: [400, 1200], life: [120, 280], size: [0.3, 0.7], endSize: 0.2, colors: cols, drag: 6, align: true, stretch: 3 });
+        break;
+    }
+  }
+
+  /** Expanding ring in world space. */
+  ring(p: Pt, color = 0xffffff, maxSq = 3, dur = 500, width = 0.12): Promise<void> {
+    const g = new Graphics();
+    g.blendMode = 'add';
+    this.worldTop.addChild(g);
+    return clock.anim(dur, (k) => {
+      g.clear();
+      const r = this.sq * (0.3 + maxSq * k);
+      g.circle(p.x, p.y, r).stroke({ color, alpha: (1 - k) * 0.9, width: this.sq * width * (1 - k * 0.6) });
+    }, E.outCubic).then(() => g.destroy());
+  }
+
+  squareFlash(sq: string, color = 0xffffff, dur = 320, alpha = 0.7): Promise<void> {
+    const p = this.center(sq);
+    const g = new Graphics();
+    this.worldUnder.addChild(g);
+    const s = this.sq;
+    return clock.anim(dur, (k) => {
+      g.clear();
+      g.rect(p.x - s / 2, p.y - s / 2, s, s).fill({ color, alpha: alpha * (1 - k) });
+    }, E.outQuad).then(() => g.destroy());
+  }
+
+  /** Persistent square tint (returns a remover). */
+  markSquare(sq: string, color: number, alpha = 0.45): () => Promise<void> {
+    const p = this.center(sq);
+    const g = new Graphics();
+    this.worldUnder.addChild(g);
+    const s = this.sq;
+    let t = 0;
+    const tick = this.stage.onTick((dt) => {
+      t += dt;
+      g.clear();
+      g.rect(p.x - s / 2, p.y - s / 2, s, s).fill({ color, alpha: alpha * (0.75 + 0.25 * Math.sin(t / 120)) });
+    });
+    const remove = () => {
+      tick();
+      return clock.tween(g, { alpha: 0 }, 220).then(() => g.destroy());
+    };
+    this.cleanups.add(() => {
+      tick();
+      if (!g.destroyed) g.destroy();
+    });
+    return remove;
+  }
+
+  /** Specular light sweep across the board surface. */
+  async sweep(color = 0xffffff, dur = 650, alpha = 0.5): Promise<void> {
+    if (!this.on.lights) return;
+    const L = this.stage.layout;
+    const mask = new Graphics().rect(L.boardX, L.boardY, L.boardSize, L.boardSize).fill(0xffffff);
+    const s = new Sprite(laserTexture());
+    s.anchor.set(0.5);
+    s.blendMode = 'add';
+    s.tint = color;
+    s.rotation = Math.PI / 2 + 0.5;
+    s.width = L.boardSize * 2;
+    s.height = L.sq * 2.2;
+    s.mask = mask;
+    this.worldTop.addChild(mask, s);
+    await clock.anim(dur, (k) => {
+      s.position.set(L.boardX - L.boardSize * 0.5 + k * L.boardSize * 2, L.boardY + L.boardSize / 2);
+      s.alpha = this.m(alpha, 0.4) * Math.sin(Math.PI * k);
+    }, E.inOutSine);
+    s.destroy();
+    mask.destroy();
+  }
+
+  /** Vertical light pillar dropping onto a point. */
+  async pillar(p: Pt, color = 0xfff2c8, dur = 900, widthSq = 1.2): Promise<void> {
+    if (!this.on.lights) return;
+    const s = new Sprite(beamTexture());
+    s.anchor.set(0.5, 1);
+    s.blendMode = 'add';
+    s.tint = color;
+    s.position.set(p.x, p.y + this.sq * 0.4);
+    s.height = this.H * 1.6;
+    s.width = 0;
+    this.worldTop.addChild(s);
+    const w = this.sq * widthSq;
+    await clock.anim(dur, (k, raw) => {
+      const env = raw < 0.15 ? E.outExpo(raw / 0.15) : 1 - E.inCubic((raw - 0.15) / 0.85);
+      s.width = w * (0.4 + 0.6 * env) * (1 + Math.sin(raw * 40) * 0.04);
+      s.alpha = env * this.m(1, 0.5);
+    }, E.linear);
+    s.destroy();
+  }
+
+  /** Laser beam from a to b (world). Draws in, holds, fades. */
+  async beam(a: Pt, b: Pt, color = 0xff3b2f, dur = 700, thickSq = 0.22): Promise<void> {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const outer = new Sprite(laserTexture());
+    const core = new Sprite(laserTexture());
+    for (const s of [outer, core]) {
+      s.anchor.set(0, 0.5);
+      s.position.set(a.x, a.y);
+      s.rotation = ang;
+      s.blendMode = 'add';
+      this.worldTop.addChild(s);
+    }
+    outer.tint = color;
+    core.tint = 0xffffff;
+    const th = this.sq * thickSq;
+    await clock.anim(dur, (k, raw) => {
+      const draw = E.outExpo(Math.min(1, raw / 0.25));
+      const fade = raw > 0.7 ? 1 - (raw - 0.7) / 0.3 : 1;
+      outer.width = core.width = len * draw;
+      outer.height = th * (1 + Math.sin(raw * 50) * 0.08) * 2.2;
+      core.height = th * 0.5;
+      outer.alpha = fade * 0.9;
+      core.alpha = fade;
+    }, E.linear);
+    outer.destroy();
+    core.destroy();
+  }
+
+  /** Chess arrow (lichess style), world space. */
+  async arrow(a: Pt, b: Pt, color = 0x15781b, dur = 900, alpha = 0.85): Promise<void> {
+    const g = new Graphics();
+    this.worldTop.addChild(g);
+    const s = this.sq;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const head = s * 0.42;
+    const w = s * 0.16;
+    await clock.anim(dur, (k, raw) => {
+      const draw = E.outCubic(Math.min(1, raw / 0.3));
+      const fade = raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1;
+      const L = Math.max(0.001, len * draw - head * 0.6);
+      g.clear();
+      g.position.set(a.x, a.y);
+      g.rotation = ang;
+      g.rect(0, -w / 2, L, w).fill({ color, alpha: alpha * fade });
+      g.poly([L, -head * 0.62, L + head, 0, L, head * 0.62]).fill({ color, alpha: alpha * fade });
+    }, E.linear);
+    g.destroy();
+  }
+
+  /** Jagged lightning bolt between two points. */
+  async lightning(a: Pt, b: Pt, color = 0x9fe6ff, dur = 260): Promise<void> {
+    const g = new Graphics();
+    g.blendMode = 'add';
+    this.worldTop.addChild(g);
+    const segs = 10;
+    const draw = (alpha: number) => {
+      g.clear();
+      const pts: number[] = [a.x, a.y];
+      for (let i = 1; i < segs; i++) {
+        const t = i / segs;
+        const nx = -(b.y - a.y);
+        const ny = b.x - a.x;
+        const nl = Math.hypot(nx, ny) || 1;
+        const off = (Math.random() - 0.5) * this.sq * 0.7;
+        pts.push(lerp(a.x, b.x, t) + (nx / nl) * off, lerp(a.y, b.y, t) + (ny / nl) * off);
+      }
+      pts.push(b.x, b.y);
+      g.poly(pts, false).stroke({ color, width: this.sq * 0.16, alpha: alpha * 0.45 });
+      g.poly(pts, false).stroke({ color: 0xffffff, width: this.sq * 0.05, alpha });
+    };
+    await clock.repeat(45, dur, () => draw(0.6 + Math.random() * 0.4));
+    g.destroy();
+  }
+
+  /** Ghost copies trailing a piece while it moves. Returns a stop function. */
+  trail(view: PieceView, color = 0xffffff, every = 24, life = 260, alpha = 0.45): () => void {
+    let stopped = false;
+    const tex = view.sprite.texture;
+    const spawn = () => {
+      if (stopped || view.destroyed) return;
+      const g = new Sprite(tex);
+      g.anchor.set(0.5);
+      g.position.set(view.x, view.y + view.sprite.y);
+      g.scale.copyFrom(view.sprite.scale);
+      g.tint = color;
+      g.alpha = alpha;
+      g.blendMode = 'add';
+      this.stage.pieceLayer.addChild(g);
+      g.zIndex = 40;
+      void clock.anim(life, (k) => {
+        g.alpha = alpha * (1 - k);
+      }, E.linear).then(() => g.destroy());
+    };
+    let acc = 0;
+    const off = this.stage.onTick(() => {
+      acc += clock.lastScaledDt;
+      while (acc >= every) {
+        acc -= every;
+        spawn();
+      }
+    });
+    const stop = () => {
+      stopped = true;
+      off();
+    };
+    this.cleanups.add(stop);
+    return stop;
+  }
+
+  /** Colored glow around a piece. Returns remover. */
+  aura(view: PieceView, color = 0x1fc7b6, strength = 3, embers = true): () => void {
+    if (view.destroyed) return () => {};
+    let glow = this.pieceGlows.get(view);
+    if (!glow) {
+      glow = new GlowFilter({ distance: 14, outerStrength: 0, innerStrength: 0, color, quality: 0.25 });
+      this.pieceGlows.set(view, glow);
+      view.sprite.filters = [glow];
+    }
+    glow.color = color;
+    const g = glow;
+    void clock.tween(g, { outerStrength: this.m(strength, 0.4) }, 220);
+    let t = 0;
+    let acc = 0;
+    const off = this.stage.onTick((dt) => {
+      if (view.destroyed) return;
+      t += dt;
+      g.outerStrength = this.m(strength, 0.4) * (0.75 + 0.25 * Math.sin(t / 140));
+      if (embers && this.on.particles) {
+        acc += dt;
+        if (acc > 90) {
+          acc = 0;
+          this.wp.emit({ shape: 'ember', x: view.x, y: view.y, count: 2, spread: this.sq / (this.wp.unit * 3), speed: [20, 70], angle: -Math.PI / 2, cone: 0.8, life: [600, 1100], size: [0.08, 0.2], colors: [color, 0xffffff], gravity: -80, wobble: 30, fadeIn: 0.2 });
+        }
+      }
+    });
+    const remove = () => {
+      off();
+      this.cleanups.delete(remove);
+      if (view.destroyed) return;
+      void clock.tween(g, { outerStrength: 0 }, 260).then(() => {
+        if (!view.destroyed && this.pieceGlows.get(view) === g) {
+          view.sprite.filters = null;
+          this.pieceGlows.delete(view);
+        }
+      });
+    };
+    this.cleanups.add(remove);
+    return remove;
+  }
+
+  /** Shatter a captured piece into fragments. */
+  shatter(view: PieceView, power = 1, dir: Pt = { x: 0, y: 0 }): void {
+    if (view.destroyed) return;
+    const size = view.baseSize * (view.sprite.scale.x / (view.baseSize / view.sprite.texture.width));
+    if (this.on.particles) {
+      this.shards.shatter(view.sprite.texture, view.x, view.y + view.sprite.y, size, {
+        grid: this.quality === 0 ? 3 : this.quality === 1 ? 4 : 5,
+        power: this.m(power, 0.5),
+        dirX: dir.x,
+        dirY: dir.y,
+      });
+    }
+    view.destroy({ children: true });
+  }
+
+  /** Thanos-snap style dissolve into colored dust. */
+  async disintegrate(view: PieceView, drift: Pt = { x: 1, y: -0.6 }, dur = 900): Promise<void> {
+    if (view.destroyed) return;
+    const cv = this.board.canvasFor(view.color, view.type);
+    if (cv && this.on.particles) {
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      const data = ctx?.getImageData(0, 0, cv.width, cv.height).data;
+      if (data) {
+        const step = Math.max(2, Math.floor(cv.width / (this.quality === 0 ? 18 : this.quality === 1 ? 26 : 34)));
+        const scale = view.baseSize / cv.width;
+        for (let y = 0; y < cv.height; y += step) {
+          for (let x = 0; x < cv.width; x += step) {
+            const i = (y * cv.width + x) * 4;
+            if (data[i + 3] < 140) continue;
+            const col = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+            const wx = view.x + (x - cv.width / 2) * scale;
+            const wy = view.y + (y - cv.height / 2) * scale;
+            const delay = (x / cv.width) * 0.6;
+            this.wp.emit({
+              shape: 'square',
+              x: wx,
+              y: wy,
+              count: 1,
+              speed: [40 + delay * 200, 160 + delay * 380],
+              angle: Math.atan2(drift.y, drift.x),
+              cone: 1.1,
+              life: [500 + delay * 500, 900 + delay * 700],
+              size: [0.07, 0.11],
+              endSize: 0.2,
+              colors: [col],
+              drag: 0.8,
+              gravity: -40,
+              wobble: 60,
+              additive: false,
+            });
+          }
+        }
+      }
+    }
+    await clock.anim(Math.min(dur, 420), (k) => {
+      if (!view.destroyed) view.alpha = 1 - k;
+    }, E.inQuad);
+    if (!view.destroyed) view.destroy({ children: true });
+  }
+
+  /** Knock a captured piece off the board, spinning out of frame. */
+  async knockOut(view: PieceView, dir: Pt, dur = 700): Promise<void> {
+    if (view.destroyed) return;
+    view.zIndex = 60;
+    const vx = dir.x * this.sq * 14;
+    const vy = dir.y * this.sq * 14 - this.sq * 6;
+    const x0 = view.x;
+    const y0 = view.y;
+    const spin = (Math.random() < 0.5 ? -1 : 1) * rand(8, 16);
+    await clock.anim(dur, (k, raw) => {
+      if (view.destroyed) return;
+      const t = raw * (dur / 1000);
+      view.position.set(x0 + vx * t, y0 + vy * t + 0.5 * this.sq * 40 * t * t);
+      view.rotation = spin * t;
+      view.alpha = 1 - Math.max(0, raw - 0.6) / 0.4;
+    }, E.linear);
+    if (!view.destroyed) view.destroy({ children: true });
+  }
+
+  /** Crush: squash flat and vanish. */
+  async crush(view: PieceView, dur = 260): Promise<void> {
+    if (view.destroyed) return;
+    const sx = view.sprite.scale.x;
+    const sy = view.sprite.scale.y;
+    await clock.anim(dur, (k) => {
+      if (view.destroyed) return;
+      view.sprite.scale.set(sx * (1 + k * 0.6), sy * (1 - k * 0.95));
+      view.sprite.y = view.baseSize * 0.35 * k;
+      view.alpha = 1 - k * k;
+    }, E.inQuad);
+    if (!view.destroyed) view.destroy({ children: true });
+  }
+
+  /** Burn: tint to ember, rise, fade. */
+  async burn(view: PieceView, dur = 700): Promise<void> {
+    if (view.destroyed) return;
+    this.burst({ x: view.x, y: view.y }, 'embers', [0xff7a2a, 0xffc04d, 0xff3b2f], 1.4);
+    this.burst({ x: view.x, y: view.y }, 'smoke', [], 0.8);
+    await clock.anim(dur, (k) => {
+      if (view.destroyed) return;
+      const r = 255;
+      const g = Math.round(255 - 180 * k);
+      const b = Math.round(255 - 240 * k);
+      view.sprite.tint = (r << 16) | (g << 8) | b;
+      view.alpha = 1 - k;
+      view.sprite.y = -view.baseSize * 0.2 * k;
+    }, E.inQuad);
+    if (!view.destroyed) view.destroy({ children: true });
+  }
+
+  /** Squash & stretch landing. */
+  async land(view: PieceView, amount = 0.25, dur = 220): Promise<void> {
+    if (view.destroyed) return;
+    const base = view.baseSize / view.sprite.texture.width;
+    const a = this.m(amount, 0.4);
+    await clock.anim(dur, (k, raw) => {
+      if (view.destroyed) return;
+      const s = Math.sin(raw * Math.PI * 2.2) * Math.exp(-raw * 4) * a;
+      view.sprite.scale.set(base * (1 + s), base * (1 - s));
+    }, E.linear);
+    if (!view.destroyed) view.sprite.scale.set(base);
+  }
+
+  /** Pulse a piece (scale throb). */
+  async throb(view: PieceView, amount = 0.18, dur = 360, times = 1): Promise<void> {
+    if (view.destroyed) return;
+    const base = view.baseSize / view.sprite.texture.width;
+    await clock.anim(dur, (k, raw) => {
+      if (view.destroyed) return;
+      view.sprite.scale.set(base * (1 + amount * Math.abs(Math.sin(raw * Math.PI * times))));
+    }, E.linear);
+    if (!view.destroyed) view.sprite.scale.set(base);
+  }
+
+  /** Tint flash on a piece. */
+  async pieceFlash(view: PieceView, color: number, dur = 300): Promise<void> {
+    if (view.destroyed) return;
+    const g = new Sprite(view.sprite.texture);
+    g.anchor.set(0.5);
+    g.scale.copyFrom(view.sprite.scale);
+    g.tint = color;
+    g.blendMode = 'add';
+    view.addChild(g);
+    await clock.anim(dur, (k) => {
+      g.alpha = 1 - k;
+    }, E.outQuad);
+    g.destroy();
+  }
+
+  // ------------------------------------------------------------------
+  // Typography
+  // ------------------------------------------------------------------
+
+  private textStyle(font: CaptionOpts['font'], size: number, color: number, opts: Partial<TextStyle> = {}): TextStyle {
+    return new TextStyle({
+      fontFamily: FONTS[font ?? 'anton'],
+      fontSize: Math.round(size),
+      fill: color,
+      align: 'center',
+      fontWeight: font === 'cinzel' ? '900' : 'normal',
+      ...opts,
+    } as any);
+  }
+
+  /** Fit text width to a fraction of the screen. */
+  private fitSize(text: string, base: number, maxW: number, ratio = 0.56): number {
+    const longest = Math.max(...text.split('\n').map((l) => l.length), 1);
+    return Math.min(base, maxW / (longest * ratio));
+  }
+
+  async caption(text: string, style: CaptionStyle = 'slam', o: CaptionOpts = {}): Promise<void> {
+    if (!this.on.captions || !text) return;
+    const L = this.stage.layout;
+    const color = o.color ?? C.bone;
+    const accent = o.accent ?? C.red;
+    const x = o.x ?? L.w / 2;
+    const y = o.y ?? L.h / 2;
+    const S = Math.min(L.w, L.h);
+    const sizeMul = o.size ?? 1;
+    const hold = o.hold ?? 700;
+    const layer = new Container();
+    layer.position.set(x, y);
+    layer.rotation = o.rotation ?? 0;
+    this.captionLayer.addChild(layer);
+    const kill = () => {
+      if (!layer.destroyed) layer.destroy({ children: true });
+    };
+    this.cleanups.add(kill);
+    try {
+      switch (style) {
+        case 'slam':
+        case 'impact': {
+          const fs = this.fitSize(text, S * 0.2 * sizeMul, L.w * 0.86);
+          const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.08, join: 'round' }, dropShadow: { color: 0x000000, alpha: 0.7, blur: fs * 0.12, distance: 0, angle: 0 }, letterSpacing: fs * 0.02 }) });
+          t.anchor.set(0.5);
+          layer.addChild(t);
+          if (style === 'impact') {
+            const back = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, accent) });
+            back.anchor.set(0.5);
+            back.position.set(fs * 0.06, fs * 0.06);
+            layer.addChildAt(back, 0);
+          }
+          layer.scale.set(2.8);
+          layer.alpha = 0;
+          await clock.anim(130, (k) => {
+            layer.scale.set(2.8 - 1.8 * k);
+            layer.alpha = k;
+          }, E.inQuad);
+          this.shake(0.45);
+          this.kick(0, this.sq * 0.25);
+          if (o.sfx !== false) this.sfx('impact', { gain: 0.8 });
+          await clock.anim(hold, (k) => layer.scale.set(1 + k * 0.06), E.linear);
+          await clock.anim(200, (k) => {
+            layer.alpha = 1 - k;
+            layer.scale.set(1.06 + k * 0.2);
+          }, E.inQuad);
+          break;
+        }
+        case 'pop': {
+          const fs = this.fitSize(text, S * 0.11 * sizeMul, L.w * 0.8);
+          const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.1, join: 'round' } }) });
+          t.anchor.set(0.5);
+          layer.addChild(t);
+          layer.scale.set(0);
+          await clock.tween(layer, { 'scale.x': 1, 'scale.y': 1 }, 260, E.outBack);
+          await clock.wait(hold);
+          await clock.tween(layer, { alpha: 0, y: y - fs * 0.6 }, 240, E.inQuad);
+          break;
+        }
+        case 'trailer': {
+          const fs = this.fitSize(text, S * 0.09 * sizeMul, L.w * 0.9, 0.85);
+          const t = new Text({ text, style: this.textStyle('cinzel', fs, color, { letterSpacing: fs * 0.5 }) });
+          t.anchor.set(0.5);
+          const glow = new Text({ text, style: this.textStyle('cinzel', fs, accent, { letterSpacing: fs * 0.5 }) });
+          glow.anchor.set(0.5);
+          glow.blendMode = 'add';
+          glow.alpha = 0;
+          layer.addChild(glow, t);
+          let sub: Text | null = null;
+          if (o.sub) {
+            sub = new Text({ text: o.sub, style: this.textStyle('oswald', fs * 0.28, color, { letterSpacing: fs * 0.12 }) });
+            sub.anchor.set(0.5);
+            sub.y = fs * 0.85;
+            sub.alpha = 0;
+            layer.addChild(sub);
+          }
+          layer.alpha = 0;
+          const total = hold + 900;
+          if (o.sfx !== false) this.sfx(chance(0.5) ? 'braam' : 'boom', { gain: 0.7 });
+          await clock.anim(total, (k, raw) => {
+            const ls = fs * (0.5 - 0.38 * E.outCubic(raw));
+            t.style.letterSpacing = ls;
+            glow.style.letterSpacing = ls;
+            const a = raw < 0.2 ? raw / 0.2 : raw > 0.82 ? 1 - (raw - 0.82) / 0.18 : 1;
+            layer.alpha = a;
+            glow.alpha = 0.35 * a * (0.8 + 0.2 * Math.sin(raw * 30));
+            glow.scale.set(1.02 + raw * 0.02);
+            if (sub) sub.alpha = Math.max(0, a - 0.2);
+          }, E.linear);
+          break;
+        }
+        case 'stack': {
+          const fs = this.fitSize(text, S * 0.15 * sizeMul, L.w * 0.8);
+          const copies: Text[] = [];
+          for (let i = -3; i <= 3; i++) {
+            const solid = i === 0;
+            const t = new Text({
+              text,
+              style: this.textStyle(o.font ?? 'anton', fs, solid ? color : 0x000000, solid
+                ? { stroke: { color: 0x000000, width: fs * 0.06 } }
+                : { fill: 0x000000, stroke: { color: i % 2 ? accent : color, width: Math.max(2, fs * 0.025) } }),
+            });
+            t.anchor.set(0.5);
+            if (!solid) t.alpha = 0.0;
+            (t as any)._i = i;
+            copies.push(t);
+          }
+          copies.sort((a, b) => Math.abs((b as any)._i) - Math.abs((a as any)._i)).forEach((t) => layer.addChild(t));
+          if (o.sfx !== false) this.sfx('swoosh', { gain: 0.7 });
+          await clock.anim(hold + 500, (k, raw) => {
+            const spread = E.outExpo(Math.min(1, raw / 0.3)) * fs * 0.82;
+            for (const t of copies) {
+              const i = (t as any)._i as number;
+              t.y = i * spread;
+              if (i !== 0) t.alpha = (0.9 - Math.abs(i) * 0.22) * (raw > 0.8 ? 1 - (raw - 0.8) / 0.2 : 1);
+            }
+            layer.alpha = raw > 0.85 ? 1 - (raw - 0.85) / 0.15 : 1;
+          }, E.linear);
+          break;
+        }
+        case 'glitch': {
+          const fs = this.fitSize(text, S * 0.16 * sizeMul, L.w * 0.85);
+          const mk = (c: number) => {
+            const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, c) });
+            t.anchor.set(0.5);
+            return t;
+          };
+          const r = mk(0xff2a4d);
+          const b = mk(0x2ae8ff);
+          const m = mk(color);
+          r.blendMode = b.blendMode = 'add';
+          layer.addChild(r, b, m);
+          if (o.sfx !== false) this.sfx('glitch', { gain: 0.8 });
+          await clock.repeat(40, hold + 300, () => {
+            const j = fs * 0.05;
+            r.position.set(rand(-j, j) - j * 0.6, rand(-j, j) * 0.3);
+            b.position.set(rand(-j, j) + j * 0.6, rand(-j, j) * 0.3);
+            m.position.set(chance(0.2) ? rand(-j, j) * 2 : 0, 0);
+            layer.alpha = chance(0.08) ? 0.2 : 1;
+            layer.scale.x = chance(0.1) ? rand(0.95, 1.08) : 1;
+          }, false);
+          await clock.anim(120, (k) => (layer.alpha = 1 - k), E.linear);
+          break;
+        }
+        case 'type': {
+          const fs = this.fitSize(text, S * 0.065 * sizeMul, L.w * 0.86, 0.62);
+          const t = new Text({ text: '', style: this.textStyle('mono', fs, color, { fontWeight: '700' }) });
+          t.anchor.set(0.5);
+          layer.addChild(t);
+          const chars = [...text];
+          for (let i = 1; i <= chars.length; i++) {
+            t.text = chars.slice(0, i).join('') + (i < chars.length ? '▌' : '');
+            if (o.sfx !== false && chars[i - 1] !== ' ') this.sfx('tick', { gain: 0.25, rate: rand(1.4, 1.9) });
+            await clock.wait(38);
+          }
+          await clock.wait(hold);
+          await clock.anim(160, (k) => (layer.alpha = 1 - k), E.linear);
+          break;
+        }
+        case 'stamp': {
+          const fs = this.fitSize(text, S * 0.13 * sizeMul, L.w * 0.7);
+          const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, accent, { letterSpacing: fs * 0.04 }) });
+          t.anchor.set(0.5);
+          const box = new Graphics();
+          const pad = fs * 0.22;
+          box.roundRect(-t.width / 2 - pad, -t.height / 2 - pad * 0.6, t.width + pad * 2, t.height + pad * 1.2, fs * 0.08).stroke({ color: accent, width: fs * 0.07 });
+          layer.addChild(box, t);
+          layer.rotation = o.rotation ?? rand(-0.22, -0.08);
+          layer.scale.set(1.9);
+          layer.alpha = 0;
+          await clock.anim(110, (k) => {
+            layer.scale.set(1.9 - 0.9 * k);
+            layer.alpha = k;
+          }, E.inQuad);
+          if (o.sfx !== false) this.sfx('slam', { gain: 0.9 });
+          this.shake(0.35);
+          await clock.wait(hold);
+          await clock.anim(220, (k) => (layer.alpha = 1 - k), E.inQuad);
+          break;
+        }
+        case 'split': {
+          const fs = this.fitSize(text, S * 0.17 * sizeMul, L.w * 0.86);
+          const st = this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.07, join: 'round' } });
+          const letters: Text[] = [];
+          let total = 0;
+          for (const ch of text) {
+            const t = new Text({ text: ch, style: st });
+            t.anchor.set(0.5);
+            letters.push(t);
+            total += ch === ' ' ? fs * 0.3 : t.width * 0.98;
+          }
+          let cx = -total / 2;
+          letters.forEach((t, i) => {
+            const w = t.text === ' ' ? fs * 0.3 : t.width * 0.98;
+            const tx = cx + w / 2;
+            cx += w;
+            layer.addChild(t);
+            const ang = rand(0, Math.PI * 2);
+            const d = S * rand(0.5, 1);
+            t.position.set(tx + Math.cos(ang) * d, Math.sin(ang) * d);
+            t.rotation = rand(-2, 2);
+            t.alpha = 0;
+            void clock.anim(260, (k) => {
+              t.position.set(lerp(tx + Math.cos(ang) * d, tx, k), lerp(Math.sin(ang) * d, 0, k));
+              t.rotation *= 1 - k;
+              t.alpha = k;
+            }, E.outExpo, { delay: i * 28 });
+          });
+          if (o.sfx !== false) this.sfx('whoosh', { gain: 0.7 });
+          await clock.wait(260 + letters.length * 28);
+          this.shake(0.3);
+          await clock.wait(hold);
+          await clock.anim(200, (k) => {
+            layer.alpha = 1 - k;
+            layer.scale.set(1 + k * 0.15);
+          }, E.inQuad);
+          break;
+        }
+        case 'subtitle': {
+          const fs = Math.max(14, S * 0.034 * sizeMul);
+          const t = new Text({ text, style: this.textStyle('oswald', fs, color, { letterSpacing: fs * 0.12, fontWeight: '600' } as any) });
+          t.anchor.set(0.5);
+          let sub: Text | null = null;
+          if (o.sub) {
+            sub = new Text({ text: o.sub, style: this.textStyle('oswald', fs * 0.62, accent, { letterSpacing: fs * 0.3 }) });
+            sub.anchor.set(0.5);
+            sub.y = -fs * 1.0;
+          }
+          const bar = new Graphics();
+          const w = Math.max(t.width, sub?.width ?? 0) + fs * 2.4;
+          bar.rect(-w / 2, -fs * (sub ? 1.6 : 0.85), w, fs * (sub ? 2.5 : 1.7)).fill({ color: 0x000000, alpha: 0.62 });
+          bar.rect(-w / 2, -fs * (sub ? 1.6 : 0.85), fs * 0.18, fs * (sub ? 2.5 : 1.7)).fill(accent);
+          layer.addChild(bar, t);
+          if (sub) layer.addChild(sub);
+          layer.y = o.y ?? L.h * 0.84;
+          layer.alpha = 0;
+          await clock.anim(260, (k) => {
+            layer.alpha = k;
+            layer.x = (o.x ?? L.w / 2) - (1 - k) * fs * 2;
+          }, E.outCubic);
+          await clock.wait(hold);
+          await clock.anim(300, (k) => (layer.alpha = 1 - k), E.inCubic);
+          break;
+        }
+        case 'outline': {
+          // Giant outlined word behind the board (background typography).
+          const fs = this.fitSize(text, S * 0.42 * sizeMul, L.w * 1.1);
+          const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, 0x000000, { fill: 0x000000, stroke: { color: accent, width: Math.max(2, fs * 0.012) } } as any) });
+          t.anchor.set(0.5);
+          t.alpha = 0;
+          layer.removeFromParent();
+          this.bgTextLayer.addChild(layer);
+          layer.addChild(t);
+          await clock.anim(hold + 900, (k, raw) => {
+            t.alpha = (raw < 0.2 ? raw / 0.2 : raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1) * 0.55;
+            layer.scale.set(1 + raw * 0.12);
+          }, E.linear);
+          break;
+        }
+        case 'whisper': {
+          const fs = Math.max(14, S * 0.04 * sizeMul);
+          const t = new Text({ text, style: this.textStyle('oswald', fs, color, { letterSpacing: fs * 0.45, fontWeight: '300' } as any) });
+          t.anchor.set(0.5);
+          layer.addChild(t);
+          layer.alpha = 0;
+          await clock.anim(hold + 700, (k, raw) => {
+            layer.alpha = raw < 0.25 ? raw / 0.25 : raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1;
+            t.style.letterSpacing = fs * (0.45 - 0.2 * raw);
+          }, E.linear);
+          break;
+        }
+      }
+    } finally {
+      this.cleanups.delete(kill);
+      kill();
+    }
+  }
+
+  /** Big counter, e.g. "MATE IN 3". */
+  async counter(label: string, n: number, color = C.gold): Promise<void> {
+    if (!this.on.captions) return;
+    const L = this.stage.layout;
+    const S = Math.min(L.w, L.h);
+    const layer = new Container();
+    layer.position.set(L.w / 2, L.h / 2);
+    this.captionLayer.addChild(layer);
+    const big = new Text({ text: '0', style: this.textStyle('anton', S * 0.34, color, { stroke: { color: 0x000000, width: S * 0.02 } }) });
+    big.anchor.set(0.5);
+    const lab = new Text({ text: label, style: this.textStyle('oswald', S * 0.05, C.bone, { letterSpacing: S * 0.02 }) });
+    lab.anchor.set(0.5);
+    lab.y = -S * 0.21;
+    layer.addChild(big, lab);
+    const kill = () => !layer.destroyed && layer.destroy({ children: true });
+    this.cleanups.add(kill);
+    for (let i = 1; i <= n; i++) {
+      big.text = String(i);
+      layer.scale.set(1.35);
+      void clock.tween(layer, { 'scale.x': 1, 'scale.y': 1 }, 160, E.outCubic);
+      this.sfx('tick', { gain: 0.6, rate: 0.8 + i * 0.08 });
+      await clock.wait(Math.max(90, 260 - n * 20));
+    }
+    this.shake(0.4);
+    this.sfx('impact', { gain: 0.8 });
+    await clock.wait(600);
+    await clock.tween(layer, { alpha: 0 }, 220);
+    this.cleanups.delete(kill);
+    kill();
+  }
+
+  // ------------------------------------------------------------------
+  // Classification badges
+  // ------------------------------------------------------------------
+
+  private badgeGraphic(cls: Classification, r: number): Container {
+    const c = new Container();
+    const color = CLASS_COLOR[cls];
+    const g = new Graphics();
+    g.circle(0, r * 0.08, r).fill({ color: 0x000000, alpha: 0.35 });
+    g.circle(0, 0, r).fill(color).stroke({ color: 0xffffff, width: r * 0.12, alpha: 0.95 });
+    c.addChild(g);
+    const icon = new Graphics();
+    const s = r * 0.55;
+    switch (cls) {
+      case 'best': {
+        const pts: number[] = [];
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + (i * Math.PI) / 5;
+          const rr = i % 2 === 0 ? s : s * 0.45;
+          pts.push(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        icon.poly(pts).fill(0xffffff);
+        break;
+      }
+      case 'excellent':
+      case 'good':
+        icon.moveTo(-s * 0.55, 0).lineTo(-s * 0.12, s * 0.45).lineTo(s * 0.6, -s * 0.45).stroke({ color: 0xffffff, width: r * 0.22, cap: 'round', join: 'round' });
+        break;
+      case 'book':
+        icon.rect(-s * 0.7, -s * 0.5, s * 0.62, s).fill(0xffffff);
+        icon.rect(s * 0.08, -s * 0.5, s * 0.62, s).fill(0xffffff);
+        break;
+      case 'miss':
+        icon.moveTo(-s * 0.45, -s * 0.45).lineTo(s * 0.45, s * 0.45).moveTo(s * 0.45, -s * 0.45).lineTo(-s * 0.45, s * 0.45).stroke({ color: 0xffffff, width: r * 0.22, cap: 'round' });
+        break;
+      case 'forced':
+        icon.moveTo(-s * 0.55, 0).lineTo(s * 0.45, 0).stroke({ color: 0xffffff, width: r * 0.2, cap: 'round' });
+        icon.poly([s * 0.15, -s * 0.38, s * 0.65, 0, s * 0.15, s * 0.38]).fill(0xffffff);
+        break;
+      default: {
+        const t = new Text({ text: CLASS_SYMBOL[cls], style: this.textStyle('anton', r * 1.15, 0xffffff) });
+        t.anchor.set(0.5, 0.52);
+        c.addChild(t);
+      }
+    }
+    c.addChild(icon);
+    return c;
+  }
+
+  /** Small badge pinned to the top-right corner of a square. Returns remover. */
+  badge(sq: string, cls: Classification): () => void {
+    const p = this.center(sq);
+    const r = this.sq * 0.2;
+    const b = this.badgeGraphic(cls, r);
+    b.position.set(p.x + this.sq * 0.38, p.y - this.sq * 0.38);
+    b.scale.set(0);
+    this.badgeLayer.addChild(b);
+    void clock.tween(b, { 'scale.x': 1, 'scale.y': 1 }, 320, E.outBack, { scaled: false });
+    return () => {
+      if (b.destroyed) return;
+      void clock.tween(b, { alpha: 0 }, 160, E.linear, { scaled: false }).then(() => !b.destroyed && b.destroy({ children: true }));
+    };
+  }
+
+  clearBadges(): void {
+    this.badgeLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+  }
+
+  /** Huge center-screen badge slam. */
+  async bigBadge(cls: Classification, label: string, hold = 700): Promise<void> {
+    const L = this.stage.layout;
+    const S = Math.min(L.w, L.h);
+    const layer = new Container();
+    layer.position.set(L.w / 2, L.h / 2);
+    const b = this.badgeGraphic(cls, S * 0.11);
+    const t = new Text({ text: label, style: this.textStyle('anton', S * 0.085, 0xffffff, { stroke: { color: 0x000000, width: S * 0.012, join: 'round' }, letterSpacing: S * 0.006 }) });
+    t.anchor.set(0.5, 0);
+    t.y = S * 0.14;
+    layer.addChild(b);
+    if (this.on.captions) layer.addChild(t);
+    this.captionLayer.addChild(layer);
+    const kill = () => !layer.destroyed && layer.destroy({ children: true });
+    this.cleanups.add(kill);
+    layer.scale.set(3);
+    layer.alpha = 0;
+    await clock.anim(150, (k) => {
+      layer.scale.set(3 - 2 * k);
+      layer.alpha = k;
+    }, E.inQuad);
+    this.shake(0.5);
+    await clock.anim(hold, (k) => {
+      layer.scale.set(1 + 0.05 * k);
+      b.rotation = Math.sin(k * Math.PI * 2) * 0.05;
+    }, E.linear);
+    await clock.anim(220, (k) => {
+      layer.alpha = 1 - k;
+      layer.scale.set(1.05 - 0.3 * k);
+    }, E.inQuad);
+    this.cleanups.delete(kill);
+    kill();
+  }
+
+  // ------------------------------------------------------------------
+  // Audio helpers
+  // ------------------------------------------------------------------
+
+  sfx(cat: string, opts: PlayOpts = {}): void {
+    this.audio.play(cat, opts);
+  }
+
+  /** Sound that follows time scale (pitched down in slow-mo). */
+  sfxScaled(cat: string, opts: PlayOpts = {}): void {
+    this.audio.play(cat, { ...opts, rate: (opts.rate ?? 1) * Math.max(0.5, clock.timeScale) });
+  }
+
+  pick<T>(arr: readonly T[]): T {
+    return pick(arr);
+  }
+
+  // ------------------------------------------------------------------
+  // Safety net
+  // ------------------------------------------------------------------
+
+  /** Restore everything to rest (called after every sequence). */
+  async settle(dur = 380): Promise<void> {
+    const ps: Promise<void>[] = [this.camReset(dur)];
+    if (clock.timeScale !== 1) ps.push(this.speed(1, 160));
+    if (this.letterAmt > 0) ps.push(this.letterbox(false, 320));
+    if (this.spot.visible) ps.push(this.spotlightOff(240));
+    if (this.vignette.alpha > 0.01) ps.push(this.vignetteTo(0, 260));
+    await Promise.all(ps);
+  }
+
+  /** Hard reset (skip / new game / errors). */
+  reset(): void {
+    for (const c of [...this.cleanups]) {
+      try {
+        c();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.cleanups.clear();
+    this.bank.releaseAll();
+    clock.timeScale = 1;
+    this.letterAmt = 0;
+    this.drawLetterbox();
+    this.flashG.clear();
+    this.spot.visible = false;
+    this.spot.alpha = 0;
+    this.vignette.alpha = 0;
+    this.vigAmt = 0;
+    this.captionLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.bgTextLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.worldTop.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.worldUnder.removeChildren().forEach((c) => c.destroy({ children: true }));
+    for (const [v] of this.pieceGlows) if (!v.destroyed) v.sprite.filters = null;
+    this.pieceGlows.clear();
+    this.stage.camera.snapToRest(this.stage.layout);
+  }
+}

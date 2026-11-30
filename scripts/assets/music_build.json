@@ -1,0 +1,122 @@
+[
+ {
+  "id": "ossuary-beginning",
+  "file": "music/ossuary-beginning.ogg",
+  "title": "Ossuary 1 - A Beginning",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ossuary%201%20-%20A%20Beginning.mp3",
+  "mood": "calm",
+  "bpm": 54,
+  "durationSec": 184.7,
+  "loop": true
+ },
+ {
+  "id": "sunset-glengorm",
+  "file": "music/sunset-glengorm.ogg",
+  "title": "Sunset at Glengorm",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sunset%20at%20Glengorm.mp3",
+  "mood": "calm",
+  "bpm": 70,
+  "durationSec": 134.5,
+  "loop": true
+ },
+ {
+  "id": "constance",
+  "file": "music/constance.ogg",
+  "title": "Constance",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Constance.mp3",
+  "mood": "tense",
+  "bpm": 83,
+  "durationSec": 139.0,
+  "loop": true
+ },
+ {
+  "id": "impending-boom",
+  "file": "music/impending-boom.ogg",
+  "title": "Impending Boom",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Impending%20Boom.mp3",
+  "mood": "tense",
+  "bpm": 60,
+  "durationSec": 154.2,
+  "loop": true
+ },
+ {
+  "id": "hitman",
+  "file": "music/hitman.ogg",
+  "title": "Hitman",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hitman.mp3",
+  "mood": "intense",
+  "bpm": 76,
+  "durationSec": 198.1,
+  "loop": true
+ },
+ {
+  "id": "lewis-and-dekalb",
+  "file": "music/lewis-and-dekalb.ogg",
+  "title": "Lewis and Dekalb",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lewis%20and%20Dekalb.mp3",
+  "mood": "intense",
+  "bpm": 72,
+  "durationSec": 188.5,
+  "loop": true
+ },
+ {
+  "id": "mta",
+  "file": "music/mta.ogg",
+  "title": "MTA",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/MTA.mp3",
+  "mood": "intense",
+  "bpm": 95,
+  "durationSec": 174.5,
+  "loop": true
+ },
+ {
+  "id": "five-armies",
+  "file": "music/five-armies.ogg",
+  "title": "Five Armies",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3",
+  "mood": "epic",
+  "bpm": 119,
+  "durationSec": 154.2,
+  "loop": true
+ },
+ {
+  "id": "undaunted",
+  "file": "music/undaunted.ogg",
+  "title": "Undaunted",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Undaunted.mp3",
+  "mood": "epic",
+  "bpm": 95,
+  "durationSec": 211.4,
+  "loop": true
+ },
+ {
+  "id": "heroic-age",
+  "file": "music/heroic-age.ogg",
+  "title": "Heroic Age",
+  "artist": "Kevin MacLeod (incompetech.com)",
+  "license": "CC BY 4.0",
+  "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3",
+  "mood": "victory",
+  "bpm": 129,
+  "durationSec": 91.5,
+  "loop": false
+ }
+]

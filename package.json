@@ -1,0 +1,41 @@
+{
+  "name": "chesspromax",
+  "productName": "ChessProMax",
+  "version": "1.0.0",
+  "description": "Cinematic two-player chess with real-time edit-style effects",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "test": "node --test tests/",
+    "dist": "bash scripts/build-appimage.sh"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.0",
+    "@fontsource-variable/oswald": "^5.3.0",
+    "@fontsource/anton": "^5.3.0",
+    "@fontsource/bebas-neue": "^5.3.0",
+    "@fontsource/cinzel": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@tauri-apps/api": "~2.12",
+    "@wasm-audio-decoders/ogg-vorbis": "^0.1.20",
+    "chess.js": "^1.4.0",
+    "pixi-filters": "^6.1.5",
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "stockfish": "^19.0.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.0"
+  },
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Eymistaken/ChessProMax"
+  }
+}

@@ -1,0 +1,25 @@
+# Build image for ChessProMax AppImages.
+# Debian 12 (bookworm) = Pardus 23 base, glibc 2.36, so the AppImage also
+# runs on Pardus 23/25 and any newer distro.
+FROM docker.io/library/debian:bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential curl wget file ca-certificates xz-utils git pkg-config \
+      libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+      libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf \
+      gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio \
+      gstreamer1.0-alsa libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+      desktop-file-utils squashfs-tools fuse3 libfuse2 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node.js (official binary tarball, glibc 2.28+).
+ARG NODE_VERSION=22.12.0
+RUN curl -fsSL https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+      | tar -xJ -C /opt && ln -s /opt/node-v${NODE_VERSION}-linux-x64/bin/* /usr/local/bin/
+
+# Rust (official rustup installer).
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+
+WORKDIR /src

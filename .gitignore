@@ -1,0 +1,11 @@
+node_modules
+dist
+src-tauri/target
+*.AppImage
+.vite
+src-tauri/target-debian12
+release
+.claude/
+src-tauri/gen/
+*.log
+dist-selftest

@@ -1,0 +1,177 @@
+import { loadJSON, saveJSONSoon } from './storage.ts';
+
+export type Lang = 'tr' | 'en';
+export type FxPreset = 'clean' | 'cinematic' | 'chaos' | 'custom';
+export type Quality = 'auto' | 'low' | 'medium' | 'high';
+export type VerdictMode = 'live' | 'end' | 'off';
+
+export interface FxToggles {
+  camera: boolean;
+  shake: boolean;
+  flashes: boolean;
+  glitch: boolean;
+  particles: boolean;
+  captions: boolean;
+  slowmo: boolean;
+  colorGrade: boolean;
+  letterbox: boolean;
+  lights: boolean;
+}
+
+export interface Settings {
+  v: 1;
+  lang: Lang;
+  captionLang: 'tr' | 'en' | 'mix';
+  fxPreset: FxPreset;
+  /** 0..1: how strong each effect is (zoom depth, shake, flash alpha, particle count). */
+  fxIntensity: number;
+  /** 0..1: how often cinematic sequences fire (shifts the drama threshold). */
+  fxFrequency: number;
+  fx: FxToggles;
+  /** Caps flashes and removes strobing. */
+  photosensitiveSafe: boolean;
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  uiVolume: number;
+  showEvalBar: boolean;
+  verdicts: VerdictMode;
+  /** Do not charge the clock while a long cinematic plays. */
+  pauseClockDuringFx: boolean;
+  boardTheme: string;
+  pieceSet: string;
+  coordinates: boolean;
+  legalDots: boolean;
+  autoQueen: boolean;
+  quality: Quality;
+  names: { w: string; b: string };
+  lastTimeControl: string;
+  /** Remembered window state (restored at launch). */
+  fullscreen: boolean;
+}
+
+export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
+  clean: {
+    fxIntensity: 0.3,
+    fxFrequency: 0.25,
+    fx: {
+      camera: true,
+      shake: false,
+      flashes: false,
+      glitch: false,
+      particles: true,
+      captions: true,
+      slowmo: false,
+      colorGrade: false,
+      letterbox: false,
+      lights: true,
+    },
+  },
+  cinematic: {
+    fxIntensity: 0.72,
+    fxFrequency: 0.62,
+    fx: {
+      camera: true,
+      shake: true,
+      flashes: true,
+      glitch: true,
+      particles: true,
+      captions: true,
+      slowmo: true,
+      colorGrade: true,
+      letterbox: true,
+      lights: true,
+    },
+  },
+  chaos: {
+    fxIntensity: 1,
+    fxFrequency: 1,
+    fx: {
+      camera: true,
+      shake: true,
+      flashes: true,
+      glitch: true,
+      particles: true,
+      captions: true,
+      slowmo: true,
+      colorGrade: true,
+      letterbox: true,
+      lights: true,
+    },
+  },
+};
+
+export function defaultSettings(): Settings {
+  return {
+    v: 1,
+    lang: 'tr',
+    captionLang: 'mix',
+    fxPreset: 'cinematic',
+    ...structuredClone(PRESETS.cinematic),
+    photosensitiveSafe: false,
+    masterVolume: 0.9,
+    musicVolume: 0.55,
+    sfxVolume: 0.9,
+    uiVolume: 0.6,
+    showEvalBar: true,
+    verdicts: 'live',
+    pauseClockDuringFx: true,
+    boardTheme: 'walnut',
+    pieceSet: 'cburnett',
+    coordinates: true,
+    legalDots: true,
+    autoQueen: false,
+    quality: 'auto',
+    names: { w: '', b: '' },
+    lastTimeControl: '5+3',
+    fullscreen: false,
+  };
+}
+
+type Listener = (s: Settings, changed: (keyof Settings)[]) => void;
+
+class SettingsStore {
+  value: Settings = defaultSettings();
+  private listeners = new Set<Listener>();
+
+  async load(): Promise<Settings> {
+    const saved = await loadJSON<Partial<Settings>>('settings');
+    if (saved && typeof saved === 'object') {
+      const def = defaultSettings();
+      this.value = {
+        ...def,
+        ...saved,
+        fx: { ...def.fx, ...(saved.fx ?? {}) },
+        names: { ...def.names, ...(saved.names ?? {}) },
+        v: 1,
+      };
+    }
+    return this.value;
+  }
+
+  get(): Settings {
+    return this.value;
+  }
+
+  update(patch: Partial<Settings>): void {
+    const changed = Object.keys(patch) as (keyof Settings)[];
+    this.value = { ...this.value, ...patch };
+    saveJSONSoon('settings', this.value, 250);
+    for (const l of this.listeners) l(this.value, changed);
+  }
+
+  applyPreset(preset: FxPreset): void {
+    if (preset === 'custom') {
+      this.update({ fxPreset: 'custom' });
+      return;
+    }
+    this.update({ fxPreset: preset, ...structuredClone(PRESETS[preset]) });
+  }
+
+  onChange(l: Listener): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+}
+
+export const settings = new SettingsStore();

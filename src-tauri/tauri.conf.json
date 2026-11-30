@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ChessProMax",
+  "version": "1.0.0",
+  "identifier": "app.chesspromax.game",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ChessProMax",
+        "width": 1600,
+        "height": 900,
+        "minWidth": 800,
+        "minHeight": 560,
+        "resizable": true,
+        "maximized": true,
+        "center": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#0a0908"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage"],
+    "category": "Game",
+    "shortDescription": "Cinematic two-player chess",
+    "longDescription": "Two-player chess on one screen where every move plays out like a chess edit: camera moves, light, particles, music and captions driven by a Stockfish-based move judge.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
+  }
+}

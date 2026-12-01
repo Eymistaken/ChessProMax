@@ -139,6 +139,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
+        with:
+          # The action's default list still includes the long-removed 'tools'
+          # package, which makes sdkmanager fail.
+          packages: platform-tools
       - name: NDK
         run: |
           sdkmanager --install "ndk;27.2.12479018" > /dev/null

@@ -19,6 +19,8 @@
 #     ANDROID_KEYSTORE_PATH + ANDROID_KEYSTORE_PASSWORD + ANDROID_KEY_ALIAS + ANDROID_KEY_PASSWORD
 #     ANDROID_KEYSTORE_PROPERTIES  path to a keystore.properties file
 #                                  [~/.config/chesspromax-android/keystore.properties]
+#   ANDROID_CERT_SHA256  expected signing certificate SHA-256; the build fails
+#                      when the APK is signed with any other key
 #   ALLOW_UNSIGNED=1   build without a key (the APK is unsigned and cannot be installed)
 #   ANDROID_TARGETS    Rust targets to include ["aarch64 armv7"]; add x86_64 for
 #                      emulators. Every target embeds the whole game (~40 MB).
@@ -97,12 +99,26 @@ mkdir -p release
 cp "$APK" "$OUT"
 echo "==> $OUT ($(du -h "$OUT" | cut -f1))"
 
+# Verify the signature. apksigner's exit status decides; its output format
+# differs between build-tools versions, so it is only shown, not parsed,
+# except for the optional certificate check below.
 if [ -n "$BUILD_TOOLS" ] && [ -x "$BUILD_TOOLS/apksigner" ]; then
-  if "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | grep -E "Signer #1 certificate (DN|SHA-256)"; then
+  echo "==> apksigner from $(basename "$BUILD_TOOLS")"
+  if VERIFY="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT" 2>&1)"; then
+    echo "$VERIFY" | grep -iE "verified using|certificate (SHA-256|DN)" || true
+    if [ -n "${ANDROID_CERT_SHA256:-}" ]; then
+      want="$(echo "$ANDROID_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')"
+      echo "$VERIFY" | tr -d ': ' | tr 'A-F' 'a-f' | grep -q "$want" \
+        || die "APK is signed, but not with the expected key (ANDROID_CERT_SHA256)"
+      echo "==> Signed with the expected key"
+    fi
     echo "==> Signature verified"
   elif [ "${ALLOW_UNSIGNED:-}" = 1 ]; then
     echo "==> APK is unsigned (ALLOW_UNSIGNED=1)"
   else
+    echo "$VERIFY" >&2
     die "apksigner could not verify $OUT"
   fi
+else
+  echo "==> apksigner not found; signature not checked"
 fi

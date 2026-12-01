@@ -112,11 +112,16 @@ export class Review {
       { class: 'review-wrap' },
       h(
         'div',
-        { class: 'review' },
-        h('header', { class: 'rv-head' }, h('div', { class: 'rv-kicker' }, `${t('review')} · ${reason}`), h('h2', { class: 'rv-title' }, title)),
-        pending > 0 ? h('div', { class: 'rv-pending' }, t('analyzing'), ` (${pending})`) : null,
-        h('div', { class: 'rv-cols' }, col('w'), col('b')),
-        graph(game.plies),
+        { class: 'review', role: 'dialog', 'aria-modal': 'true' },
+        // `display: contents` on desktop; on phones the body scrolls above a fixed action bar.
+        h(
+          'div',
+          { class: 'rv-body' },
+          h('header', { class: 'rv-head' }, h('div', { class: 'rv-kicker' }, `${t('review')} · ${reason}`), h('h2', { class: 'rv-title' }, title)),
+          pending > 0 ? h('div', { class: 'rv-pending' }, t('analyzing'), ` (${pending})`) : null,
+          h('div', { class: 'rv-cols' }, col('w'), col('b')),
+          graph(game.plies),
+        ),
         h(
           'div',
           { class: 'rv-actions' },

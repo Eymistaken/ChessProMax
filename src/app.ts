@@ -24,6 +24,7 @@ import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
 import { h, icon } from './ui/dom.ts';
 import { ATTRACT_GAMES } from './core/famous.ts';
 import { deviceTier, isPhone, isTouch, platform } from './core/platform.ts';
+import { onAndroidBack } from './core/android.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
 
@@ -140,6 +141,7 @@ export class App {
 
     window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
+    onAndroidBack(() => this.onBack());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) void this.autoPause();
     });
@@ -942,6 +944,56 @@ export class App {
     } else if (e.key === ' ' && this.director.busy) {
       this.director.skip();
     }
+  }
+
+  /**
+   * Android back button: step back one level, never straight out of the app.
+   * The topmost overlay closes first, then a cinematic is skipped, a running
+   * game pauses, a paused game goes to the menu, and only the main menu
+   * offers to quit.
+   */
+  private onBack(): void {
+    const top = (sel: string): HTMLElement | null => {
+      const all = document.querySelectorAll<HTMLElement>(sel);
+      return all[all.length - 1] ?? null;
+    };
+    const press = (el: Element | null | undefined): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      el.click();
+      return true;
+    };
+    if (press(top('.promo-wrap .promo-cancel'))) return;
+    const modal = top('.modal-wrap:not(.out)');
+    if (modal) {
+      // Back means "no": press the dismissive button, if the dialog has one.
+      press(modal.querySelector('.modal-actions .btn.ghost'));
+      return;
+    }
+    if (press(top('.drawer-wrap:not(.out) .drawer-head .icon-btn'))) return;
+    if (press(document.querySelector('.sheet-wrap.open .sheet-close'))) return;
+    if (press(document.querySelector('.composer.open .composer-head .icon-btn'))) return;
+    const veil = top('.curtain:not(.out)');
+    if (veil) {
+      press(veil.querySelector('.curtain-extra'));
+      return;
+    }
+    if (this.mode === 'replay') return this.stopHighlights();
+    // The menu's background demo keeps the director busy, so only skip in a game.
+    if (this.mode === 'game' && this.director.busy) return this.director.skip();
+    if (this.mode === 'game') {
+      if (this.game && !this.game.isOver && !this.review.isOpen) void this.pause();
+      else this.showMenu();
+      return;
+    }
+    if (this.mode === 'menu') void this.askQuit();
+  }
+
+  private async askQuit(): Promise<void> {
+    const ans = await ask(t('quit'), '', [
+      { label: t('cancel'), value: 'cancel', kind: 'ghost' },
+      { label: t('quit'), value: 'quit', kind: 'danger' },
+    ]);
+    if (ans === 'quit') await this.quit();
   }
 
   // ------------------------------------------------------------------

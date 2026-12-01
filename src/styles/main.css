@@ -17,6 +17,13 @@
   --f-body: 'Inter Tight Variable', 'Inter Tight', system-ui, sans-serif;
   --f-mono: 'JetBrains Mono', ui-monospace, monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Safe-area insets (notches, gesture bars); stage.ts reads these too. */
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  /* Height covered by the in-game bottom toolbar (set by the HUD on phones). */
+  --hud-bottom: 0px;
   color-scheme: dark;
 }
 
@@ -37,6 +44,8 @@ body {
   -webkit-user-select: none;
   touch-action: none;
   overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 button {
@@ -320,9 +329,9 @@ input[type='number']:focus {
 .evalbar {
   position: absolute;
   left: var(--ex);
-  top: var(--by);
+  top: var(--ey);
   width: var(--ew);
-  height: var(--bs);
+  height: var(--eh);
   background: #26231f;
   box-shadow: 0 0 0 1px var(--line);
   overflow: hidden;
@@ -333,7 +342,7 @@ input[type='number']:focus {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 50%;
+  height: var(--ev, 50%);
   background: var(--bone);
   transition: height 0.7s var(--ease-out);
 }
@@ -648,6 +657,15 @@ input[type='number']:focus {
   border-color: rgba(255, 59, 47, 0.5);
 }
 
+/* Main (game) and aux (app) action groups only matter on touch layouts. */
+.act-group {
+  display: contents;
+}
+
+.act.act-more {
+  display: none;
+}
+
 .engine-status {
   position: fixed;
   left: 16px;
@@ -664,55 +682,6 @@ input[type='number']:focus {
 
 .engine-status.on {
   opacity: 0.85;
-}
-
-/* Portrait: cards above and below the board, actions at the bottom. */
-.hud.portrait .panel {
-  left: var(--bx);
-  width: var(--bs);
-  top: 0;
-  height: 100%;
-  display: block;
-  pointer-events: none;
-}
-
-.hud.portrait .panel > * {
-  pointer-events: auto;
-}
-
-.hud.portrait .card {
-  position: absolute;
-  left: 0;
-  right: 0;
-  padding: 8px 12px;
-}
-
-.hud.portrait .card-b {
-  bottom: calc(100% - var(--by) + 10px);
-}
-
-.hud.portrait .card-w {
-  top: calc(var(--by) + var(--bs) + 10px);
-}
-
-.hud.portrait .card {
-  grid-template-columns: 1fr auto;
-}
-
-.hud.portrait .card-row-bottom {
-  display: contents;
-}
-
-.hud.portrait .tension,
-.hud.portrait .moves-wrap {
-  display: none;
-}
-
-.hud.portrait .panel-mid {
-  position: fixed;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1101,14 +1070,15 @@ input[type='number']:focus {
 }
 
 .drawer-head {
-  padding: 18px 24px;
+  padding: calc(18px + var(--sat)) max(24px, calc(16px + var(--sar))) 18px 24px;
   border-bottom: 1px solid var(--line);
 }
 
 .drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 4px 24px 48px;
+  overscroll-behavior: contain;
+  padding: 4px max(24px, calc(16px + var(--sar))) calc(48px + var(--sab)) 24px;
   touch-action: pan-y;
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
@@ -1366,6 +1336,7 @@ input[type='range']::-moz-range-thumb {
 
 .credit {
   margin: 8px 0;
+  overflow-wrap: anywhere;
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--bone-2);
@@ -1492,10 +1463,10 @@ input[type='range']::-moz-range-thumb {
 
 .promo-cancel {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 34px;
-  height: 34px;
+  top: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   border: none;
@@ -1509,7 +1480,7 @@ input[type='range']::-moz-range-thumb {
   z-index: 55;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(24px + var(--sat)) calc(24px + var(--sar)) calc(24px + var(--sab)) calc(24px + var(--sal));
   background: radial-gradient(ellipse at center, rgba(10, 9, 8, 0.6), rgba(10, 9, 8, 0.94));
   animation: fadein 0.3s ease;
   cursor: pointer;
@@ -1533,7 +1504,7 @@ input[type='range']::-moz-range-thumb {
 
 .curtain-title {
   font-family: var(--f-display);
-  font-size: clamp(40px, 8vh, 96px);
+  font-size: clamp(34px, min(8vh, 11vw), 96px);
   line-height: 0.92;
   text-transform: uppercase;
 }
@@ -1773,8 +1744,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 .skip-pill {
-  right: 18px;
-  bottom: 18px;
+  right: calc(18px + var(--sar));
+  bottom: max(calc(18px + var(--sab)), calc(var(--hud-bottom) + 12px));
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s;
@@ -1786,14 +1757,14 @@ input[type='range']::-moz-range-thumb {
 }
 
 .reel-close {
-  top: 18px;
-  right: 18px;
+  top: calc(18px + var(--sat));
+  right: calc(18px + var(--sar));
 }
 
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 28px;
+  bottom: calc(28px + var(--sab));
   z-index: 80;
   padding: 12px 20px;
   background: var(--bone);
@@ -1814,31 +1785,1151 @@ input[type='range']::-moz-range-thumb {
   transform: translate(-50%, 0);
 }
 
-@media (max-width: 900px) {
-  .home {
-    grid-template-columns: 1fr;
-    background: rgba(10, 9, 8, 0.9);
+/* Wrappers that only form boxes on phones (see the sheet rules below). */
+.composer-body,
+.composer-foot,
+.rv-body {
+  display: contents;
+}
+
+/* The quit item makes no sense in a browser tab. */
+html[data-platform='web'] [data-action='quit'] {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* HUD on touch layouts: 'stack' (portrait) and 'flank' (short         */
+/* landscape). The panel becomes a full-screen, click-through layer    */
+/* and its pieces are placed from the stage layout variables.          */
+/* ------------------------------------------------------------------ */
+
+.hud.kind-stack .panel,
+.hud.kind-flank .panel {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  display: block;
+  pointer-events: none;
+}
+
+.hud.kind-stack .panel > *,
+.hud.kind-flank .panel > * {
+  pointer-events: auto;
+}
+
+.hud.kind-stack .panel-mid,
+.hud.kind-flank .panel-mid {
+  display: contents;
+}
+
+.hud.kind-stack .panel .moves:empty::after,
+.hud.kind-flank .panel .moves:empty::after,
+.sheet-moves:empty::after {
+  content: attr(data-empty);
+  display: block;
+  padding: 6px 2px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+/* Horizontal eval bar above the board (stack). White fills from the left. */
+.evalbar.horizontal .eval-fill {
+  top: 0;
+  right: auto;
+  height: auto;
+  width: var(--ev, 50%);
+  transition: width 0.7s var(--ease-out);
+}
+
+.evalbar.horizontal .eval-fill.elastic {
+  transition: width 0.65s cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+
+.evalbar.horizontal .eval-label,
+.evalbar.horizontal.black-ahead .eval-label {
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  right: auto;
+  display: flex;
+  align-items: center;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.evalbar.horizontal.black-ahead .eval-label {
+  left: auto;
+  right: 6px;
+}
+
+/* --- Stack: player strips ------------------------------------------ */
+
+.hud.kind-stack .card {
+  position: absolute;
+  left: var(--bx);
+  width: var(--bs);
+  height: var(--cardh);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    'chip name mat clock'
+    'caps caps caps clock';
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 3px;
+  padding: 5px 5px 5px 13px;
+}
+
+.hud.kind-stack .card-b {
+  top: calc(var(--ey) - var(--gap) - var(--cardh));
+}
+
+.hud.kind-stack .card-w {
+  top: calc(var(--by) + var(--bs) + var(--gap));
+}
+
+.hud.kind-stack .card[data-active] {
+  border-color: rgba(245, 184, 61, 0.32);
+}
+
+.hud.kind-stack .card-row {
+  display: contents;
+}
+
+.hud.kind-stack .card-chip {
+  grid-area: chip;
+  width: 10px;
+  height: 10px;
+  align-self: end;
+  margin-bottom: 3px;
+}
+
+.hud.kind-stack .card-name {
+  grid-area: name;
+  align-self: end;
+  font-size: clamp(12px, calc(var(--cardh) * 0.24), 19px);
+  line-height: 1.1;
+}
+
+.hud.kind-stack .card-mat {
+  grid-area: mat;
+  align-self: end;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.hud.kind-stack .card-caps {
+  grid-area: caps;
+  align-self: start;
+  min-height: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.hud.kind-stack .card-caps img {
+  height: clamp(14px, calc(var(--cardh) * 0.3), 26px);
+}
+
+.hud.kind-stack .card-clock {
+  grid-area: clock;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 4.3ch;
+  padding: 0 10px;
+  font-size: clamp(22px, calc(var(--cardh) * 0.52), 42px);
+  line-height: 1;
+}
+
+.hud.kind-stack .card[data-untimed] {
+  grid-template-areas:
+    'chip name mat mat'
+    'caps caps caps caps';
+}
+
+/* --- Stack: dock with tension and moves ----------------------------- */
+
+.hud.kind-stack .panel .tension,
+.hud.kind-stack .panel .moves-wrap {
+  position: absolute;
+  left: var(--bx);
+  width: var(--bs);
+}
+
+.hud.kind-stack .panel .moves-wrap > .label {
+  display: none;
+}
+
+.hud.kind-stack .panel .moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  align-content: start;
+  column-gap: 6px;
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+
+.hud.kind-stack .panel .move-row,
+.sheet-moves .move-row {
+  padding: 6px 6px;
+  border-bottom: 1px solid rgba(236, 228, 212, 0.05);
+}
+
+.hud.kind-stack .panel .move-row:nth-child(odd),
+.sheet-moves .move-row:nth-child(odd) {
+  background: none;
+}
+
+.hud.kind-stack .panel .tension {
+  top: var(--dy);
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 2px;
+}
+
+.hud.kind-stack .panel .tension-head {
+  flex: none;
+  gap: 10px;
+}
+
+.hud.kind-stack .panel .tension-graph {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+}
+
+.hud.kind-stack.compact .panel .moves-wrap {
+  top: calc(var(--dy) + 38px);
+  height: calc(var(--dh) - 38px);
+  padding-top: 4px;
+}
+
+/* Short phones: one-line rail (moves scroll sideways, tension sparkline on the right). */
+.hud.kind-stack.rail .panel .moves-wrap {
+  top: var(--dy);
+  height: var(--dh);
+  width: calc(var(--bs) - 104px);
+  padding: 0;
+  border-top: none;
+  justify-content: center;
+}
+
+.hud.kind-stack.rail .panel .moves {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+.hud.kind-stack.rail .panel .moves::-webkit-scrollbar {
+  display: none;
+}
+
+.hud.kind-stack.rail .panel .move-row {
+  display: flex;
+  flex: none;
+  gap: 7px;
+  padding: 0 14px 0 0;
+  border: none;
+}
+
+.hud.kind-stack.rail .panel .move:empty {
+  display: none;
+}
+
+.hud.kind-stack.rail .panel .tension {
+  top: var(--dy);
+  height: var(--dh);
+  left: calc(var(--bx) + var(--bs) - 96px);
+  width: 96px;
+  gap: 8px;
+}
+
+.hud.kind-stack.rail .panel .tension .label {
+  display: none;
+}
+
+.hud.kind-stack.nodock .panel .tension,
+.hud.kind-stack.nodock .panel .moves-wrap {
+  display: none;
+}
+
+/* --- Stack on phones: bottom toolbar ------------------------------- */
+
+.hud.kind-stack.compact .actions {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--barh) + var(--sab));
+  display: flex;
+  gap: 2px;
+  padding: 0 max(4px, var(--sar)) var(--sab) max(4px, var(--sal));
+  background: var(--ink);
+  border-top: 1px solid var(--line);
+}
+
+.hud.kind-stack.compact .act-aux {
+  display: none;
+}
+
+.hud.kind-stack.compact .act.act-more {
+  display: flex;
+}
+
+.hud.kind-stack.compact .act {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  gap: 5px;
+  padding: 7px 2px 5px;
+  border: none;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.hud.kind-stack.compact .act:active,
+.hud.kind-flank .act:active {
+  background: rgba(236, 228, 212, 0.09);
+  color: var(--bone);
+}
+
+.hud.sheet-open .act.act-more {
+  color: var(--gold);
+}
+
+.hud.kind-stack .engine-status {
+  left: auto;
+  right: max(10px, calc(var(--sar) + 6px));
+  bottom: calc(var(--hud-bottom) + 6px);
+  padding: 2px 6px;
+  background: var(--ink);
+  font-size: 10px;
+}
+
+/* --- Stack on tablets: dock = tension and moves on the left, actions on the right --- */
+
+.hud.kind-stack:not(.compact) {
+  --aw: min(400px, calc(var(--bs) * 0.5));
+}
+
+.hud.kind-stack:not(.compact) .panel .tension {
+  width: calc(var(--bs) - var(--aw) - 20px);
+}
+
+.hud.kind-stack:not(.compact) .panel .moves-wrap {
+  top: calc(var(--dy) + 40px);
+  height: calc(var(--dh) - 40px);
+  width: calc(var(--bs) - var(--aw) - 20px);
+  padding-top: 6px;
+}
+
+.hud.kind-stack:not(.compact) .panel .moves {
+  font-size: 14px;
+}
+
+.hud.kind-stack:not(.compact) .actions {
+  position: absolute;
+  top: var(--dy);
+  left: calc(var(--bx) + var(--bs) - var(--aw));
+  width: var(--aw);
+  height: var(--dh);
+  grid-auto-rows: 60px;
+  align-content: end;
+  gap: 6px;
+}
+
+/* --- Flank (phones in landscape) ----------------------------------- */
+
+.hud.kind-flank .eval-label {
+  left: 50%;
+  right: auto;
+  bottom: 6px;
+  writing-mode: vertical-rl;
+  transform: translateX(-50%) rotate(180deg);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.hud.kind-flank .evalbar.black-ahead .eval-label {
+  top: 6px;
+  bottom: auto;
+}
+
+.hud.kind-flank .card {
+  position: absolute;
+  left: var(--cx);
+  width: var(--cw);
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.hud.kind-flank .card-b {
+  top: var(--by);
+}
+
+.hud.kind-flank .card-w {
+  bottom: calc(100% - var(--by) - var(--bs));
+}
+
+.hud.kind-flank .card-name {
+  font-size: 14px;
+}
+
+.hud.kind-flank .card-caps {
+  min-height: 18px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.hud.kind-flank .card-caps img {
+  height: 18px;
+}
+
+.hud.kind-flank .card-clock {
+  padding: 2px 10px;
+  font-size: clamp(24px, calc(var(--cw) * 0.15), 36px);
+}
+
+.hud.kind-flank .panel .tension {
+  position: absolute;
+  left: var(--cx);
+  width: var(--cw);
+  top: calc(var(--by) + var(--bs) / 2);
+  transform: translateY(-50%);
+}
+
+.hud.kind-flank .actions {
+  display: contents;
+}
+
+.hud.kind-flank .act-aux {
+  position: absolute;
+  top: var(--by);
+  left: var(--px);
+  width: var(--pw);
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.hud.kind-flank .act-aux .act {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.hud.kind-flank .act-aux .act span {
+  display: none;
+}
+
+.hud.kind-flank .act-main {
+  position: absolute;
+  left: var(--px);
+  width: var(--pw);
+  bottom: calc(100% - var(--by) - var(--bs));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 50px;
+  gap: 6px;
+}
+
+.hud.kind-flank .act-main .act {
+  min-height: 0;
+  padding: 5px 4px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.hud.kind-flank .panel .moves-wrap {
+  position: absolute;
+  left: var(--px);
+  width: var(--pw);
+  top: calc(var(--by) + 56px);
+  bottom: calc(100% - var(--by) - var(--bs) + 118px);
+  padding-top: 8px;
+}
+
+.hud.kind-flank .panel .moves {
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+
+/* --- Slide-up game sheet (phones) ---------------------------------- */
+
+.sheet-wrap {
+  position: fixed;
+  inset: 0;
+  display: none;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.sheet-wrap.open {
+  display: block;
+  animation: fadein 0.18s ease;
+}
+
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 84vh;
+  max-height: 84dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--sar) var(--sab) var(--sal);
+  background: #0f0d0c;
+  border-top: 1px solid var(--line-2);
+  animation: sheetup 0.3s var(--ease-out);
+}
+
+@keyframes sheetup {
+  from {
+    transform: translateY(48px);
+    opacity: 0;
   }
+}
+
+.sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 10px 8px 18px;
+}
+
+.sheet-grip {
+  position: absolute;
+  left: 50%;
+  top: 7px;
+  width: 40px;
+  height: 3px;
+  margin-left: -20px;
+  background: var(--line-2);
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 6px 18px 14px;
+}
+
+.sheet-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sheet-stats .tension-graph {
+  height: 44px;
+}
+
+.sheet-evalbox {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+
+.sheet-eval {
+  font-family: var(--f-mono);
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.sheet-label {
+  margin: 14px 0 4px;
+}
+
+.sheet-moves {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  column-gap: 6px;
+  overflow: visible;
+  font-size: 14px;
+}
+
+.sheet-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.sheet-act {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 62px;
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--bone-2);
+  font-family: var(--f-label);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sheet-act:active {
+  background: rgba(236, 228, 212, 0.08);
+  color: var(--bone);
+}
+
+/* ------------------------------------------------------------------ */
+/* Tablets and narrow windows                                          */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
   .composer {
     position: fixed;
     inset: 0;
     background: rgba(10, 9, 8, 0.92);
   }
-  .presets {
-    grid-template-columns: 1fr;
-  }
-  .rv-cols {
-    grid-template-columns: 1fr;
-  }
   .set-grid {
     grid-template-columns: 1fr;
+  }
+  /* Time controls as rows: family label, then up to four chips. */
+  .tc-groups {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .tc-group {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .tc-group-label {
+    margin: 0;
+    font-size: 10px;
+    letter-spacing: 0.16em;
+  }
+  .tc-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .tc-chip {
+    min-width: 0;
+    padding: 6px 2px;
+    font-size: 14px;
+  }
+  .tc-group:last-child .tc-chip {
+    grid-column: span 2;
+  }
+}
+
+/* Narrow side panel (small tablets in landscape): keep long action labels such as TAM EKRAN whole. */
+@media (max-width: 1180px) {
+  .hud.kind-side .act {
+    padding-left: 2px;
+    padding-right: 2px;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Title screen in portrait: the board plays in the upper part, the    */
+/* numbered menu sits at the bottom within thumb reach.                */
+/* ------------------------------------------------------------------ */
+
+@media (max-aspect-ratio: 112/100) {
+  .home {
+    /* Bottom edge of the menu board from stage.ts: min(width, 56% of the height), from the top. */
+    --mb: calc(min(100vw - var(--sal) - var(--sar), (100vh - var(--sat) - var(--sab)) * 0.56) + var(--sat));
+    grid-template-columns: 1fr;
+    background: linear-gradient(
+      180deg,
+      rgba(10, 9, 8, 0.55) 0,
+      rgba(10, 9, 8, 0.1) calc(var(--mb) * 0.3),
+      rgba(10, 9, 8, 0.25) calc(var(--mb) * 0.6),
+      rgba(10, 9, 8, 0.9) calc(var(--mb) * 0.94),
+      var(--ink) calc(var(--mb) + 24px)
+    );
+  }
+  @supports (height: 100dvh) {
+    .home {
+      --mb: calc(min(100vw - var(--sal) - var(--sar), (100dvh - var(--sat) - var(--sab)) * 0.56) + var(--sat));
+    }
+  }
+  /* Brand, list and footer form one block anchored to the bottom; on tall screens the block starts
+     under the board, on short ones the brand overlaps the board's faded lower rows. */
+  .home-left {
+    height: 100%;
+    padding: calc(var(--sat) + 16px) max(22px, calc(var(--sar) + 16px)) calc(var(--sab) + 14px) max(22px, calc(var(--sal) + 16px));
+  }
+  .brand {
+    margin: auto calc(-1 * max(22px, calc(var(--sal) + 16px))) 0;
+    padding: 56px max(22px, calc(var(--sar) + 16px)) 0 max(22px, calc(var(--sal) + 16px));
+    /* Keeps the title readable where it overlaps the board on short screens. */
+    background: linear-gradient(180deg, rgba(10, 9, 8, 0) 0, rgba(10, 9, 8, 0.86) 56px, rgba(10, 9, 8, 0.94) 100%);
+  }
+  .brand-kicker {
+    font-size: 11px;
+    letter-spacing: 0.3em;
+  }
+  .brand-title {
+    margin-top: 12px;
+    font-size: clamp(52px, min(9.5vh, 19vw), 140px);
+  }
+  .brand-rule {
+    margin-top: 16px;
+  }
+  .menu-list {
+    margin: 0;
+    padding: 2vh 0 2.2vh;
+    max-width: none;
+  }
+  .menu-item {
+    grid-template-columns: 2.8em 1fr;
+    padding: clamp(9px, 1.4vh, 18px) 0;
+  }
+  .mi-label {
+    font-size: clamp(26px, min(4.6vh, 9vw), 54px);
+  }
+  .mi-meta {
+    margin-top: 6px;
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    line-height: 1.4;
+  }
+}
+
+/* Title screen on phones in landscape: compact one-line brand and list. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .home {
+    grid-template-columns: minmax(0, 52%) 1fr;
+    background: linear-gradient(90deg, rgba(10, 9, 8, 0.97) 0%, rgba(10, 9, 8, 0.9) 38%, rgba(10, 9, 8, 0.3) 52%, rgba(10, 9, 8, 0) 60%);
+  }
+  .home-left {
+    padding: calc(var(--sat) + 16px) 20px calc(var(--sab) + 10px) max(24px, calc(var(--sal) + 14px));
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+  .brand-kicker {
+    font-size: 10px;
+    letter-spacing: 0.32em;
+  }
+  .brand-title {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.2em;
+    margin-top: 8px;
+    font-size: clamp(34px, 11vh, 58px);
+  }
+  .brand-rule {
+    margin-top: 10px;
+  }
+  .menu-list {
+    margin: auto 0;
+    padding: 10px 0 8px;
+  }
+  .menu-item {
+    grid-template-columns: 2.6em 1fr;
+    padding: 6px 0;
+    min-height: 44px;
+    align-items: center;
+  }
+  .mi-label {
+    font-size: clamp(22px, 7vh, 34px);
+  }
+  .mi-meta {
+    margin-top: 3px;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phones (portrait) and short landscape: sheets go full screen.       */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 600px), (max-height: 539px) {
+  .composer {
+    position: fixed;
+    inset: 0;
+    padding: 0;
+    background: var(--ink);
+    transform: translateY(28px);
+  }
+  .composer.open {
+    transform: none;
+  }
+  .composer-inner {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    border: none;
+    background: var(--ink);
+    box-shadow: none;
+    overflow: hidden;
+  }
+  .composer-head {
+    flex: none;
+    padding: calc(var(--sat) + 10px) max(12px, calc(var(--sar) + 8px)) 10px max(20px, calc(var(--sal) + 16px));
+    border-bottom: 1px solid var(--line);
+  }
+  .composer-head h2 {
+    font-size: 32px;
+  }
+  .composer-body {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: 0 max(20px, calc(var(--sar) + 16px), calc((100% - 680px) / 2)) 28px max(20px, calc(var(--sal) + 16px), calc((100% - 680px) / 2));
+  }
+  .composer-foot {
+    display: block;
+    flex: none;
+    padding: 12px max(16px, calc(var(--sar) + 12px), calc((100% - 680px) / 2)) calc(var(--sab) + 12px) max(16px, calc(var(--sal) + 12px), calc((100% - 680px) / 2));
+    border-top: 1px solid var(--line);
+    background: var(--ink);
+  }
+  .start-btn {
+    margin-top: 0;
+  }
+  .btn.big {
+    min-height: 58px;
+  }
+  .ng-block {
+    margin-top: 20px;
+  }
+  .custom-tc label {
+    letter-spacing: 0.12em;
+  }
+  .names {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .presets {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .preset-card {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    grid-template-areas:
+      'g t'
+      'g d';
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 2px;
+    min-height: 64px;
+    padding: 12px 14px;
+  }
+  .pc-glyph {
+    grid-area: g;
+  }
+  .preset-card b {
+    grid-area: t;
+    font-size: 21px;
+    line-height: 1.1;
+  }
+  .preset-card small {
+    grid-area: d;
+  }
+
+  /* Review: scrolling body over a fixed action bar. */
+  .review-wrap {
+    padding: 0;
+    place-items: stretch;
+    background: rgba(5, 4, 4, 0.9);
+  }
+  .review {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    overflow: hidden;
+  }
+  .rv-body {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: calc(var(--sat) + 22px) max(18px, calc(var(--sar) + 14px)) 20px max(18px, calc(var(--sal) + 14px));
+  }
+  .rv-kicker {
+    font-size: 11px;
+    letter-spacing: 0.24em;
+  }
+  .rv-title {
+    font-size: clamp(40px, min(9vh, 13vw), 76px);
+  }
+  .rv-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin: 20px 0 16px;
+  }
+  .rv-name {
+    min-width: 0;
+    gap: 8px;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+  }
+  .rv-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .rv-acc {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    margin: 10px 0 10px;
+  }
+  .rv-acc b {
+    font-size: clamp(40px, 12vw, 64px);
+  }
+  .rv-acc span {
+    font-size: 10px;
+  }
+  .rv-counts {
+    grid-template-columns: 1fr;
+  }
+  .rv-counts li {
+    gap: 7px;
+    padding: 4px 0;
+    font-size: 13px;
+  }
+  .review-graph {
+    height: 96px;
+  }
+  .rv-actions {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+    padding: 12px max(14px, calc(var(--sar) + 10px)) calc(var(--sab) + 12px) max(14px, calc(var(--sal) + 10px));
+    background: #0f0d0c;
+    border-top: 1px solid var(--line);
+  }
+  .rv-actions .btn {
+    min-width: 0;
+    min-height: 54px;
+    padding: 8px 4px;
+    font-size: 11px;
+    letter-spacing: 0.1em;
+  }
+  .rv-actions .btn:not(.primary) {
+    flex-direction: column;
+    gap: 5px;
+    text-align: center;
+  }
+  .rv-actions .btn.primary {
+    grid-column: 1 / -1;
+    font-size: 14px;
+  }
+}
+
+/* Short landscape: slimmer composer chrome, wider review, one action row. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .composer-head {
+    padding-top: calc(var(--sat) + 4px);
+    padding-bottom: 4px;
+  }
+  .composer-head h2 {
+    font-size: 26px;
+  }
+  .composer-foot {
+    padding-top: 8px;
+    padding-bottom: calc(var(--sab) + 8px);
+  }
+  .composer .btn.big {
+    min-height: 48px;
+  }
+  .rv-counts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rv-acc {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .rv-actions {
+    grid-template-columns: 1.6fr 1fr 1fr 1fr;
+  }
+  .rv-actions .btn.primary {
+    grid-column: auto;
+  }
+  .rv-actions .btn:not(.primary) {
+    flex-direction: row;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phones: drawers full width, dialogs as bottom sheets.               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 600px) {
+  .drawer {
+    width: 100%;
+    border-left: none;
+    animation: sheetup 0.3s var(--ease-out);
+  }
+  .drawer-head {
+    padding: calc(10px + var(--sat)) max(10px, calc(var(--sar) + 8px)) 10px max(18px, calc(var(--sal) + 14px));
+  }
+  .drawer-head h2 {
+    font-size: 32px;
+  }
+  .drawer-body {
+    padding: 0 max(18px, calc(var(--sar) + 14px)) calc(40px + var(--sab)) max(18px, calc(var(--sal) + 14px));
+  }
+  .set-section h3 {
+    margin-top: 24px;
+  }
+  .set-slider {
+    grid-template-columns: minmax(92px, 1fr) 2fr 3ch;
+    gap: 10px;
+  }
+  .set-seg {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .seg-btn {
+    min-height: 44px;
+    padding: 6px 4px;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+  }
+  .swatches {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+
+  .modal-wrap {
+    place-items: end stretch;
+  }
+  .modal {
+    width: 100%;
+    padding: 24px max(18px, calc(var(--sar) + 14px)) calc(16px + var(--sab)) max(18px, calc(var(--sal) + 14px));
+    border: none;
+    border-top: 1px solid var(--line-2);
+    box-shadow: none;
+    animation: sheetup 0.26s var(--ease-out);
+  }
+  .modal-title {
+    font-size: 30px;
+  }
+  .modal-actions {
+    gap: 8px;
+    margin-top: 22px;
+  }
+  .modal-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    padding: 10px 8px;
+    letter-spacing: 0.1em;
+  }
+  .modal-actions .btn.ghost {
+    order: 9;
+    flex-basis: 100%;
+    border-color: var(--line);
+  }
+
+  .curtain {
+    background: radial-gradient(ellipse at center, rgba(10, 9, 8, 0.8), rgba(10, 9, 8, 0.95));
+  }
+  .curtain-hint {
+    font-size: 15px;
+  }
+  .curtain-tap {
+    margin-top: 18px;
+    font-size: 13px;
+    letter-spacing: 0.24em;
+  }
+
+  .toast {
+    top: calc(var(--sat) + 14px);
+    bottom: auto;
+    max-width: calc(100vw - 32px);
+    text-align: center;
+    transform: translate(-50%, -20px);
+  }
+  .toast.on {
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (max-height: 539px) {
+  .curtain {
+    background: radial-gradient(ellipse at center, rgba(10, 9, 8, 0.8), rgba(10, 9, 8, 0.95));
+  }
+  .drawer-head {
+    padding-top: calc(10px + var(--sat));
+    padding-bottom: 10px;
+  }
+  .set-section h3 {
+    margin-top: 20px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .menu-item,
   .composer,
-  .drawer {
+  .drawer,
+  .sheet,
+  .modal {
     transition: none;
     animation: none;
   }

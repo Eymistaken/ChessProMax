@@ -9,18 +9,27 @@
 | ![Şah mat anı](docs/screenshots/checkmate.jpg) | ![Çatal](docs/screenshots/fork.jpg) |
 | ![Terfi](docs/screenshots/promotion.jpg) | ![Maç özeti](docs/screenshots/review.jpg) |
 
-## İndir ve çalıştır
+## Oyna ve indir
 
-[Releases](../../releases) sayfasından `ChessProMax-x86_64.AppImage` dosyasını indir:
+**Tarayıcıda oyna:** https://chesspromaxx.netlify.app (kurulum yok; telefon, tablet ve bilgisayarda çalışır).
+
+[Releases](../../releases) sayfasındaki dosyalar:
+
+| Platform | Dosya | Not |
+|---|---|---|
+| Linux (Pardus, Debian, Ubuntu…) | `ChessProMax-<sürüm>-x86_64.AppImage` | `chmod +x` verip çalıştır |
+| Windows 10/11 | `ChessProMax-<sürüm>-windows-x64-portable.exe` | Kurulum gerektirmeyen tek dosya |
+| Windows (kurulum) | `ChessProMax-<sürüm>-windows-x64-setup.exe` | Eksikse WebView2'yi de kurar |
+| Android 7+ | `ChessProMax-<sürüm>-android.apk` | "Bilinmeyen kaynaklar"a izin verip yükle |
 
 ```bash
-chmod +x ChessProMax-x86_64.AppImage
-./ChessProMax-x86_64.AppImage
+chmod +x ChessProMax-*-x86_64.AppImage
+./ChessProMax-*-x86_64.AppImage
 ```
 
-- Debian 12 (glibc 2.36) üzerinde derlenir: **Pardus 23 / 25**, Debian 12+, Ubuntu 22.04+ ve daha yeni dağıtımlarda çalışır.
-- Sistemde FUSE yoksa: `./ChessProMax-x86_64.AppImage --appimage-extract-and-run`
-- Kayıtlar `~/.local/share/app.chesspromax.game/` altında tutulur. Maçın ortasında çıkarsan, uygulamayı açtığında maç kaldığı yerden devam eder (saat sen dokunana kadar durur).
+- AppImage Debian 12 (glibc 2.36) üzerinde derlenir: **Pardus 23 / 25**, Debian 12+, Ubuntu 22.04+ ve daha yeni dağıtımlarda çalışır. Sistemde FUSE yoksa `--appimage-extract-and-run` ile aç.
+- Android sürümü hep aynı anahtarla imzalanır, yeni sürümler eskisinin üzerine güncelleme olarak kurulur.
+- Maçın ortasında çıkarsan, uygulamayı açtığında maç kaldığı yerden devam eder (saat sen dokunana kadar durur). Kayıtlar Linux'ta `~/.local/share/app.chesspromax.game/`, Windows'ta `%APPDATA%\app.chesspromax.game\`, web sürümünde tarayıcının yerel depolamasında tutulur.
 
 ## Neler var
 
@@ -92,4 +101,4 @@ On big moments the game cuts away from the board to full-screen cinematic shots 
 
 Full chess rules, timed and untimed modes, resume after quitting, game review with accuracy and an automatic highlight reel, adjustable effect intensity and frequency, a photosensitive mode, and a Turkish or English interface.
 
-Download `ChessProMax-x86_64.AppImage` from [Releases](../../releases), `chmod +x` it and run it. It is built on Debian 12, so it runs on Pardus 23/25, Debian 12+ and Ubuntu 22.04+. Licensed under GPL-3.0-or-later; asset credits are in [public/assets/CREDITS.md](public/assets/CREDITS.md).
+Play it in the browser at https://chesspromaxx.netlify.app, or download a build from [Releases](../../releases): a Linux AppImage (built on Debian 12, so it runs on Pardus 23/25, Debian 12+ and Ubuntu 22.04+), a portable Windows exe or a Windows installer, and a signed Android APK. Phones and tablets get their own layouts. Licensed under GPL-3.0-or-later; asset credits are in [public/assets/CREDITS.md](public/assets/CREDITS.md).

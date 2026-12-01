@@ -381,6 +381,8 @@ export class BoardView {
     await clock.anim(
       dur,
       (k, raw) => {
+        // A board resync (takeback, new game) can destroy the piece mid-flight.
+        if (view.destroyed) return;
         const x = from.x + (dest.x - from.x) * k;
         const y = from.y + (dest.y - from.y) * k - Math.sin(Math.PI * raw) * arc;
         view.position.set(x, y);
@@ -389,6 +391,7 @@ export class BoardView {
       },
       opts.ease ?? E.outCubic,
     );
+    if (view.destroyed) return;
     view.position.set(dest.x, dest.y);
     view.setLift(0);
     view.zIndex = 10;

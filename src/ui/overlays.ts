@@ -50,7 +50,9 @@ export function pickPromotion(color: Color, screenX: number, screenY: number, sq
       el.remove();
       resolve(p);
     };
-    const size = Math.max(64, Math.min(120, sq * 1.05));
+    // Four buttons plus padding must fit the screen width (phones).
+    const fit = Math.floor((window.innerWidth - 24 - 60) / 4);
+    const size = Math.max(52, Math.min(Math.max(64, Math.min(120, sq * 1.05)), fit));
     const opts: PieceType[] = ['q', 'n', 'r', 'b'];
     const box = h(
       'div',
@@ -67,7 +69,7 @@ export function pickPromotion(color: Color, screenX: number, screenY: number, sq
           ),
         ),
       ),
-      h('button', { class: 'promo-cancel', onclick: () => choose(null), 'aria-label': t('cancel') }, icon('close', 18)),
+      h('button', { class: 'promo-cancel', onclick: () => choose(null), 'aria-label': t('cancel') }, icon('close', 20)),
     );
     const el = h('div', { class: 'promo-wrap', onclick: (e: MouseEvent) => e.target === el && choose(null) }, box);
     layer().appendChild(el);

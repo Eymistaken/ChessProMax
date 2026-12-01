@@ -22,6 +22,8 @@ export class Menu {
   el: HTMLElement;
   private composer: HTMLElement;
   private list: HTMLElement;
+  private kicker: HTMLElement;
+  private footLink: HTMLElement;
   private selectedTc: string;
   private custom = { min: 7, inc: 4 };
 
@@ -29,6 +31,8 @@ export class Menu {
     this.selectedTc = settings.get().lastTimeControl || '5+3';
     this.list = h('nav', { class: 'menu-list' });
     this.composer = h('div', { class: 'composer' });
+    this.kicker = h('div', { class: 'brand-kicker' }, t('appTagline'));
+    this.footLink = h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'));
     this.el = h(
       'div',
       { class: 'home' },
@@ -38,12 +42,12 @@ export class Menu {
         h(
           'header',
           { class: 'brand' },
-          h('div', { class: 'brand-kicker' }, t('appTagline')),
+          this.kicker,
           h('h1', { class: 'brand-title' }, h('span', { class: 'b1' }, 'CHESS'), h('span', { class: 'b2' }, h('em', {}, 'PRO'), 'MAX')),
           h('div', { class: 'brand-rule' }),
         ),
         this.list,
-        h('footer', { class: 'home-foot', lang: 'en' }, 'v1.1 · Stockfish 19 · ', h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'))),
+        h('footer', { class: 'home-foot', lang: 'en' }, `v${__APP_VERSION__.split('.').slice(0, 2).join('.')} · Stockfish 19 · `, this.footLink),
       ),
       this.composer,
     );
@@ -52,6 +56,9 @@ export class Menu {
 
   show(saved: SavedGame | null): void {
     this.el.classList.remove('hidden');
+    // The interface language may have changed since the menu was built.
+    this.kicker.textContent = t('appTagline');
+    this.footLink.textContent = t('credits');
     this.renderList(saved);
     this.composer.classList.remove('open');
     requestAnimationFrame(() => this.el.classList.add('in'));
@@ -63,23 +70,24 @@ export class Menu {
   }
 
   private renderList(saved: SavedGame | null): void {
-    const items: { label: string; meta?: string; fn: () => void; primary?: boolean }[] = [];
+    const items: { action: string; label: string; meta?: string; fn: () => void; primary?: boolean }[] = [];
     if (saved && !saved.result && saved.plies.length > 0) {
       const n = Math.ceil(saved.plies.length / 2);
       const who = saved.names.w || t('white');
       const who2 = saved.names.b || t('black');
-      items.push({ label: t('continue'), meta: `${tcLabel(saved.tc)} · ${t('moveN', { n })} · ${who} ${t('vs')} ${who2}`, fn: () => this.hnd.resume(), primary: true });
+      items.push({ action: 'resume', label: t('continue'), meta: `${tcLabel(saved.tc)} · ${t('moveN', { n })} · ${who} ${t('vs')} ${who2}`, fn: () => this.hnd.resume(), primary: true });
     }
-    items.push({ label: t('newGame'), fn: () => this.openComposer() });
-    items.push({ label: t('settings'), fn: () => this.hnd.settings() });
-    items.push({ label: t('credits'), fn: () => this.hnd.credits() });
-    items.push({ label: t('quit'), fn: () => this.hnd.quit() });
+    items.push({ action: 'new', label: t('newGame'), fn: () => this.openComposer() });
+    items.push({ action: 'settings', label: t('settings'), fn: () => this.hnd.settings() });
+    items.push({ action: 'credits', label: t('credits'), fn: () => this.hnd.credits() });
+    items.push({ action: 'quit', label: t('quit'), fn: () => this.hnd.quit() });
     this.list.replaceChildren(
       ...items.map((it, i) =>
         h(
           'button',
           {
             class: 'menu-item' + (it.primary ? ' primary' : ''),
+            'data-action': it.action,
             style: `--i:${i}`,
             onclick: () => {
               audio.unlock();
@@ -112,8 +120,8 @@ export class Menu {
       chips.push(b);
       return b;
     };
-    const customMin = h('input', { type: 'number', min: '0.5', max: '180', step: '0.5', value: String(this.custom.min) }) as HTMLInputElement;
-    const customInc = h('input', { type: 'number', min: '0', max: '60', step: '1', value: String(this.custom.inc) }) as HTMLInputElement;
+    const customMin = h('input', { type: 'number', min: '0.5', max: '180', step: '0.5', inputmode: 'decimal', value: String(this.custom.min) }) as HTMLInputElement;
+    const customInc = h('input', { type: 'number', min: '0', max: '60', step: '1', inputmode: 'numeric', value: String(this.custom.inc) }) as HTMLInputElement;
     customMin.addEventListener('input', () => (this.custom.min = Math.max(0.5, Number(customMin.value) || 5)));
     customInc.addEventListener('input', () => (this.custom.inc = Math.max(0, Number(customInc.value) || 0)));
     const customBox = h('div', { class: 'custom-tc' }, h('label', {}, t('minutes'), customMin), h('label', {}, t('increment'), customInc));
@@ -136,8 +144,8 @@ export class Menu {
       presetCard('cinematic', t('presetCinematic'), t('presetCinematicDesc'), 'II'),
       presetCard('chaos', t('presetChaos'), t('presetChaosDesc'), 'III'),
     ];
-    const wIn = h('input', { type: 'text', maxlength: '18', placeholder: t('whiteName'), value: names.w }) as HTMLInputElement;
-    const bIn = h('input', { type: 'text', maxlength: '18', placeholder: t('blackName'), value: names.b }) as HTMLInputElement;
+    const wIn = h('input', { type: 'text', maxlength: '18', placeholder: t('whiteName'), value: names.w, autocomplete: 'off', enterkeyhint: 'next', 'aria-label': t('whiteName') }) as HTMLInputElement;
+    const bIn = h('input', { type: 'text', maxlength: '18', placeholder: t('blackName'), value: names.b, autocomplete: 'off', enterkeyhint: 'done', 'aria-label': t('blackName') }) as HTMLInputElement;
     const start = () => {
       let tc: TimeControl | null = null;
       if (this.selectedTc === 'custom') tc = makeTimeControl(this.custom.min, this.custom.inc, 'custom');
@@ -152,6 +160,8 @@ export class Menu {
         'div',
         { class: 'composer-inner' },
         h('header', { class: 'composer-head' }, h('h2', {}, t('newGame')), h('button', { class: 'icon-btn', onclick: () => { audio.ui('ui-close'); this.composer.classList.remove('open'); }, 'aria-label': t('close') }, icon('close'))),
+        // Body and foot are `display: contents` on desktop; on phones the body scrolls under a fixed start button.
+        h('div', { class: 'composer-body' },
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('timeControl')),
           h('div', { class: 'tc-groups' },
             groups.map((g) => h('div', { class: 'tc-group' }, h('span', { class: 'tc-group-label' }, g.label), h('div', { class: 'tc-row' }, TIME_CONTROLS.filter((x) => x.family === g.key).map((x) => chip(x.id, x.id))))),
@@ -161,7 +171,8 @@ export class Menu {
         ),
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, `${t('white')} ${t('vs')} ${t('black')}`), h('div', { class: 'names' }, h('span', { class: 'chip-w name-chip' }), wIn, h('span', { class: 'chip-b name-chip' }), bIn)),
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('fxMode')), h('div', { class: 'presets' }, presets)),
-        h('button', { class: 'btn primary big start-btn', onclick: start }, t('start'), icon('play', 20)),
+        ),
+        h('div', { class: 'composer-foot' }, h('button', { class: 'btn primary big start-btn', onclick: start }, t('start'), icon('play', 20))),
       ),
     );
     paint();

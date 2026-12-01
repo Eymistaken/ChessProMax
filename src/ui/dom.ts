@@ -51,6 +51,7 @@ const ICONS: Record<string, string> = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" />',
   skip: '<path d="M5 5l9 7-9 7z" /><path d="M18 5v14" />',
   sound: '<path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16.5 8.5a5 5 0 0 1 0 7" />',
+  more: '<path d="M4 7h16M4 12h16M4 17h11" />',
   rematch: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9" /><path d="M20 4v5h-5" /><path d="M20 12a8 8 0 0 1-14 5.3L4 15" /><path d="M4 20v-5h5" />',
 };
 

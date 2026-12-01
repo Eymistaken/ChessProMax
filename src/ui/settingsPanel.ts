@@ -166,7 +166,7 @@ export function openSettings(onClose?: () => void): void {
           render();
         }),
         segmented<Settings['quality']>(t('sQuality'), [['auto', t('sAuto')], ['low', t('sLow')], ['medium', t('sMedium')], ['high', t('sHigh')]], () => s().quality, (v) => settings.update({ quality: v })),
-        h('button', { class: 'btn ghost wide', onclick: () => void toggleFullscreen().then((on) => settings.update({ fullscreen: on })) }, icon('full', 18), t('fullscreen')),
+        h('button', { class: 'btn ghost wide', 'data-action': 'fullscreen', onclick: () => void toggleFullscreen().then((on) => settings.update({ fullscreen: on })) }, icon('full', 18), t('fullscreen')),
       ),
     );
   };

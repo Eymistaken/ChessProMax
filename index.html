@@ -2,15 +2,51 @@
 <html lang="tr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0908" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ChessProMax" />
     <title>ChessProMax</title>
     <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./favicon.png" />
   </head>
   <body>
     <div id="stage"></div>
     <div id="hud" aria-live="polite"></div>
     <div id="screens"></div>
     <div id="boot"><div class="boot-mark">CHESS<span>PRO</span>MAX</div><div class="boot-bar"><i></i></div></div>
+    <script>
+      // Plain ES5 on purpose: it must run even where the game bundle cannot
+      // (an outdated Android System WebView or browser), so the boot logo
+      // never just hangs without a hint.
+      (function () {
+        function hint(text) {
+          var boot = document.getElementById('boot');
+          if (!boot || boot.className.indexOf('done') >= 0) return;
+          var el = document.getElementById('boot-hint');
+          if (!el) {
+            el = document.createElement('div');
+            el.id = 'boot-hint';
+            el.style.cssText = 'position:absolute;left:16px;right:16px;bottom:32px;text-align:center;font:14px/1.5 sans-serif;color:#b9ad9a';
+            boot.appendChild(el);
+          }
+          el.textContent = text;
+        }
+        var update = 'Android System WebView / browser';
+        window.addEventListener('error', function (e) {
+          if (/SyntaxError/.test(String(e && e.message))) {
+            hint('Oyun bu cihazda açılamadı: ' + update + ' güncelleyip tekrar dene. · The game cannot start here: update ' + update + ' and try again.');
+          }
+        });
+        setTimeout(function () {
+          hint('Yükleme uzun sürüyor. Açılmazsa ' + update + ' güncelle. · Loading is taking long. If it does not open, update ' + update + '.');
+        }, 40000);
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

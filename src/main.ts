@@ -1,3 +1,4 @@
+import './core/polyfills.ts';
 import '@fontsource/anton/400.css';
 import '@fontsource/bebas-neue/400.css';
 import '@fontsource/cinzel/700.css';

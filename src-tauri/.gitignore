@@ -1,2 +1,6 @@
-/target
-/gen/schemas
+# The root .gitignore ignores src-tauri/gen/ (generated schemas). The Android
+# project in gen/android is hand-edited (MainActivity, theme, signing), so it is
+# tracked; its own .gitignore keeps build outputs and secrets out.
+!/gen/
+/gen/*
+!/gen/android/

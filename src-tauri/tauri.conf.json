@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ChessProMax",
-  "version": "1.1.0",
+  "version": "../package.json",
   "identifier": "app.chesspromax.game",
   "build": {
     "frontendDist": "../dist",
@@ -31,14 +31,22 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage"],
+    "targets": ["appimage", "nsis"],
     "category": "Game",
     "shortDescription": "Cinematic two-player chess",
     "longDescription": "Two-player chess on one screen where every move plays out like a chess edit: camera moves, light, particles, music and captions driven by a Stockfish-based move judge.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "linux": {
       "appimage": {
         "bundleMediaFramework": true
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
       }
     }
   }

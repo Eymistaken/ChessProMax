@@ -122,6 +122,8 @@ const tr = {
   creditsIntro: 'ChessProMax açık kaynak motor ve özgür lisanslı varlıklarla yapıldı.',
   noSave: 'Kayıtlı maç yok',
   vs: 'vs',
+  gameMenu: 'Menü',
+  noMoves: 'Henüz hamle yok',
 };
 
 type Dict = typeof tr;
@@ -247,6 +249,8 @@ const en: Dict = {
   creditsIntro: 'ChessProMax is built with an open-source engine and freely licensed assets.',
   noSave: 'No saved game',
   vs: 'vs',
+  gameMenu: 'Menu',
+  noMoves: 'No moves yet',
 };
 
 const DICTS = { tr, en };

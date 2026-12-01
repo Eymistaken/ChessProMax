@@ -9,3 +9,4 @@ release
 src-tauri/gen/
 *.log
 dist-selftest
+deploy-*.zip

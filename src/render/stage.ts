@@ -1,6 +1,22 @@
 import { Application, Container, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter } from 'pixi.js';
 import { backdropTexture, noiseTexture, radialTexture, beamTexture } from './textures.ts';
 
+/** Safe-area insets in px (notches, rounded corners, gesture bars). */
+export interface Insets {
+  t: number;
+  r: number;
+  b: number;
+  l: number;
+}
+
+/**
+ * How the HUD is arranged around the board:
+ * - 'side': board with the panel on its right (desktop, tablets in landscape);
+ * - 'stack': portrait, player strips above and below the board (phones, tablets);
+ * - 'flank': short landscape (phones on their side), board fills the height with a column on each side.
+ */
+export type LayoutKind = 'side' | 'stack' | 'flank';
+
 export interface Layout {
   w: number;
   h: number;
@@ -9,68 +25,67 @@ export interface Layout {
   boardY: number;
   boardSize: number;
   sq: number;
-  /** Side panel rect (landscape) or top/bottom card rects (portrait). */
+  kind: LayoutKind;
+  /** Phone-sized stack: bottom toolbar, secondary actions in a slide-up sheet. */
+  compact: boolean;
+  /** Safe-area insets this layout keeps clear. */
+  safe: Insets;
+  /** Side panel (side), right column (flank) or the dock under White's strip (stack). */
   panelX: number;
   panelW: number;
+  panelY: number;
+  panelH: number;
+  /** Eval bar: vertical beside the board (side, flank) or horizontal above it (stack). Zero width when hidden. */
   evalX: number;
   evalW: number;
+  evalY: number;
+  evalH: number;
+  /** Player strip height (stack), 0 elsewhere. */
+  cardH: number;
+  /** Spacing between HUD blocks. */
+  gap: number;
+  /** Bottom toolbar height without the safe-area inset (compact stack), 0 elsewhere. */
+  barH: number;
+  /** Moves and tension area under White's strip (stack): a one-line rail when short, 0 when there is no room. */
+  dockY: number;
+  dockH: number;
+  /** Left column holding the player cards (flank), 0 elsewhere. */
+  colX: number;
+  colW: number;
 }
 
 export type LayoutMode = 'game' | 'menu' | 'cinema';
 
-export function computeLayout(w: number, h: number, showEval: boolean, mode: LayoutMode = 'game'): Layout {
+/** Height of the one-line move rail used on short phones (stack). */
+export const RAIL_H = 44;
+
+const floor8 = (v: number) => Math.floor(v / 8) * 8;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+let safeProbe: HTMLElement | null = null;
+
+/** Reads env(safe-area-inset-*) through the --sat/--sar/--sab/--sal custom properties of main.css. */
+export function readSafeArea(): Insets {
+  if (typeof document === 'undefined' || !document.body) return { t: 0, r: 0, b: 0, l: 0 };
+  if (!safeProbe || !safeProbe.isConnected) {
+    safeProbe = document.createElement('div');
+    safeProbe.setAttribute('aria-hidden', 'true');
+    safeProbe.style.cssText =
+      'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'padding:var(--sat,0px) var(--sar,0px) var(--sab,0px) var(--sal,0px)';
+    document.body.appendChild(safeProbe);
+  }
+  const cs = getComputedStyle(safeProbe);
+  const px = (v: string) => Math.max(0, Math.round(parseFloat(v) || 0));
+  return { t: px(cs.paddingTop), r: px(cs.paddingRight), b: px(cs.paddingBottom), l: px(cs.paddingLeft) };
+}
+
+export function computeLayout(w: number, h: number, showEval: boolean, mode: LayoutMode = 'game', safe: Insets = readSafeArea()): Layout {
   const portrait = w / h < 1.12;
-  if (mode === 'cinema') {
-    const m = Math.max(14, Math.round(Math.min(w, h) * 0.04));
-    let size = Math.min(h - 2 * m, w - 2 * m);
-    size = Math.max(200, Math.floor(size / 8) * 8);
-    const boardX = Math.round((w - size) / 2);
-    const boardY = Math.round((h - size) / 2);
-    return { w, h, portrait, boardX, boardY, boardSize: size, sq: size / 8, panelX: boardX + size, panelW: 0, evalX: boardX, evalW: 0 };
-  }
-  if (mode === 'menu' && !portrait && w > 900) {
-    // Title screen: board on the right, menu on the left.
-    const m = Math.max(14, Math.round(h * 0.05));
-    let size = Math.min(h - 2 * m, w * 0.5);
-    size = Math.max(240, Math.floor(size / 8) * 8);
-    const boardX = Math.round(w - size - Math.max(m, w * 0.06));
-    const boardY = Math.round((h - size) / 2);
-    return { w, h, portrait, boardX, boardY, boardSize: size, sq: size / 8, panelX: boardX + size, panelW: 0, evalX: boardX, evalW: 0 };
-  }
-  if (!portrait) {
-    const m = Math.max(14, Math.round(h * 0.03));
-    const gap = Math.max(12, Math.round(h * 0.018));
-    const panelW = Math.round(Math.min(440, Math.max(270, w * 0.23)));
-    const evalW = showEval ? Math.round(Math.min(26, Math.max(14, h * 0.022))) : 0;
-    const evalGap = showEval ? gap : 0;
-    let size = Math.min(h - 2 * m, w - panelW - evalW - evalGap - gap - 2 * m);
-    size = Math.max(240, Math.floor(size / 8) * 8);
-    const groupW = evalW + evalGap + size + gap + panelW;
-    const left = Math.max(m, Math.round((w - groupW) / 2));
-    const boardX = left + evalW + evalGap;
-    const boardY = Math.round((h - size) / 2);
-    return {
-      w,
-      h,
-      portrait,
-      boardX,
-      boardY,
-      boardSize: size,
-      sq: size / 8,
-      panelX: boardX + size + gap,
-      panelW,
-      evalX: left,
-      evalW,
-    };
-  }
-  const m = Math.max(10, Math.round(w * 0.03));
-  const cardH = Math.max(64, Math.round(h * 0.085));
-  const evalW = showEval ? Math.round(Math.max(10, w * 0.02)) : 0;
-  let size = Math.min(w - 2 * m - (evalW ? evalW + 8 : 0), h - 2 * cardH - 4 * m);
-  size = Math.max(200, Math.floor(size / 8) * 8);
-  const boardX = Math.round((w - size + (evalW ? evalW + 8 : 0)) / 2);
-  const boardY = Math.round((h - size) / 2);
-  return {
+  // Area left once notches and gesture bars are kept clear (all zero on desktop).
+  const aw = Math.max(1, w - safe.l - safe.r);
+  const ah = Math.max(1, h - safe.t - safe.b);
+  const base = (boardX: number, boardY: number, size: number): Layout => ({
     w,
     h,
     portrait,
@@ -78,10 +93,159 @@ export function computeLayout(w: number, h: number, showEval: boolean, mode: Lay
     boardY,
     boardSize: size,
     sq: size / 8,
+    kind: 'side',
+    compact: false,
+    safe,
+    panelX: boardX + size,
+    panelW: 0,
+    panelY: boardY,
+    panelH: size,
+    evalX: boardX,
+    evalW: 0,
+    evalY: boardY,
+    evalH: size,
+    cardH: 0,
+    gap: 0,
+    barH: 0,
+    dockY: boardY + size,
+    dockH: 0,
+    colX: 0,
+    colW: 0,
+  });
+
+  if (mode === 'cinema') {
+    const m = Math.max(14, Math.round(Math.min(aw, ah) * 0.04));
+    let size = Math.min(ah - 2 * m, aw - 2 * m);
+    size = Math.max(200, floor8(size));
+    return base(safe.l + Math.round((aw - size) / 2), safe.t + Math.round((ah - size) / 2), size);
+  }
+
+  if (mode === 'menu') {
+    if (!portrait) {
+      // Title screen: board on the right, menu on the left.
+      const m = Math.max(14, Math.round(ah * 0.05));
+      let size = Math.min(ah - 2 * m, aw * 0.5);
+      size = Math.max(240, floor8(size));
+      const boardX = Math.round(safe.l + aw - size - Math.max(m, aw * 0.06));
+      const boardY = safe.t + Math.round((ah - size) / 2);
+      return base(boardX, boardY, size);
+    }
+    // Portrait title screen: the board fills the top like a poster (the title sits over its
+    // faded upper rows), the menu sits under it within thumb reach.
+    let size = Math.min(aw, ah * 0.56);
+    size = Math.max(200, floor8(size));
+    const boardX = safe.l + Math.round((aw - size) / 2);
+    return base(boardX, safe.t, size);
+  }
+
+  if (!portrait && h >= 540) {
+    // Desktop and tablets in landscape: eval bar, board, side panel.
+    const m = Math.max(14, Math.round(h * 0.03));
+    const gap = Math.max(12, Math.round(h * 0.018));
+    const panelW = Math.round(Math.min(440, Math.max(270, w * 0.23)));
+    const evalW = showEval ? Math.round(Math.min(26, Math.max(14, h * 0.022))) : 0;
+    const evalGap = showEval ? gap : 0;
+    let size = Math.min(ah - 2 * m, aw - panelW - evalW - evalGap - gap - 2 * m);
+    size = Math.max(240, floor8(size));
+    const groupW = evalW + evalGap + size + gap + panelW;
+    const left = safe.l + Math.max(m, Math.round((aw - groupW) / 2));
+    const boardX = left + evalW + evalGap;
+    const boardY = safe.t + Math.round((ah - size) / 2);
+    return { ...base(boardX, boardY, size), gap, panelX: boardX + size + gap, panelW, evalX: left, evalW };
+  }
+
+  if (!portrait) {
+    // Short landscape (phones on their side): the board fills the height; player cards in the
+    // left column, moves and actions in the right one.
+    const m = Math.max(8, Math.round(ah * 0.025));
+    const gap = Math.max(8, Math.round(aw * 0.012));
+    const evalW = showEval ? 14 : 0;
+    const evalGap = showEval ? 6 : 0;
+    const colMin = 148;
+    let size = Math.min(ah - 2 * m, aw - 2 * m - 2 * colMin - 2 * gap - evalW - evalGap);
+    size = Math.max(200, floor8(size));
+    const colW = Math.min(320, Math.floor((aw - 2 * m - size - 2 * gap - evalW - evalGap) / 2));
+    const groupW = 2 * colW + 2 * gap + evalW + evalGap + size;
+    const left = safe.l + Math.round((aw - groupW) / 2);
+    const boardX = left + colW + gap + evalW + evalGap;
+    const boardY = safe.t + Math.round((ah - size) / 2);
+    return {
+      ...base(boardX, boardY, size),
+      kind: 'flank',
+      gap,
+      panelX: boardX + size + gap,
+      panelW: colW,
+      evalX: left + colW + gap,
+      evalW,
+      colX: left,
+      colW,
+    };
+  }
+
+  // Portrait: Black's strip, eval bar, board, White's strip, then the dock (moves and tension).
+  // Phones add a bottom toolbar; tablets put the actions inside the dock.
+  const compact = aw < 600;
+  const gutter = compact ? 4 : Math.max(16, Math.round(aw * 0.03));
+  const gap = compact ? 6 : 10;
+  const cardH = compact ? clamp(Math.round(aw * 0.15), 52, 62) : clamp(Math.round(ah * 0.062), 64, 84);
+  const evalH = showEval ? (compact ? 12 : 14) : 0;
+  const evalGap = showEval ? 4 : 0;
+  const barH = compact ? 58 : 0;
+  const top = compact ? 6 : gutter;
+  const below = compact ? gap + barH : gutter;
+  // Everything except the board and the dock (the dock's leading gap included).
+  const fixed = top + cardH + gap + evalH + evalGap + gap + cardH + gap + below;
+  const dockMin = compact ? RAIL_H : 150;
+  const widthLimit = floor8(aw - 2 * gutter);
+  let size = Math.max(200, Math.min(widthLimit, floor8(ah - fixed - dockMin)));
+  let dockH = ah - fixed - size;
+  if (compact && size < widthLimit) {
+    // Very short phone: the board gets the rail's room; the moves stay reachable in the sheet.
+    const noDock = Math.max(200, Math.min(widthLimit, floor8(ah - fixed + gap)));
+    if (noDock > size) {
+      size = noDock;
+      dockH = 0;
+    }
+  }
+  let extra = 0;
+  if (dockH <= 0) {
+    dockH = 0;
+    extra = Math.max(0, ah - (fixed - gap) - size);
+  } else if (compact && dockH < 96) {
+    extra = dockH - RAIL_H;
+    dockH = RAIL_H;
+  } else {
+    // Phones: tension row plus about five rows of moves; tablets: room for the action grid.
+    const dockMax = compact ? 176 : 320;
+    if (dockH > dockMax) {
+      extra = dockH - dockMax;
+      dockH = dockMax;
+    }
+  }
+  // Phones center the strips, board and dock between the top and the toolbar; tablets put the
+  // spare height above Black's strip so the action grid stays at the bottom edge.
+  const y0 = safe.t + top + (compact ? Math.round(extra / 2) : extra);
+  const evalY = y0 + cardH + gap;
+  const boardY = evalY + evalH + evalGap;
+  const boardX = safe.l + Math.round((aw - size) / 2);
+  const dockY = boardY + size + gap + cardH + gap;
+  return {
+    ...base(boardX, boardY, size),
+    kind: 'stack',
+    compact,
+    gap,
+    cardH,
+    barH,
     panelX: boardX,
     panelW: size,
-    evalX: boardX - evalW - 8,
-    evalW,
+    panelY: dockY,
+    panelH: dockH,
+    evalX: boardX,
+    evalW: showEval ? size : 0,
+    evalY,
+    evalH,
+    dockY,
+    dockH,
   };
 }
 

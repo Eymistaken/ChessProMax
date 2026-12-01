@@ -2,7 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-/// Directory for saved games and settings (~/.local/share/<identifier>).
+/// Directory for saved games and settings (Linux: ~/.local/share/<identifier>,
+/// Android: the app's private data directory).
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -57,6 +58,7 @@ fn delete_state(app: AppHandle, key: String) -> Result<(), String> {
     }
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn toggle_fullscreen(window: WebviewWindow) -> Result<bool, String> {
     let on = !window.is_fullscreen().map_err(|e| e.to_string())?;
@@ -64,9 +66,24 @@ fn toggle_fullscreen(window: WebviewWindow) -> Result<bool, String> {
     Ok(on)
 }
 
+/// On mobile the activity is always full screen (Android: immersive mode set
+/// up in MainActivity.kt), so there is nothing to toggle.
+#[cfg(mobile)]
+#[tauri::command]
+fn toggle_fullscreen(_window: WebviewWindow) -> Result<bool, String> {
+    Ok(true)
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn set_fullscreen(window: WebviewWindow, on: bool) -> Result<(), String> {
     window.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn set_fullscreen(_window: WebviewWindow, _on: bool) -> Result<(), String> {
+    Ok(())
 }
 
 /// Development aid: write a PNG snapshot of the canvas to the data dir.
@@ -80,6 +97,7 @@ fn debug_snapshot(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Closes the app (on Android this finishes the activity task).
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
@@ -102,6 +120,7 @@ fn tune_webkit(window: &WebviewWindow) {
     });
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     {

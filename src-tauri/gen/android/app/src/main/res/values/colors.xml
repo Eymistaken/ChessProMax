@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Game background (#0a0908): window, splash and WebView before the page paints. -->
+    <color name="cpm_background">#FF0A0908</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

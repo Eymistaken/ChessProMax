@@ -33,9 +33,9 @@ vec2 toTex(vec2 suv) { return suv * uOutputFrame.zw * uInputSize.zw; }
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 `;
 
-function makeFilter(name: string, frag: string, uniforms: Record<string, { value: unknown; type: string }>): Filter {
+function makeFilter(name: string, frag: string, uniforms: Record<string, { value: unknown; type: string }>, precision: 'mediump' | 'highp' = 'mediump'): Filter {
   return new Filter({
-    glProgram: GlProgram.from({ vertex: defaultFilterVert, fragment: HEADER + frag, name }),
+    glProgram: GlProgram.from({ vertex: defaultFilterVert, fragment: HEADER + frag, name, preferredFragmentPrecision: precision }),
     resources: { fx: uniforms },
   });
 }
@@ -368,13 +368,16 @@ void main(){
   float dy = h(vTextureCoord + vec2(0.0, e) * px, px) - h(vTextureCoord - vec2(0.0, e) * px, px);
   vec3 n = normalize(vec3(-dx * 2.4, -dy * 2.4, 1.0));
   vec2 sp = uOutputFrame.xy + vTextureCoord * uInputSize.xy;
-  // One lamp per eye; the nearer one dominates the direction.
-  vec2 d1 = uLight - sp;
-  vec2 d2 = uLight2 - sp;
-  float f1 = 1.0 / (1.0 + dot(d1, d1) / (uRadius * uRadius));
-  float f2 = uTwo / (1.0 + dot(d2, d2) / (uRadius * uRadius));
-  vec3 l1 = normalize(vec3(d1, uHeight));
-  vec3 l2 = normalize(vec3(d2, uHeight));
+  // One lamp per eye; the nearer one dominates the direction. Distances are
+  // measured in lamp radii before squaring: pixel distances squared overflow
+  // 16-bit floats (mediump on mobile GPUs) on screen-sized pieces.
+  vec2 d1 = (uLight - sp) / uRadius;
+  vec2 d2 = (uLight2 - sp) / uRadius;
+  float hz = uHeight / uRadius;
+  float f1 = 1.0 / (1.0 + dot(d1, d1));
+  float f2 = uTwo / (1.0 + dot(d2, d2));
+  vec3 l1 = normalize(vec3(d1, hz));
+  vec3 l2 = normalize(vec3(d2, hz));
   float fall = min(1.0, f1 + f2);
   float lam = (max(dot(n, l1), 0.0) * f1 + max(dot(n, l2), 0.0) * f2) / max(f1 + f2, 1e-4);
   vec3 hv1 = normalize(l1 + vec3(0.0, 0.0, 1.0));
@@ -406,6 +409,7 @@ void main(){
       uAmbient: { value: 0, type: 'f32' },
       uSpec: { value: 0.8, type: 'f32' },
     },
+    'highp',
   );
 }
 

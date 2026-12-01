@@ -74,6 +74,8 @@ export interface PlyRecord {
   classification?: Classification;
   drama?: number;
   primary?: string;
+  /** Story card shown (or prepared) for this move. */
+  card?: { title: string; line?: string; sub?: string };
 }
 
 export interface SavedGame {

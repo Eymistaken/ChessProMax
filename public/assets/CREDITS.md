@@ -53,14 +53,13 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 
 - [Digital Audio](https://kenney.nl/assets/digital-audio): `zap-4`
 - [Impact Sounds](https://kenney.nl/assets/impact-sounds): `check-1`, `check-2`, `punch-4`
-- [Interface Sounds](https://kenney.nl/assets/interface-sounds): `check-3`, `glitch-5`, `illegal-1`, `illegal-2`, `select-2`, `ui-click-1`, `ui-close-1`, `ui-close-2`, `ui-confirm-1`, `ui-confirm-2`, `ui-error-1`, `ui-error-2`, `ui-open-1`, `ui-open-2`, `ui-toggle-1`, `ui-toggle-2`
+- [Interface Sounds](https://kenney.nl/assets/interface-sounds): `check-3`, `glitch-5`, `select-2`, `ui-click-1`, `ui-close-1`, `ui-close-2`, `ui-confirm-1`, `ui-confirm-2`, `ui-open-1`, `ui-open-2`, `ui-toggle-1`, `ui-toggle-2`
 - [Music Jingles](https://kenney.nl/assets/music-jingles): `game-end-draw-1`, `game-end-draw-2`, `game-start-2`, `tape-stop-3`
 - [Sci-fi Sounds](https://kenney.nl/assets/sci-fi-sounds): `glitch-6`
 - [UI Audio](https://kenney.nl/assets/ui-audio): `ui-click-2`, `ui-click-3`, `ui-hover-1`, `ui-hover-2`
 
 ### Freesound.org, CC0 1.0
 
-- "Wrong Answer" (freesound #648462) by **-Andreas** ([link](https://freesound.org/people/-Andreas/sounds/648462/)): `fail-3`
 - "bell ding 1.wav" (freesound #611113) by **5ro4** ([link](https://freesound.org/people/5ro4/sounds/611113/)): `chime-1`
 - "Breaking Glass #1.wav" (freesound #233607) by **abstraktgeneriert** ([link](https://freesound.org/people/abstraktgeneriert/sounds/233607/)): `glass-3`
 - "Chess_foley.mp3" (freesound #629181) by **Amatsuuu** ([link](https://freesound.org/people/Amatsuuu/sounds/629181/)): `capture-1`, `capture-2`, `capture-3`, `capture-4`, `castle-1`, `castle-2`, `check-1`, `move-2`, `move-3`, `move-4`, `move-5`, `select-3`
@@ -71,7 +70,6 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 - "Cinematic Woosh SFX-015.wav" (freesound #649445) by **AudioPapkin** ([link](https://freesound.org/people/AudioPapkin/sounds/649445/)): `whoosh-4`
 - "Cinematic Woosh SFX-010.wav" (freesound #648729) by **AudioPapkin** ([link](https://freesound.org/people/AudioPapkin/sounds/648729/)): `whoosh-5`
 - "Cinematic Woosh SFX-009.wav" (freesound #648614) by **AudioPapkin** ([link](https://freesound.org/people/AudioPapkin/sounds/648614/)): `whoosh-6`
-- "Sensor signal" (freesound #607943) by **BloodPixelHero** ([link](https://freesound.org/people/BloodPixelHero/sounds/607943/)): `low-time-2`
 - "gong.WAV" (freesound #121800) by **BOSS MUSIC** ([link](https://freesound.org/people/BOSS%20MUSIC/sounds/121800/)): `gong-1`
 - "Simple heartbeat" (freesound #493132) by **Bpianoholic** ([link](https://freesound.org/people/Bpianoholic/sounds/493132/)): `heartbeat-3`
 - "Short Choir" (freesound #444491) by **Breviceps** ([link](https://freesound.org/people/Breviceps/sounds/444491/)): `choir-1`
@@ -119,7 +117,6 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 - "thud bassy slam.aiff" (freesound #51817) by **kyles** ([link](https://freesound.org/people/kyles/sounds/51817/)): `slam-3`
 - "swoosh-1.mp3" (freesound #585257) by **lesaucisson** ([link](https://freesound.org/people/lesaucisson/sounds/585257/)): `swoosh-3`
 - "strike 3 sec.wav" (freesound #195439) by **Littlebrojay** ([link](https://freesound.org/people/Littlebrojay/sounds/195439/)): `thunder-2`
-- "Fail.mp3" (freesound #335906) by **LittleRainySeasons** ([link](https://freesound.org/people/LittleRainySeasons/sounds/335906/)): `fail-1`
 - "whoosh.wav" (freesound #332003) by **LloydEvans09** ([link](https://freesound.org/people/LloydEvans09/sounds/332003/)): `whoosh-8`
 - "Reverse Cymbal Shiny" (freesound #774635) by **loganzsound** ([link](https://freesound.org/people/loganzsound/sounds/774635/)): `reverse-1`
 - "Vinyl Rewind Dark 01" (freesound #842582) by **loganzsound** ([link](https://freesound.org/people/loganzsound/sounds/842582/)): `tape-stop-1`
@@ -156,7 +153,6 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 - "Cinematic Boom" (freesound #559529) by **Rizzard** ([link](https://freesound.org/people/Rizzard/sounds/559529/)): `boom-1`
 - "Riser" (freesound #561207) by **Rizzard** ([link](https://freesound.org/people/Rizzard/sounds/561207/)): `riser-2`
 - "Camera Shutter" (freesound #170229) by **roachpowder** ([link](https://freesound.org/people/roachpowder/sounds/170229/)): `shutter-1`
-- "Beep warning" (freesound #467882) by **SamsterBirdies** ([link](https://freesound.org/people/SamsterBirdies/sounds/467882/)): `low-time-1`
 - "Explosion large" (freesound #587886) by **SamsterBirdies** ([link](https://freesound.org/people/SamsterBirdies/sounds/587886/)): `explosion-1`
 - "VHS Glitch" (freesound #264935) by **Sassaby** ([link](https://freesound.org/people/Sassaby/sounds/264935/)): `glitch-3`
 - "record_scratch.wav" (freesound #43404) by **simkiott** ([link](https://freesound.org/people/simkiott/sounds/43404/)): `record-scratch-1`
@@ -167,7 +163,6 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 - "Percusive Noise Riser.wav" (freesound #261415) by **Stereo Surgeon** ([link](https://freesound.org/people/Stereo%20Surgeon/sounds/261415/)): `riser-1`
 - "glitch096.wav" (freesound #2314) by **syn2x-v0** ([link](https://freesound.org/people/syn2x-v0/sounds/2314/)): `glitch-4`
 - "Riser sound effect short.wav" (freesound #685256) by **syntheffects** ([link](https://freesound.org/people/syntheffects/sounds/685256/)): `riser-5`
-- "horn_fail_wahwah_1.wav" (freesound #362206) by **TaranP** ([link](https://freesound.org/people/TaranP/sounds/362206/)): `fail-2`
 - "Reversed Crash Cymbal - Low" (freesound #674292) by **TheEndOfACycle** ([link](https://freesound.org/people/TheEndOfACycle/sounds/674292/)): `reverse-2`
 - "Punch_02.wav" (freesound #118513) by **thefsoundman** ([link](https://freesound.org/people/thefsoundman/sounds/118513/)): `punch-2`
 - "5DMkII shutter sound.wav" (freesound #231286) by **ulose2piranha** ([link](https://freesound.org/people/ulose2piranha/sounds/231286/)): `shutter-2`
@@ -222,7 +217,6 @@ All sound effects are CC0 1.0 (public domain dedication); credit is given as a c
 - `braam-2.ogg`: shortened with fade-out
 - `crowd-4.ogg`: shortened with fade-out
 - `crowd-5.ogg`: shortened with fade-out
-- `fail-2.ogg`: shortened with fade-out
 - `tick-tock-1.ogg`: loopable
 - `tick-tock-2.ogg`: loopable
 

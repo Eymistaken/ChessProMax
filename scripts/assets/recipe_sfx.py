@@ -76,10 +76,6 @@ SFX = {
         {"src": "kenney:interface-sounds/select_002.ogg"},
         {"src": CHESS, "ss": 6.563, "t": 0.14, "tail_db": -45},
     ],
-    "illegal": [
-        {"src": "kenney:interface-sounds/error_005.ogg"},
-        {"src": "kenney:interface-sounds/error_006.ogg"},
-    ],
     "game-start": [
         {"src": "fs:546121"},                       # el_boss - Board Start (pieces scattered on a board)
         {"src": "kenney:music-jingles/jingles_HIT15.ogg"},
@@ -92,10 +88,6 @@ SFX = {
     "game-end-draw": [
         {"src": "kenney:music-jingles/jingles_PIZZI03.ogg"},
         {"src": "kenney:music-jingles/jingles_PIZZI07.ogg"},
-    ],
-    "low-time": [
-        {"src": "fs:467882"},                       # SamsterBirdies - Beep warning
-        {"src": "fs:607943"},                       # BloodPixelHero - Sensor signal
     ],
     "tick": [
         {"src": "fs:534094"},                       # pbimal - clock-tick-01
@@ -130,10 +122,6 @@ SFX = {
     "ui-confirm": [
         {"src": "kenney:interface-sounds/confirmation_001.ogg"},
         {"src": "kenney:interface-sounds/confirmation_002.ogg"},
-    ],
-    "ui-error": [
-        {"src": "kenney:interface-sounds/error_007.ogg"},
-        {"src": "kenney:interface-sounds/error_004.ogg"},
     ],
     # ---------------------------------------------------------------- cinematic
     "impact": [
@@ -287,11 +275,6 @@ SFX = {
         {"src": "fs:870653"},                       # CHallSmith - Group Wow 1
         {"src": "fs:333404", "maxlen": 4.0},        # jayfrosting - Cheer 2
         {"src": "fs:182571", "maxlen": 4.0},        # qubodup - Short Crowd Cheer
-    ],
-    "fail": [
-        {"src": "fs:335906"},                       # LittleRainySeasons - Fail (trombone)
-        {"src": "fs:362206", "maxlen": 4.0},        # TaranP - horn_fail_wahwah_1
-        {"src": "fs:648462"},                       # -Andreas - Wrong Answer
     ],
     "punch": [
         {"src": "fs:104183"},                       # Ekokubza123 - punch

@@ -1,4 +1,4 @@
-import { Application, Container, Sprite, TilingSprite, type Filter } from 'pixi.js';
+import { Application, Container, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter } from 'pixi.js';
 import { backdropTexture, noiseTexture, radialTexture, beamTexture } from './textures.ts';
 
 export interface Layout {
@@ -256,10 +256,32 @@ export class Stage {
     this.app.ticker.add((ticker) => {
       const dt = Math.min(ticker.deltaMS, 50);
       if (window.innerWidth !== this.lastW || window.innerHeight !== this.lastH) this.relayout();
-      for (const cb of this.tickCbs) cb(dt);
-      this.camera.apply(this.world, this.layout, dt);
-      this.animateAmbient(dt);
+      // One failing callback must never stop the frame loop.
+      for (const cb of this.tickCbs) {
+        try {
+          cb(dt);
+        } catch (err) {
+          this.reportError('tick', err);
+        }
+      }
+      try {
+        this.camera.apply(this.world, this.layout, dt);
+        this.animateAmbient(dt);
+      } catch (err) {
+        this.reportError('camera', err);
+      }
     });
+    // Replace Pixi's render listener with a guarded one: an exception thrown
+    // while rendering would otherwise stop the ticker for good.
+    const app = this.app;
+    app.ticker.remove(app.render, app);
+    app.ticker.add(() => {
+      try {
+        app.render();
+      } catch (err) {
+        this.reportError('render', err);
+      }
+    }, null, UPDATE_PRIORITY.LOW);
   }
 
   private ambT = 0;
@@ -338,6 +360,11 @@ export class Stage {
   worldToScreen(x: number, y: number): { x: number; y: number } {
     const p = this.world.toGlobal({ x, y });
     return { x: p.x, y: p.y };
+  }
+
+  private errorCount = 0;
+  private reportError(where: string, err: unknown): void {
+    if (this.errorCount++ < 20) console.error(`[stage] ${where} failed`, err);
   }
 
   setFilters(list: Filter[]): void {

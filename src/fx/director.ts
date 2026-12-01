@@ -2,9 +2,10 @@ import type { Color, DramaReport, MoveFacts, MoveVerdict, PieceType } from '../a
 import type { AppliedMove, GameResult } from '../core/game.ts';
 import type { BoardView } from '../render/board.ts';
 import type { Mood } from '../audio/audio.ts';
-import type { Fx } from './kit.ts';
+import type { Fx, CardText } from './kit.ts';
+import { introCard, pickShot, playShot, ribbons, sacrificeMeme, shotRedDoom, type IntroInfo, type ShotContext } from './shots.ts';
 import { clock, chance, pick } from './tween.ts';
-import { C, type SchemeName } from './palette.ts';
+import { C, SCHEMES, type SchemeName } from './palette.ts';
 import { caption as captionLine } from './captions.ts';
 import {
   approach,
@@ -29,7 +30,17 @@ export interface MovePlay {
   applied: AppliedMove;
   replay?: boolean;
   forceLevel?: number;
+  /** Story card for this moment (chapter / title / line). */
+  card?: CardText;
+  /** First big moment of this piece: introduce it like a fighting-game character. */
+  intro?: IntroInfo;
 }
+
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
+export function roman(n: number): string {
+  return ROMAN[Math.max(0, Math.min(ROMAN.length - 1, n - 1))];
+}
+const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING' };
 
 const SIDE_SCHEMES: [SchemeName, SchemeName][] = [
   ['gold', 'violet'],
@@ -54,6 +65,8 @@ export class Director {
   private sides: Record<Color, SchemeName> = { w: 'gold', b: 'violet' };
   private badgeRemover: (() => void) | null = null;
   private moveCounter = 0;
+  private chapter = 0;
+  private lastShotPly = -10;
   private lowTimeAnnounced: Record<Color, boolean> = { w: false, b: false };
   musicOn = true;
 
@@ -68,7 +81,79 @@ export class Director {
     this.levels = [];
     this.tension = 0;
     this.lowTimeAnnounced = { w: false, b: false };
+    this.chapter = 0;
+    this.lastShotPly = -10;
     this.clearBadge();
+  }
+
+  /** Probability of a cinematic shot for a move at this level. */
+  private shotChance(level: number): number {
+    const base = level >= 5 ? 0.85 : level === 4 ? 0.6 : level === 3 ? 0.32 : 0;
+    return base * (0.45 + 0.55 * this.fx.F);
+  }
+
+  /** Fallback card when no story card was supplied. */
+  private fallbackCard(facts: MoveFacts, key: Parameters<typeof captionLine>[0]): CardText {
+    return {
+      chapter: `CHAPTER ${roman(++this.chapter)}`,
+      title: captionLine(key, this.fx.captionLang),
+      line: `THE ${PIECE_EN[facts.promotion ?? facts.piece]} · ${facts.from.toUpperCase()} → ${facts.to.toUpperCase()}`,
+    };
+  }
+
+  private cardFor(p: MovePlay, key: Parameters<typeof captionLine>[0]): CardText {
+    if (p.card) return { ...p.card, chapter: p.card.chapter ?? `CHAPTER ${roman(++this.chapter)}` };
+    return this.fallbackCard(p.facts, key);
+  }
+
+  /** Supplies story cards for engine verdict moments (set by the app). */
+  storyProvider: ((kind: 'brilliant' | 'great' | 'blunder' | 'miss' | 'comeback', facts: MoveFacts) => CardText | null) | null = null;
+
+  private shotContext(p: MovePlay, scene: MoveScene, card: CardText): ShotContext {
+    const { board } = this;
+    const f = p.facts;
+    const type = (f.promotion ?? f.piece) as PieceType;
+    const opp: Color = f.color === 'w' ? 'b' : 'w';
+    const extras = [board.texFor(opp, 'k'), board.texFor(opp, 'q')];
+    if (f.captured) extras.unshift(board.texFor(opp, f.captured as PieceType));
+    let kingSq: string | undefined;
+    for (const [sq, v] of board.pieces) if (v.type === 'k' && v.color === opp) kingSq = sq;
+    return {
+      type,
+      color: f.color,
+      tex: board.texFor(f.color, type),
+      view: scene.view.destroyed ? undefined : scene.view,
+      from: f.from,
+      to: f.to,
+      focusSq: f.isCheck ? kingSq : f.to,
+      extras,
+      card,
+    };
+  }
+
+  /** Eye glint color for the moment: danger red, royal gold, cold blue. */
+  private eyeFor(f: MoveFacts): number {
+    const m = f.motifs.map((x) => x.type);
+    if (f.isCheck || m.includes('fork') || m.includes('royal-fork') || m.includes('family-fork') || f.captured === 'q') return 0xff2a2a;
+    if (m.includes('sacrifice')) return 0xffb020;
+    if (f.promotion || f.piece === 'q') return 0xf5b83d;
+    if (f.piece === 'k') return 0xff5a3a;
+    return pick([0x7fd8ff, 0xb07bff, 0xff2a2a]);
+  }
+
+  private shotKeyFor(f: MoveFacts): Parameters<typeof captionLine>[0] {
+    const m = f.motifs.map((x) => x.type);
+    if (m.includes('royal-fork')) return 'royalFork';
+    if (m.includes('family-fork')) return 'familyFork';
+    if (m.includes('fork')) return 'fork';
+    if (m.includes('double-check')) return 'doubleCheck';
+    if (m.includes('discovered-check')) return 'discoveredCheck';
+    if (m.includes('sacrifice')) return f.piece === 'q' ? 'queenSac' : 'sacrifice';
+    if (m.includes('queen-capture')) return 'queenCapture';
+    if (f.promotion) return 'promotion';
+    if (f.isCheck) return 'check';
+    if (f.captured) return 'bigCapture';
+    return 'hype';
   }
 
   private setBusy(b: boolean, heavy = true): void {
@@ -88,8 +173,19 @@ export class Director {
     this.badgeRemover = null;
   }
 
+  /** A rook offered for less (an exchange sacrifice), judged by static exchange. */
+  static rookSac(f: MoveFacts): boolean {
+    const r = f.risk;
+    return f.piece === 'r' && !!r && r.threatAfter >= 5 && r.threatAfter - r.gained >= 2 && !f.isMate;
+  }
+
   computeLevel(d: DramaReport, facts: MoveFacts): number {
     if (facts.isMate) return 5;
+    if (Director.rookSac(facts)) return Math.max(3, this.baseLevel(d, facts));
+    return this.baseLevel(d, facts);
+  }
+
+  private baseLevel(d: DramaReport, facts: MoveFacts): number {
     if (this.fx.I < 0.04) return 0;
     const F = this.fx.F;
     const score = d.score + (F - 0.5) * 36;
@@ -149,12 +245,38 @@ export class Director {
     board.setSelection(null);
     board.setHover(null);
     try {
+      if (p.intro && level >= 3 && !p.replay && fx.I > 0.25 && !facts.isMate && chance(0.85)) {
+        await introCard(fx, view, p.intro, SCHEMES[this.sides[facts.color]][0]);
+      }
       await preRoll(scene);
       await approach(scene, chooseApproach(scene));
       board.setLastMove([from, to]);
       await impact(scene);
-      if (facts.isMate) await checkmateFinale(scene);
-      else await motifReveal(scene);
+      const motifs = facts.motifs.map((m) => m.type);
+      const rookSac = Director.rookSac(facts);
+      const sacrifice = (motifs.includes('sacrifice') || rookSac) && level >= 2;
+      const meme = sacrifice && !p.replay && (facts.piece === 'r' ? chance(0.85) : chance(0.22)) && fx.I > 0.2;
+      if (facts.isMate) {
+        if (chance(0.6) && fx.I > 0.2) await this.redDoomFinale(p, scene);
+        else await checkmateFinale(scene);
+      } else if (meme) {
+        await sacrificeMeme(fx, facts.piece as PieceType, scene.to);
+      } else if (level >= 3 && fx.I > 0.25 && facts.ply - this.lastShotPly >= 2 && chance(this.shotChance(level))) {
+        this.lastShotPly = facts.ply;
+        const capOn = fx.on.captions;
+        fx.on.captions = false;
+        try {
+          await motifReveal(scene);
+        } finally {
+          fx.on.captions = capOn;
+        }
+        await fx.settle(260);
+        const hint = facts.isCheck ? 'check' : sacrifice ? 'sacrifice' : undefined;
+        const kind = pickShot((facts.promotion ?? facts.piece) as PieceType, hint);
+        const ctx = this.shotContext(p, scene, this.cardFor(p, this.shotKeyFor(facts)));
+        ctx.eye = this.eyeFor(facts);
+        await playShot(fx, kind, ctx);
+      } else await motifReveal(scene);
       if (facts.promotion && !view.destroyed && view.type !== facts.promotion) board.promote(view, facts.promotion as PieceType);
       if (!facts.isMate) await fx.settle(level >= 3 ? 420 : 260);
     } catch (err) {
@@ -166,6 +288,33 @@ export class Director {
     }
     this.updateTension(p.drama, facts);
     return level;
+  }
+
+  /** Checkmate as a red-lit 3D shot: the board leans back, the king falls. */
+  private async redDoomFinale(p: MovePlay, scene: MoveScene): Promise<void> {
+    const fx = this.fx;
+    const loser: Color = p.facts.color === 'w' ? 'b' : 'w';
+    let kingView;
+    for (const v of this.board.pieces.values()) if (v.type === 'k' && v.color === loser) kingView = v;
+    fx.audio.music.tapeStop(900);
+    fx.hitStop(180);
+    void fx.impactFrames(3);
+    fx.sfx('boom', { gain: 1 });
+    fx.shake(0.7);
+    const card = p.card ?? { chapter: 'THE END', title: captionLine('checkmate', fx.captionLang), line: `THE ${PIECE_EN[p.facts.piece]} DELIVERS MATE ON ${p.facts.to.toUpperCase()}` };
+    const ctx = this.shotContext(p, scene, card);
+    if (chance(0.4)) void ribbons(fx, 'CHECKMATE', 2400);
+    fx.onShot?.(true);
+    try {
+      await shotRedDoom(fx, { ...ctx, kingView, focusSq: undefined });
+    } finally {
+      fx.onShot?.(false);
+    }
+    const winner = scene.view;
+    if (!winner.destroyed) {
+      const stop = fx.aura(winner, C.gold, 4);
+      setTimeout(stop, 2000);
+    }
   }
 
   /** Engine verdict arrived for a move. `latest` = no newer move since. */
@@ -198,7 +347,9 @@ export class Director {
         fx.sfx('braam', { gain: 0.7 });
         void fx.grade('tealorange', 1400, 0.9);
         void fx.focus(fx.center(facts.to), 1.3, 400);
-        await fx.caption(captionLine('comeback', fx.captionLang), pick(['trailer', 'stack', 'split'] as const), { color: C.bone, accent: C.gold, hold: 600 });
+        const story = this.storyProvider?.('comeback', facts);
+        if (story) await fx.storyCard({ ...story, chapter: `CHAPTER ${roman(++this.chapter)}` }, pick(['trailer', 'slam'] as const), { hold: 900, accent: C.gold });
+        else await fx.caption(captionLine('comeback', fx.captionLang), pick(['trailer', 'stack', 'split'] as const), { color: C.bone, accent: C.gold, hold: 600 });
         await fx.settle(320);
       } finally {
         clock.timeScale = 1;
@@ -222,6 +373,33 @@ export class Director {
         scheme: this.sides[facts.color],
         level: 4,
       });
+      if ((cls === 'brilliant' || (cls === 'great' && chance(0.4))) && fx.I > 0.25 && view && !view.destroyed) {
+        await fx.settle(240);
+        const type = (facts.promotion ?? facts.piece) as PieceType;
+        const kind = chance(0.5) ? pickShot(type, 'brilliant') : pickShot(type);
+        const story = this.storyProvider?.(cls === 'brilliant' ? 'brilliant' : 'great', facts);
+        const card: CardText = story
+          ? { ...story, chapter: `CHAPTER ${roman(++this.chapter)}`, sub: story.sub ?? `${facts.san} · ${cls === 'brilliant' ? 'BRILLIANT' : 'GREAT MOVE'}` }
+          : {
+              chapter: `CHAPTER ${roman(++this.chapter)}`,
+              title: captionLine(cls === 'brilliant' ? 'brilliant' : 'great', fx.captionLang),
+              line: `${facts.san} · ${cls === 'brilliant' ? 'BRILLIANT' : 'GREAT MOVE'}`,
+            };
+        const opp: Color = facts.color === 'w' ? 'b' : 'w';
+        await playShot(fx, kind, {
+          type,
+          color: facts.color,
+          tex: this.board.texFor(facts.color, type),
+          view,
+          from: facts.from,
+          to: facts.to,
+          focusSq: facts.to,
+          extras: [this.board.texFor(opp, 'k'), this.board.texFor(opp, 'q')],
+          card,
+          accent: cls === 'brilliant' ? 0x1fc7b6 : 0x5c8bb0,
+          eye: cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff,
+        });
+      }
       await fx.settle(360);
     } catch (err) {
       console.error('[director] verdict failed', err);
@@ -252,7 +430,7 @@ export class Director {
     const fx = this.fx;
     if (!this.lowTimeAnnounced[color]) {
       this.lowTimeAnnounced[color] = true;
-      fx.sfx('low-time', { gain: 0.8 });
+      fx.sfx('tick-tock', { gain: 0.8 });
       if (!this.busy) void fx.caption(captionLine('lowTime', fx.captionLang), 'whisper', { color: C.red, hold: 700, size: 0.9, y: color === 'w' ? fx.H * 0.84 : fx.H * 0.16 });
       this.pickMusic(0.7, true);
     }

@@ -19,7 +19,7 @@ export interface FxToggles {
 }
 
 export interface Settings {
-  v: 1;
+  v: 2;
   lang: Lang;
   captionLang: 'tr' | 'en' | 'mix';
   fxPreset: FxPreset;
@@ -103,9 +103,9 @@ export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxInte
 
 export function defaultSettings(): Settings {
   return {
-    v: 1,
+    v: 2,
     lang: 'tr',
-    captionLang: 'mix',
+    captionLang: 'en',
     fxPreset: 'cinematic',
     ...structuredClone(PRESETS.cinematic),
     photosensitiveSafe: false,
@@ -143,8 +143,10 @@ class SettingsStore {
         ...saved,
         fx: { ...def.fx, ...(saved.fx ?? {}) },
         names: { ...def.names, ...(saved.names ?? {}) },
-        v: 1,
+        v: 2,
       };
+      // v2: cinematic captions are English-first.
+      if ((saved.v ?? 1) < 2) this.value.captionLang = 'en';
     }
     return this.value;
   }

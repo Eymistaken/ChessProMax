@@ -1,7 +1,9 @@
 import { Chess } from 'chess.js';
 import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
-import { createAnalyzer } from './analysis/index.ts';
-import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove } from './core/game.ts';
+import { createAnalyzer, scoreToString } from './analysis/index.ts';
+import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord } from './core/game.ts';
+
+type PlyRecordCard = NonNullable<PlyRecord['card']>;
 import { settings, type Settings } from './core/settings.ts';
 import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
 import { t, colorName } from './core/i18n.ts';
@@ -21,6 +23,10 @@ import { openSettings } from './ui/settingsPanel.ts';
 import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
 import { h, icon } from './ui/dom.ts';
 import { ATTRACT_GAMES } from './core/famous.ts';
+import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
+import type { IntroInfo } from './fx/shots.ts';
+
+const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING' };
 
 type Mode = 'boot' | 'menu' | 'game' | 'replay';
 
@@ -52,6 +58,10 @@ export class App {
   private fpsSamples: number[] = [];
   private qualityLevel: QualityLevel = 2;
   private reelClose: HTMLElement | null = null;
+  /** Piece biographies for the story layer. */
+  private chron: Chronicle | null = null;
+  private plyStory: ApplyResult[] = [];
+  private introduced = new Set<string>();
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -69,6 +79,17 @@ export class App {
     this.fx = new Fx(this.stage, this.board, audio);
     this.director = new Director(this.fx, this.board);
     this.director.onBusy = (b, heavy) => this.onDirectorBusy(b, heavy);
+    this.director.storyProvider = (kind, facts) => {
+      const res = this.plyStory[facts.ply - 1];
+      if (!res) return null;
+      try {
+        const c = tellStory({ kind, actor: res.actor, victim: res.victim, ply: res.ply }, settings.get().captionLang);
+        return { title: c.title, line: c.line, sub: c.sub };
+      } catch {
+        return null;
+      }
+    };
+    this.fx.onShot = (on) => this.hud.cut(on);
     this.review = new Review({
       highlights: () => void this.playHighlights(),
       rematch: () => this.rematch(),
@@ -94,7 +115,6 @@ export class App {
       targets: (sq) => (this.game?.legalMovesFrom(sq) ?? []).map((m) => ({ to: m.to, capture: !!m.captured })),
       commit: (from, to) => void this.commit(from, to),
       onPick: () => audio.play('select', { gain: 0.5 }),
-      onIllegal: () => audio.play('illegal', { gain: 0.5 }),
       onBlockedTap: () => {
         if (this.director.busy) this.director.skip();
       },
@@ -237,6 +257,15 @@ export class App {
   // ------------------------------------------------------------------
 
   private tick(dt: number): void {
+    if (this.fpsEl) {
+      const now = performance.now();
+      this.fpsFrames.push(now);
+      while (this.fpsFrames.length && now - this.fpsFrames[0] > 1000) this.fpsFrames.shift();
+      if (this.fpsFrames.length % 10 === 0) {
+        const r = this.stage.app.renderer;
+        this.fpsEl.textContent = `${this.fpsFrames.length} FPS · Q${this.qualityLevel} · ${r.resolution.toFixed(2)}x · ${this.fx.tilted ? 'TILT ' : ''}${this.director.busy ? 'FX' : ''}`;
+      }
+    }
     clock.update(dt);
     this.fx.update();
     const g = this.game;
@@ -358,6 +387,7 @@ export class App {
     const g = new Game({ tc, names });
     this.game = g;
     this.mode = 'game';
+    this.resetStory(g);
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
     this.board.setPosition(g.chess.board());
@@ -390,6 +420,7 @@ export class App {
     const g = Game.restore(data);
     this.game = g;
     this.mode = 'game';
+    this.resetStory(g);
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
     this.board.setPosition(g.chess.board());
@@ -429,12 +460,12 @@ export class App {
   }
 
   private persist(): void {
-    if (!this.game || this.mode === 'replay') return;
+    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame) return;
     saveJSONSoon(SAVE_KEY, this.game.serialize(), 300);
   }
 
   private persistNow(): void {
-    if (!this.game || this.mode === 'replay') return;
+    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame) return;
     void saveJSON(SAVE_KEY, this.game.serialize());
   }
 
@@ -452,7 +483,6 @@ export class App {
     const g = this.game;
     if (!g || !this.inputEnabled()) return;
     if (!g.isLegal(from, to)) {
-      audio.play('illegal', { gain: 0.5 });
       return;
     }
     let promotion: PieceType | undefined;
@@ -494,7 +524,6 @@ export class App {
     const history = g.plies.map((p) => p.uci);
     const applied = g.move(input);
     if (!applied) {
-      audio.play('illegal', { gain: 0.5 });
       this.board.sync(g.chess.board());
       return;
     }
@@ -511,13 +540,15 @@ export class App {
     const drama = this.analyzer.drama(facts, null, this.dramaCtx(g, facts.color));
     applied.ply.drama = drama.score;
     applied.ply.primary = drama.primary;
+    const story = this.storyFor(facts, drama.score, applied.ply.uci, g.plies.length - 1);
+    if (story.card) applied.ply.card = story.card;
     this.refreshHud();
     this.persist();
     const plyIndex = g.plies.length - 1;
     const verdictP = this.analyzer.failed ? null : this.analyzer.verdict(facts);
 
     const seq = this.enqueue(async () => {
-      await this.director.playMove({ facts, drama, applied });
+      await this.director.playMove({ facts, drama, applied, card: story.card, intro: story.intro });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
       this.board.setLastMove([applied.ply.from, applied.ply.to]);
@@ -542,6 +573,14 @@ export class App {
           this.refreshHud();
           this.persist();
           const latest = () => this.game === g && g.plies.length - 1 === plyIndex && !g.isOver;
+          if (settings.get().verdicts === 'live' && settings.get().showEvalBar && latest()) {
+            const cls = v.classification;
+            const swing = Math.abs(v.winAfter - v.winBefore) >= 30;
+            if (cls === 'blunder' || cls === 'brilliant' || swing) {
+              const whiteWin = v.color === 'b' || facts.color === 'b' ? 100 - v.winAfter : v.winAfter;
+              this.hud.evalSlam(whiteWin, scoreToString(v.evalAfter), cls === 'blunder' ? 'blunder' : cls === 'brilliant' ? 'brilliant' : 'swing');
+            }
+          }
           void this.enqueue(async () => {
             await this.director.playVerdict(v, facts, latest() && this.mode === 'game', settings.get().verdicts);
           });
@@ -554,6 +593,88 @@ export class App {
         });
     } else if (!applied.result) {
       this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Story layer: every piece has a biography and a persona
+  // ------------------------------------------------------------------
+
+  private resetStory(g: Game): void {
+    resetStoryMemory();
+    this.introduced.clear();
+    this.plyStory = [];
+    try {
+      this.chron = new Chronicle(g.startFen);
+      for (const p of g.plies) {
+        const res = this.chron.apply(p.uci);
+        this.plyStory.push(res);
+        this.introduced.add(res.actor.id);
+      }
+    } catch (err) {
+      console.warn('[story] chronicle rebuild failed', err);
+      this.chron = null;
+    }
+  }
+
+  /** Pick the story event that best describes this move. */
+  private storyKind(f: MoveFacts, res: ApplyResult): StoryEventKind | null {
+    const m = new Set(f.motifs.map((x) => x.type));
+    const beats = new Set(storyBeats(this.chron!, res));
+    const order: [boolean, StoryEventKind][] = [
+      [f.isMate, 'mate'],
+      [m.has('royal-fork'), 'royal-fork'],
+      [m.has('sacrifice') && f.piece === 'q', 'queen-sac'],
+      [m.has('sacrifice'), 'sacrifice'],
+      [m.has('fork') || m.has('family-fork'), 'fork'],
+      [beats.has('double-check'), 'double-check'],
+      [!!f.promotion, f.promotion === 'q' ? 'promotion' : 'underpromotion'],
+      [beats.has('discovered'), 'discovered'],
+      [m.has('skewer'), 'skewer'],
+      [m.has('pin') || m.has('absolute-pin'), 'pin'],
+      [beats.has('revenge'), 'revenge'],
+      [beats.has('last-stand'), 'last-stand'],
+      [beats.has('king-hunt'), 'king-hunt'],
+      [beats.has('first-blood'), 'first-blood'],
+      [beats.has('awaken'), 'awaken'],
+      [beats.has('big-capture'), 'big-capture'],
+      [f.isCheck, 'check'],
+      [beats.has('en-passant'), 'en-passant'],
+      [beats.has('capture'), 'capture'],
+      [beats.has('castle'), 'castle'],
+    ];
+    for (const [ok, kind] of order) if (ok) return kind;
+    return null;
+  }
+
+  private storyFor(f: MoveFacts, drama: number, uci: string, plyIndex: number): { card?: PlyRecordCard; intro?: IntroInfo } {
+    if (!this.chron) return {};
+    try {
+      const res = this.chron.apply(uci, { isCheck: f.isCheck });
+      this.plyStory[plyIndex] = res;
+      const out: { card?: PlyRecordCard; intro?: IntroInfo } = {};
+      if (drama >= 40) {
+        const kind = this.storyKind(f, res);
+        if (kind) {
+          const c = tellStory({ kind, actor: res.actor, victim: res.victim, ply: res.ply }, settings.get().captionLang);
+          out.card = { title: c.title, line: c.line, sub: c.sub };
+        }
+      }
+      if (drama >= 50 && !this.introduced.has(res.actor.id)) {
+        this.introduced.add(res.actor.id);
+        const a = res.actor;
+        const type = a.type as PieceType;
+        const kills = a.captures.length;
+        out.intro = {
+          name: `THE ${PIECE_EN[type]}`,
+          epithet: persona(type, a.color, 'en').epithet,
+          stats: `FROM ${a.origin.toUpperCase()} · ${a.moves} MOVE${a.moves === 1 ? '' : 'S'} · ${kills} VICTIM${kills === 1 ? '' : 'S'}`,
+        };
+      }
+      return out;
+    } catch (err) {
+      console.warn('[story]', err);
+      return {};
     }
   }
 
@@ -646,6 +767,7 @@ export class App {
     if (ans !== 'yes' || this.game !== g) return;
     this.analyzer.stop();
     g.undo();
+    this.resetStory(g);
     this.fx.reset();
     this.director.clearBadge();
     this.board.setPosition(g.chess.board());
@@ -753,7 +875,57 @@ export class App {
     await quitApp();
   }
 
+  /** Demo playback (F9): a classic game with full effects, never saved. */
+  private demo = false;
+  private demoGame: Game | null = null;
+
+  private async playDemo(): Promise<void> {
+    if (this.demo) return;
+    const game = ATTRACT_GAMES[0];
+    this.demo = true;
+    try {
+      await this.startGame(null, { w: 'MORPHY', b: 'DUKE & COUNT' });
+      const g = this.game!;
+      this.demoGame = g;
+      for (const san of game.moves) {
+        while (this.director.busy || this.moveBusy > 0 || this.modal) await clock.wait(100, false);
+        if (this.game !== g || g.isOver) break;
+        await clock.wait(1100, false);
+        const m = new Chess(g.fen).move(san);
+        await this.applyMove({ from: m.from, to: m.to, promotion: m.promotion as PieceType | undefined });
+      }
+    } catch (err) {
+      console.error('[demo]', err);
+    } finally {
+      this.demo = false;
+    }
+  }
+
+  private fpsEl: HTMLElement | null = null;
+  private fpsFrames: number[] = [];
+
+  /** F3: frame-rate readout (average and worst frame of the last second). */
+  private toggleFps(): void {
+    if (this.fpsEl) {
+      this.fpsEl.remove();
+      this.fpsEl = null;
+      return;
+    }
+    this.fpsEl = h('div', { class: 'fps-meter' }, '…');
+    document.body.appendChild(this.fpsEl);
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      this.toggleFps();
+      return;
+    }
+    if ((e.key === 'F9' || (e.shiftKey && e.code === 'KeyD')) && this.mode === 'menu') {
+      e.preventDefault();
+      void this.playDemo();
+      return;
+    }
     if (e.key === 'F11') {
       e.preventDefault();
       void this.toggleFullscreen();
@@ -818,7 +990,7 @@ export class App {
         const facts = this.analyzer.facts(p.fenBefore, p.uci);
         const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: [] });
         const lv = Math.max(3, this.director.computeLevel(drama, facts));
-        await this.director.playMove({ facts, drama, applied, replay: true, forceLevel: lv });
+        await this.director.playMove({ facts, drama, applied, replay: true, forceLevel: lv, card: p.card });
         if (p.verdict && verdictIsBig(p.verdict) && token === this.replayToken) await this.director.playVerdict(p.verdict, facts, true, 'live');
         await this.fx.settle(300);
         await clock.wait(500, false);

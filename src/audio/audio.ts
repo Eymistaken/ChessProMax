@@ -240,7 +240,7 @@ export class AudioEngine {
     return bus === 'ui' ? this.uiBus : this.sfxBus;
   }
 
-  ui(cat: 'ui-click' | 'ui-hover' | 'ui-toggle' | 'ui-open' | 'ui-close' | 'ui-confirm' | 'ui-error'): void {
+  ui(cat: 'ui-click' | 'ui-hover' | 'ui-toggle' | 'ui-open' | 'ui-close' | 'ui-confirm'): void {
     this.play(cat, { bus: 'ui', jitter: 0.02 });
   }
 
@@ -364,7 +364,6 @@ export class AudioEngine {
         break;
       case 'tick':
       case 'tick-tock':
-      case 'low-time':
         osc('square', 2200, 1800, 0.02, 0.15, 0.001);
         break;
       case 'sparkle':
@@ -402,9 +401,6 @@ export class AudioEngine {
         osc('sawtooth', 55, 52, 2.2, 0.35, 0.05);
         osc('sawtooth', 82.5, 80, 2.2, 0.25, 0.05);
         osc('sine', 41, 40, 2.2, 0.5, 0.05);
-        break;
-      case 'fail':
-        osc('sawtooth', 300, 120, 0.7, 0.25, 0.01);
         break;
       default:
         noise(0.08, 0.4, 'bandpass', 1200, 800, 0.002, 1.5);

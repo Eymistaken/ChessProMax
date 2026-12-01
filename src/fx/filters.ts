@@ -228,6 +228,98 @@ void main(){
   );
 }
 
+/** Three-stop duotone/tritone: luminance mapped onto a color ramp. */
+export function duotoneFilter(): Filter {
+  return makeFilter(
+    'duotone',
+    `
+uniform float uAmount;
+uniform vec3 uC0;
+uniform vec3 uC1;
+uniform vec3 uC2;
+uniform float uContrast;
+void main(){
+  vec4 c = texture(uTexture, vTextureCoord);
+  float l = luma(c.rgb);
+  l = clamp((l - 0.5) * uContrast + 0.5, 0.0, 1.0);
+  vec3 ramp = mix(mix(uC0, uC1, smoothstep(0.0, 0.55, l)), uC2, smoothstep(0.55, 1.0, l));
+  finalColor = vec4(mix(c.rgb, ramp * c.a, uAmount), c.a);
+}`,
+    {
+      uAmount: { value: 0, type: 'f32' },
+      uC0: { value: new Float32Array([0.02, 0.0, 0.0]), type: 'vec3<f32>' },
+      uC1: { value: new Float32Array([0.62, 0.02, 0.02]), type: 'vec3<f32>' },
+      uC2: { value: new Float32Array([1.0, 0.55, 0.5]), type: 'vec3<f32>' },
+      uContrast: { value: 1.25, type: 'f32' },
+    },
+  );
+}
+
+/** Graphic-novel ink: hard contrast, few gray levels, paper grain. */
+export function inkFilter(): Filter {
+  return makeFilter(
+    'ink',
+    `
+uniform float uAmount;
+uniform float uLevels;
+uniform float uTime;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){
+  vec4 c = texture(uTexture, vTextureCoord);
+  vec2 suv = screenUV();
+  float l = luma(c.rgb);
+  l = smoothstep(0.18, 0.82, l);
+  l = floor(l * uLevels + 0.5) / uLevels;
+  l += (hash(suv * 900.0 + uTime) - 0.5) * 0.07;
+  finalColor = vec4(mix(c.rgb, vec3(clamp(l, 0.0, 1.0)) * c.a, uAmount), c.a);
+}`,
+    {
+      uAmount: { value: 0, type: 'f32' },
+      uLevels: { value: 3, type: 'f32' },
+      uTime: { value: 0, type: 'f32' },
+    },
+  );
+}
+
+/**
+ * Sprite filter: dark silhouette shading with a bright rim on the edge that
+ * faces the light (cinematic close-up of a piece in darkness).
+ */
+export function rimLightFilter(): Filter {
+  return makeFilter(
+    'rim-light',
+    `
+uniform vec2 uDir;
+uniform float uDist;
+uniform vec3 uRim;
+uniform float uRimStrength;
+uniform vec3 uBase;
+uniform float uFalloff;
+void main(){
+  vec4 c = texture(uTexture, vTextureCoord);
+  if (c.a < 0.002) { finalColor = vec4(0.0); return; }
+  vec2 px = uInputSize.zw;
+  float a1 = texture(uTexture, vTextureCoord + uDir * uDist * px).a;
+  float a2 = texture(uTexture, vTextureCoord + uDir * uDist * 0.45 * px).a;
+  float rim = c.a * (1.0 - min(a1, a2));
+  vec2 uv = screenUV();
+  float shade = clamp(0.32 + dot(uv - 0.5, uDir) * uFalloff, 0.05, 1.0);
+  float l = luma(c.rgb / max(c.a, 0.001));
+  vec3 base = uBase * mix(0.35, 1.0, l) * shade;
+  vec3 col = base + uRim * rim * uRimStrength;
+  finalColor = vec4(col * c.a, c.a);
+}`,
+    {
+      uDir: { value: new Float32Array([-0.8, -0.6]), type: 'vec2<f32>' },
+      uDist: { value: 14, type: 'f32' },
+      uRim: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
+      uRimStrength: { value: 1.6, type: 'f32' },
+      uBase: { value: new Float32Array([0.55, 0.55, 0.58]), type: 'vec3<f32>' },
+      uFalloff: { value: 1.6, type: 'f32' },
+    },
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Filter bank: lazily constructed, ordered, reference counted.        */
 /* ------------------------------------------------------------------ */
@@ -254,7 +346,9 @@ export type FilterName =
   | 'crossHatch'
   | 'crt'
   | 'oldFilm'
-  | 'impact';
+  | 'impact'
+  | 'duotone'
+  | 'ink';
 
 const ORDER: FilterName[] = [
   'bulge',
@@ -268,6 +362,8 @@ const ORDER: FilterName[] = [
   'adjust',
   'splitTone',
   'selective',
+  'duotone',
+  'ink',
   'speedLines',
   'lens',
   'rgbSplit',
@@ -364,6 +460,10 @@ export class FilterBank {
         return new OldFilmFilter({ sepia: 0.5, noise: 0.25, scratch: 0.5, scratchDensity: 0.4, vignetting: 0.35 });
       case 'impact':
         return impactFrameFilter();
+      case 'duotone':
+        return duotoneFilter();
+      case 'ink':
+        return inkFilter();
     }
   }
 
@@ -402,6 +502,7 @@ export class FilterBank {
   update(time: number, dtMs: number): void {
     if (this.isActive('speedLines')) (this.get('speedLines').resources.fx as any).uniforms.uTime = time;
     if (this.isActive('vhs')) (this.get('vhs').resources.fx as any).uniforms.uTime = time;
+    if (this.isActive('ink')) (this.get('ink').resources.fx as any).uniforms.uTime = Math.floor(time * 12);
     if (this.isActive('godray')) (this.get<GodrayFilter>('godray')).time += dtMs / 1000 * 0.6;
     if (this.isActive('crt')) {
       const crt = this.get<CRTFilter>('crt');

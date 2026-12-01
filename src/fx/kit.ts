@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite, Text, TextStyle, type Filter } from 'pixi.js';
+import { Container, Graphics, PerspectiveMesh, RenderTexture, Sprite, Text, TextStyle, type Filter } from 'pixi.js';
 import { GlowFilter, type GlitchFilter, type RGBSplitFilter, type ZoomBlurFilter, type ShockwaveFilter, type BulgePinchFilter, type GodrayFilter, type AdvancedBloomFilter, type TwistFilter, type MotionBlurFilter, type PixelateFilter } from 'pixi-filters';
 import type { ColorMatrixFilter } from 'pixi.js';
 import type { Stage } from '../render/stage.ts';
@@ -26,7 +26,8 @@ export type CaptionStyle =
   | 'outline'
   | 'pop'
   | 'impact'
-  | 'whisper';
+  | 'whisper'
+  | 'words';
 
 export interface CaptionOpts {
   color?: number;
@@ -62,7 +63,47 @@ export type GradeName =
   | 'lsd'
   | 'blood'
   | 'toxic'
-  | 'dream';
+  | 'dream'
+  | 'duoRed'
+  | 'duoCyan'
+  | 'duoViolet'
+  | 'duoGold'
+  | 'duoBlue'
+  | 'duoNoir'
+  | 'ink';
+
+/** A story card: optional chapter kicker, a huge title and a second line. */
+export interface CardText {
+  chapter?: string;
+  title: string;
+  line?: string;
+  sub?: string;
+}
+
+export type CardStyle = 'trailer' | 'slam' | 'manga' | 'neon' | 'noir';
+
+/** 3D tilt of the whole board plane (the world rendered into a texture). */
+export interface TiltPose {
+  rx: number;
+  ry: number;
+  rz: number;
+  zoom: number;
+  /** Pivot (world / rest-screen coordinates). */
+  px: number;
+  py: number;
+  /** Where the pivot lands on screen. */
+  tx: number;
+  ty: number;
+}
+
+const DUO: Record<string, [number[], number[], number[], number]> = {
+  duoRed: [[0.02, 0.0, 0.0], [0.62, 0.02, 0.03], [1.0, 0.58, 0.52], 1.3],
+  duoCyan: [[0.0, 0.03, 0.05], [0.05, 0.45, 0.55], [0.75, 1.0, 1.0], 1.25],
+  duoViolet: [[0.03, 0.0, 0.06], [0.45, 0.12, 0.62], [1.0, 0.7, 0.95], 1.2],
+  duoGold: [[0.04, 0.02, 0.0], [0.6, 0.38, 0.06], [1.0, 0.92, 0.65], 1.2],
+  duoBlue: [[0.0, 0.01, 0.06], [0.12, 0.2, 0.5], [0.8, 0.9, 1.0], 1.2],
+  duoNoir: [[0.0, 0.0, 0.0], [0.32, 0.32, 0.33], [0.95, 0.95, 0.93], 1.5],
+};
 
 const FONTS: Record<NonNullable<CaptionOpts['font']>, string> = {
   anton: 'Anton, Impact, sans-serif',
@@ -116,6 +157,15 @@ export class Fx {
   badgeLayer = new Container();
   private worldTop = new Container();
   private worldUnder = new Container();
+  /** Full-screen cutaway shots live here (above the board, below captions). */
+  cutLayer = new Container();
+  /** Called when a full-screen shot starts/ends (the HUD hides). */
+  onShot: ((on: boolean) => void) | null = null;
+  private tiltHolder = new Container();
+  private tiltRT: RenderTexture | null = null;
+  private tiltMesh: PerspectiveMesh | null = null;
+  tiltPose: TiltPose = { rx: 0, ry: 0, rz: 0, zoom: 1, px: 0, py: 0, tx: 0, ty: 0 };
+  private tiltOn = false;
   private spot: Sprite;
   private cleanups = new Set<() => void>();
   private pieceGlows = new Map<PieceView, GlowFilter>();
@@ -138,6 +188,7 @@ export class Fx {
     stage.overFx.addChild(this.badgeLayer);
     this.vignette = new Sprite(vignetteTexture());
     this.vignette.alpha = 0;
+    stage.scene.addChildAt(this.cutLayer, stage.scene.getChildIndex(stage.screenFx));
     stage.screenFx.addChild(this.vignette, this.captionLayer);
     this.sp = new Particles(stage.screenFx);
     stage.top.addChild(this.letterTop, this.letterBot, this.flashG);
@@ -166,6 +217,7 @@ export class Fx {
     this.sp.update(dt);
     this.shards.update(dt);
     this.bank.update(clock.time, clock.lastRealDt);
+    this.updateTilt();
   }
 
   get sq(): number {
@@ -621,6 +673,24 @@ export class Fx {
         .anim(fadeIn, (k) => setter(k * strength), E.outCubic)
         .then(() => clock.wait(hold))
         .then(() => clock.anim(fadeOut, (k) => setter((1 - k) * strength), E.inOutCubic));
+    if (name in DUO) {
+      const [c0, c1, c2, con] = DUO[name];
+      return this.hold('duotone', (f) => {
+        const u = uniforms(f);
+        u.uC0 = new Float32Array(c0);
+        u.uC1 = new Float32Array(c1);
+        u.uC2 = new Float32Array(c2);
+        u.uContrast = con;
+        return run((v) => (u.uAmount = v));
+      });
+    }
+    if (name === 'ink') {
+      return this.hold('ink', (f) => {
+        const u = uniforms(f);
+        u.uLevels = 3;
+        return run((v) => (u.uAmount = v));
+      });
+    }
     if (name === 'redkeep' || name === 'goldkeep' || name === 'tealkeep') {
       const hue = name === 'redkeep' ? 0.0 : name === 'goldkeep' ? 0.11 : 0.48;
       return this.hold('selective', (f) => {
@@ -903,6 +973,95 @@ export class Fx {
       g.poly([L, -head * 0.62, L + head, 0, L, head * 0.62]).fill({ color, alpha: alpha * fade });
     }, E.linear);
     g.destroy();
+  }
+
+  /** Wobbly marker stroke along points, drawn on over time (coach's pen). */
+  private async marker(pts: Pt[], color: number, dur: number, head: boolean): Promise<void> {
+    const g = new Graphics();
+    this.worldTop.addChild(g);
+    const untrack = this.track(() => !g.destroyed && g.destroy());
+    const s = this.sq;
+    // Resample with a little wobble that stays fixed for the stroke.
+    const path: Pt[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const n = Math.max(4, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / (s * 0.18)));
+      const nx = -(b.y - a.y);
+      const ny = b.x - a.x;
+      const nl = Math.hypot(nx, ny) || 1;
+      for (let j = 0; j < n; j++) {
+        const t = j / n;
+        const w = (Math.random() - 0.5) * s * 0.05;
+        path.push({ x: a.x + (b.x - a.x) * t + (nx / nl) * w, y: a.y + (b.y - a.y) * t + (ny / nl) * w });
+      }
+    }
+    path.push(pts[pts.length - 1]);
+    const lens = [0];
+    for (let i = 1; i < path.length; i++) lens.push(lens[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
+    const total = lens[lens.length - 1];
+    this.sfx('swoosh', { gain: 0.25, rate: 1.6 });
+    await clock.anim(dur, (k, raw) => {
+      if (g.destroyed) return;
+      const drawK = E.outCubic(Math.min(1, raw / 0.35));
+      const fade = raw > 0.8 ? 1 - (raw - 0.8) / 0.2 : 1;
+      const upto = total * drawK;
+      g.clear();
+      g.moveTo(path[0].x, path[0].y);
+      let last = path[0];
+      let prev = path[0];
+      for (let i = 1; i < path.length; i++) {
+        if (lens[i] > upto) {
+          const t = (upto - lens[i - 1]) / Math.max(0.001, lens[i] - lens[i - 1]);
+          last = { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, y: path[i - 1].y + (path[i].y - path[i - 1].y) * t };
+          prev = path[i - 1];
+          g.lineTo(last.x, last.y);
+          break;
+        }
+        prev = path[i - 1];
+        last = path[i];
+        g.lineTo(last.x, last.y);
+      }
+      g.stroke({ color, width: s * 0.16, alpha: 0.85 * fade, cap: 'round', join: 'round' });
+      if (head && drawK > 0.97) {
+        const ang = Math.atan2(last.y - prev.y, last.x - prev.x);
+        const h = s * 0.42;
+        g.poly([
+          last.x + Math.cos(ang) * h * 0.35, last.y + Math.sin(ang) * h * 0.35,
+          last.x - Math.cos(ang - 0.55) * h, last.y - Math.sin(ang - 0.55) * h,
+          last.x - Math.cos(ang + 0.55) * h, last.y - Math.sin(ang + 0.55) * h,
+        ]).fill({ color, alpha: 0.85 * fade });
+      }
+    }, E.linear);
+    untrack();
+    if (!g.destroyed) g.destroy();
+  }
+
+  /** Hand-drawn arrow between squares (L-shaped for a knight). */
+  markerArrow(fromSq: string, toSq: string, color = 0xf03a3a, dur = 1200, knight = false): Promise<void> {
+    const a = this.center(fromSq);
+    const b = this.center(toSq);
+    let pts: Pt[] = [a, b];
+    if (knight) {
+      const dx = Math.abs(b.x - a.x);
+      const dy = Math.abs(b.y - a.y);
+      pts = dx > dy ? [a, { x: b.x, y: a.y }, b] : [a, { x: a.x, y: b.y }, b];
+    }
+    return this.marker(pts, color, dur, true);
+  }
+
+  /** Hand-drawn circle around a square, overshooting the close. */
+  markerCircle(sq: string, color = 0xf03a3a, dur = 1200): Promise<void> {
+    const c = this.center(sq);
+    const r = this.sq * 0.56;
+    const pts: Pt[] = [];
+    const start = rand(0, Math.PI * 2);
+    for (let i = 0; i <= 28; i++) {
+      const a = start + (i / 28) * Math.PI * 2 * 1.06;
+      const rr = r * (1 + Math.sin(i * 0.9) * 0.04);
+      pts.push({ x: c.x + Math.cos(a) * rr, y: c.y + Math.sin(a) * rr * 0.92 });
+    }
+    return this.marker(pts, color, dur, false);
   }
 
   /** Jagged lightning bolt between two points. */
@@ -1435,6 +1594,29 @@ export class Fx {
           }, E.linear);
           break;
         }
+        case 'words': {
+          // Word-by-word kinetic caption, the last word highlighted.
+          const words = text.split(/\s+/).filter(Boolean);
+          const fs = Math.min(S * 0.17 * sizeMul, (L.w * 0.86) / Math.max(4, Math.max(...words.map((w) => w.length)) * 0.56));
+          for (let i = 0; i < words.length; i++) {
+            const last = i === words.length - 1;
+            const t = new Text({ text: words[i], style: this.textStyle('anton', fs, last ? 0xffe600 : color, { stroke: { color: 0x000000, width: fs * 0.09, join: 'round' } }) });
+            t.anchor.set(0.5);
+            t.rotation = rand(-0.035, 0.035);
+            layer.removeChildren().forEach((c) => c.destroy());
+            layer.addChild(t);
+            if (o.sfx !== false) this.sfx(last ? 'impact' : 'tick', { gain: last ? 0.8 : 0.35, rate: last ? 1 : 1.6 });
+            await clock.anim(160, (k) => {
+              if (t.destroyed) return;
+              t.scale.set(0.6 + 0.52 * E.outBack(k));
+              t.y = 20 * (1 - k);
+            }, E.linear);
+            if (last) this.shake(0.35);
+            await clock.wait(last ? hold : 230);
+          }
+          await clock.anim(160, (k) => (layer.alpha = 1 - k), E.inQuad);
+          break;
+        }
         case 'whisper': {
           const fs = Math.max(14, S * 0.04 * sizeMul);
           const t = new Text({ text, style: this.textStyle('oswald', fs, color, { letterSpacing: fs * 0.45, fontWeight: '300' } as any) });
@@ -1611,6 +1793,7 @@ export class Fx {
   /** Restore everything to rest (called after every sequence). */
   async settle(dur = 380): Promise<void> {
     const ps: Promise<void>[] = [this.camReset(dur)];
+    if (this.tiltOn) ps.push(this.tiltOut(dur + 80));
     if (clock.timeScale !== 1) ps.push(this.speed(1, 160));
     if (this.letterAmt > 0) ps.push(this.letterbox(false, 320));
     if (this.spot.visible) ps.push(this.spotlightOff(240));
@@ -1643,6 +1826,212 @@ export class Fx {
     this.worldUnder.removeChildren().forEach((c) => c.destroy({ children: true }));
     for (const [v] of this.pieceGlows) if (!v.destroyed) v.sprite.filters = null;
     this.pieceGlows.clear();
+    this.cutLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.cutLayer.alpha = 1;
+    this.tiltOff();
     this.stage.camera.snapToRest(this.stage.layout);
+  }
+
+  // ------------------------------------------------------------------
+  // Cleanup registry for external shot modules
+  // ------------------------------------------------------------------
+
+  track(fn: () => void): () => void {
+    this.cleanups.add(fn);
+    return () => this.cleanups.delete(fn);
+  }
+
+  // ------------------------------------------------------------------
+  // 3D tilt: the board plane leans back in perspective
+  // ------------------------------------------------------------------
+
+  private restPose(): TiltPose {
+    const L = this.stage.layout;
+    return { rx: 0, ry: 0, rz: 0, zoom: 1, px: L.w / 2, py: L.h / 2, tx: L.w / 2, ty: L.h / 2 };
+  }
+
+  get tilted(): boolean {
+    return this.tiltOn;
+  }
+
+  private tiltActivate(): void {
+    if (this.tiltOn) return;
+    const L = this.stage.layout;
+    const r = this.stage.app.renderer;
+    const res = Math.min(r.resolution, this.quality === 2 ? 1.5 : 1) * (this.quality === 0 ? 0.7 : 1);
+    if (!this.tiltRT || this.tiltRT.width !== L.w || this.tiltRT.height !== L.h) {
+      this.tiltRT?.destroy(true);
+      this.tiltRT = RenderTexture.create({ width: L.w, height: L.h, resolution: res, antialias: true });
+      this.tiltMesh?.destroy();
+      this.tiltMesh = new PerspectiveMesh({ texture: this.tiltRT, verticesX: 14, verticesY: 14 });
+    }
+    const scene = this.stage.scene;
+    const idx = scene.getChildIndex(this.stage.world);
+    scene.removeChild(this.stage.world);
+    this.tiltHolder.addChild(this.stage.world);
+    scene.addChildAt(this.tiltMesh!, idx);
+    this.tiltPose = this.restPose();
+    this.tiltOn = true;
+    this.updateTilt();
+  }
+
+  private tiltOff(): void {
+    if (!this.tiltOn) return;
+    const scene = this.stage.scene;
+    const mesh = this.tiltMesh!;
+    const idx = scene.getChildIndex(mesh);
+    scene.removeChild(mesh);
+    this.tiltHolder.removeChild(this.stage.world);
+    scene.addChildAt(this.stage.world, idx);
+    this.tiltOn = false;
+    this.tiltPose = this.restPose();
+  }
+
+  private updateTilt(): void {
+    if (!this.tiltOn || !this.tiltRT || !this.tiltMesh) return;
+    this.stage.app.renderer.render({ container: this.tiltHolder, target: this.tiltRT, clear: true, clearColor: [0, 0, 0, 0] });
+    const L = this.stage.layout;
+    const t = this.tiltPose;
+    const f = Math.max(L.w, L.h) * 1.25;
+    const cx = Math.cos(t.rx), sx = Math.sin(t.rx);
+    const cy = Math.cos(t.ry), sy = Math.sin(t.ry);
+    const cz = Math.cos(t.rz), sz = Math.sin(t.rz);
+    const out: number[] = [];
+    for (const [x, y] of [[0, 0], [L.w, 0], [L.w, L.h], [0, L.h]]) {
+      const X = x - t.px;
+      const Y = y - t.py;
+      const x1 = X * cz - Y * sz;
+      const y1 = X * sz + Y * cz;
+      const y2 = y1 * cx;
+      const z2 = -y1 * sx;
+      const x3 = x1 * cy + z2 * sy;
+      const z3 = -x1 * sy + z2 * cy;
+      const k = f / Math.max(f * 0.2, f + z3);
+      out.push(t.tx + x3 * k * t.zoom, t.ty + y2 * k * t.zoom);
+    }
+    this.tiltMesh.setCorners(out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7]);
+  }
+
+  /** Lean the board back in 3D around a focus point. */
+  async tiltIn(pose: Partial<TiltPose> & { focus?: Pt; at?: { x: number; y: number } }, dur = 600, ease: Ease = E.inOutCubic): Promise<void> {
+    if (!this.on.camera) return;
+    if (!this.tiltOn) this.tiltActivate();
+    const L = this.stage.layout;
+    const focus = pose.focus ?? { x: L.w / 2, y: L.h / 2 };
+    const at = pose.at ?? { x: L.w / 2, y: L.h / 2 };
+    const amt = 0.55 + 0.45 * this.I;
+    const target: Record<string, number> = {
+      rx: (pose.rx ?? 0.7) * amt,
+      ry: (pose.ry ?? 0) * amt,
+      rz: (pose.rz ?? 0) * amt,
+      zoom: 1 + ((pose.zoom ?? 1.3) - 1) * amt,
+      px: focus.x,
+      py: focus.y,
+      tx: at.x,
+      ty: at.y,
+    };
+    // Move the pivot instantly to the focus while keeping the image still.
+    if (Math.abs(this.tiltPose.rx) < 0.001 && Math.abs(this.tiltPose.rz) < 0.001 && Math.abs(this.tiltPose.zoom - 1) < 0.001) {
+      this.tiltPose.px = this.tiltPose.tx = focus.x;
+      this.tiltPose.py = this.tiltPose.ty = focus.y;
+    }
+    await clock.tween(this.tiltPose, target, dur, ease);
+  }
+
+  async tiltOut(dur = 450, ease: Ease = E.inOutCubic): Promise<void> {
+    if (!this.tiltOn) return;
+    const p = this.tiltPose;
+    await clock.tween(p, { rx: 0, ry: 0, rz: 0, zoom: 1, tx: p.px, ty: p.py }, dur, ease);
+    this.tiltOff();
+  }
+
+  // ------------------------------------------------------------------
+  // Story cards (chapter / title / line)
+  // ------------------------------------------------------------------
+
+  async storyCard(card: CardText, style: CardStyle = 'trailer', o: { x?: number; y?: number; align?: 'center' | 'left' | 'right'; hold?: number; color?: number; accent?: number; size?: number; sfx?: boolean } = {}): Promise<void> {
+    if (!this.on.captions || !card.title) return;
+    const L = this.stage.layout;
+    const S = Math.min(L.w, L.h) * (o.size ?? 1);
+    const align = o.align ?? 'center';
+    const color = o.color ?? (style === 'manga' ? 0x0a0908 : C.bone);
+    const accent = o.accent ?? (style === 'neon' ? C.cyan : style === 'manga' ? C.red : C.gold);
+    const layer = new Container();
+    layer.position.set(o.x ?? L.w / 2, o.y ?? L.h / 2);
+    this.captionLayer.addChild(layer);
+    const kill = () => !layer.destroyed && layer.destroy({ children: true });
+    this.cleanups.add(kill);
+    const anchorX = align === 'center' ? 0.5 : align === 'left' ? 0 : 1;
+    const maxW = L.w * (align === 'center' ? 0.88 : 0.5);
+    const titleFont: CaptionOpts['font'] = style === 'trailer' || style === 'noir' ? 'cinzel' : style === 'neon' ? 'bebas' : 'anton';
+    const ratio = titleFont === 'cinzel' ? 0.78 : 0.56;
+    const titleSize = this.fitSize(card.title, S * (style === 'trailer' || style === 'noir' ? 0.1 : 0.15), maxW, ratio);
+    const strokeCol = style === 'manga' ? 0xffffff : 0x000000;
+    const title = new Text({
+      text: card.title,
+      style: this.textStyle(titleFont, titleSize, color, {
+        letterSpacing: titleSize * (style === 'trailer' ? 0.12 : 0.03),
+        stroke: style === 'neon' ? undefined : { color: strokeCol, width: titleSize * (style === 'manga' ? 0.1 : 0.05), join: 'round' },
+        dropShadow: style === 'neon' ? { color: accent, alpha: 0.9, blur: titleSize * 0.25, distance: 0, angle: 0 } : { color: 0x000000, alpha: 0.55, blur: titleSize * 0.15, distance: 0, angle: 0 },
+        align: align === 'center' ? 'center' : align,
+      } as any),
+    });
+    title.anchor.set(anchorX, 0.5);
+    layer.addChild(title);
+    let chapter: Text | null = null;
+    if (card.chapter) {
+      chapter = new Text({ text: card.chapter, style: this.textStyle('oswald', Math.max(13, S * 0.03), accent, { letterSpacing: S * 0.012, fontWeight: '600' } as any) });
+      chapter.anchor.set(anchorX, 1);
+      chapter.y = -title.height * 0.58;
+      layer.addChild(chapter);
+    }
+    let line: Text | null = null;
+    if (card.line) {
+      const ls = this.fitSize(card.line, Math.max(14, S * 0.036), maxW, 0.5);
+      line = new Text({ text: card.line, style: this.textStyle('oswald', ls, color, { letterSpacing: ls * 0.18, fontWeight: '500' } as any) });
+      line.anchor.set(anchorX, 0);
+      line.y = title.height * 0.56;
+      layer.addChild(line);
+    }
+    let sub: Text | null = null;
+    if (card.sub) {
+      sub = new Text({ text: card.sub, style: this.textStyle('oswald', Math.max(12, S * 0.024), style === 'manga' ? 0x333333 : C.bone, { letterSpacing: S * 0.004, fontWeight: '300' } as any) });
+      sub.anchor.set(anchorX, 0);
+      sub.y = title.height * 0.56 + (line ? line.height * 1.35 : 0);
+      sub.alpha = 0.8;
+      layer.addChild(sub);
+    }
+    const hold = o.hold ?? 900;
+    try {
+      for (const t of [chapter, title, line, sub]) if (t) t.alpha = 0;
+      if (chapter) void clock.anim(260, (k) => { if (!chapter!.destroyed) { chapter!.alpha = k; chapter!.style.letterSpacing = S * (0.03 - 0.018 * k); } }, E.outCubic);
+      if (o.sfx !== false) this.sfx(style === 'manga' ? 'impact' : style === 'neon' ? 'zap' : 'boom', { gain: 0.6 });
+      if (style === 'slam' || style === 'manga') {
+        await clock.anim(140, (k) => {
+          if (layer.destroyed) return;
+          title.alpha = k;
+          title.scale.set(2.4 - 1.4 * k);
+        }, E.inQuad, { delay: chapter ? 120 : 0 });
+        this.shake(0.45);
+        this.kick(0, this.sq * 0.2);
+      } else {
+        await clock.anim(420, (k) => {
+          if (layer.destroyed) return;
+          title.alpha = k;
+          title.style.letterSpacing = titleSize * (0.45 - 0.33 * E.outCubic(k));
+        }, E.linear, { delay: chapter ? 140 : 0 });
+      }
+      if (line) void clock.anim(300, (k) => { if (!line!.destroyed) { line!.alpha = k; line!.x = (1 - k) * -S * 0.02; } }, E.outCubic);
+      if (sub) void clock.anim(300, (k) => { if (!sub!.destroyed) sub!.alpha = 0.8 * k; }, E.outCubic, { delay: 160 });
+      await clock.anim(hold, (k) => {
+        if (!layer.destroyed) layer.scale.set(1 + 0.035 * k);
+      }, E.linear);
+      await clock.anim(260, (k) => {
+        if (!layer.destroyed) layer.alpha = 1 - k;
+      }, E.inQuad);
+    } finally {
+      this.cleanups.delete(kill);
+      kill();
+    }
   }
 }

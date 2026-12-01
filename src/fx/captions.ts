@@ -186,7 +186,7 @@ export const CAPTIONS: Bank = {
   },
   blunder: {
     tr: ['BÜYÜK HATA??', 'OLAMAZ', 'NEDEN?', 'EYVAH', 'BUNU GERİ ALAMAZSIN', 'FELAKET', 'GÖREMEDİ'],
-    en: ['BLUNDER??', 'OH NO.', 'WHY?!', 'BRUH.', 'NO TAKEBACKS', 'DISASTER', 'HE DIDN\'T SEE IT'],
+    en: ['BLUNDER??', 'OH NO.', 'WHY?!', 'NO TAKEBACKS', 'DISASTER', 'HE DIDN\'T SEE IT'],
   },
   mistake: {
     tr: ['HATA?', 'HMM...', 'BU İYİ DEĞİL', 'KÜÇÜK BİR KAYMA'],

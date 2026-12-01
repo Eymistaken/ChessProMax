@@ -11,6 +11,7 @@ import type { Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
 import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions.ts';
 import { clock, E, chance, pick, rand, weighted, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
+import { blackCut, reticle, ribbons } from './shots.ts';
 
 export interface MoveScene {
   fx: Fx;
@@ -64,7 +65,7 @@ function gradeFor(s: MoveScene): GradeName {
   return pick(GRADES_BY_SCHEME[s.scheme]);
 }
 
-const AGGRESSIVE: CaptionStyle[] = ['slam', 'impact', 'split', 'stack', 'glitch'];
+const AGGRESSIVE: CaptionStyle[] = ['slam', 'impact', 'split', 'stack', 'glitch', 'words'];
 const ELEGANT: CaptionStyle[] = ['trailer', 'whisper', 'subtitle'];
 const ALARM: CaptionStyle[] = ['stamp', 'glitch', 'slam', 'impact'];
 const PLAYFUL: CaptionStyle[] = ['pop', 'type', 'stamp', 'split'];
@@ -281,6 +282,46 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
   }
 }
 
+/** Every piece type lands with its own signature. */
+function signatureLanding(s: MoveScene): void {
+  const { fx } = s;
+  const lv = s.level;
+  if (lv < 2) return;
+  const pw = 0.5 + lv * 0.15;
+  switch ((s.facts.promotion ?? s.facts.piece) as string) {
+    case 'n':
+      fx.burst(s.to, 'electric', [0x9fe6ff, 0xffffff], pw);
+      fx.sfx('zap', { gain: 0.35 + lv * 0.05 });
+      if (lv >= 3 && chance(0.5)) void fx.lightning({ x: s.to.x, y: s.to.y - fx.sq * 3 }, s.to, 0x9fe6ff, 220);
+      break;
+    case 'r':
+      fx.kick(0, fx.sq * 0.12 * lv);
+      fx.shake(0.15 + lv * 0.07);
+      fx.burst(s.to, 'debris', [0x6b5a45, 0x3b3128, 0xcab89a], pw);
+      void fx.ring(s.to, 0xcab89a, 2.2 + lv * 0.3, 520, 0.16);
+      fx.sfx('slam', { gain: 0.35 + lv * 0.08 });
+      break;
+    case 'b':
+      void fx.beam(s.from, s.to, 0xfff2c8, 420, 0.07);
+      fx.burst(s.to, 'rays', [0xfff2c8, 0xffffff], pw * 0.8);
+      fx.sfx('metal', { gain: 0.25 + lv * 0.05 });
+      break;
+    case 'q':
+      fx.burst({ x: s.to.x, y: s.to.y - fx.sq * 0.35 }, 'stars', [0xf5b83d, 0xffe08a, 0xffffff], pw);
+      fx.sfx('chime', { gain: 0.2 + lv * 0.05 });
+      if (lv >= 3) void fx.pieceFlash(s.view, 0xf5b83d, 360);
+      break;
+    case 'p':
+      fx.burst(s.to, 'dust', [0xd8c7a8], pw * 0.8);
+      fx.sfx('punch', { gain: 0.2 + lv * 0.04 });
+      break;
+    case 'k':
+      fx.sfx('heartbeat', { gain: 0.45 + lv * 0.05 });
+      void fx.vignettePulse(0.4 + lv * 0.05, 600, 0x4a0000);
+      break;
+  }
+}
+
 export async function impact(s: MoveScene): Promise<void> {
   const { fx, facts } = s;
   const lv = s.level;
@@ -301,6 +342,7 @@ export async function impact(s: MoveScene): Promise<void> {
   }
   void fx.land(s.view, 0.18 + lv * 0.04);
   fx.burst(s.to, 'dust', [], 0.5 + lv * 0.15);
+  signatureLanding(s);
   if (lv >= 2) {
     fx.kick(0, fx.sq * 0.06 * lv);
     fx.shake(0.12 + lv * 0.06);
@@ -352,11 +394,15 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
   fx.sfx('impact', { gain: 0.8 });
   fx.shake(0.4);
   await fx.wait(180);
-  // Beams to every target, one by one.
+  // Beams (or a coach's marker) to every target, one by one.
+  const markers = chance(0.35);
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     fx.sfx('zap', { gain: 0.55, rate: 1 + i * 0.12 });
-    void fx.beam(s.to, t, cols[0], 1100 - i * 120, 0.2);
+    if (markers) {
+      void fx.markerArrow(s.applied.ply.to, hit.targets[i], i % 2 ? 0xff9f1c : 0xf03a3a, 1500, s.facts.piece === 'n');
+      void fx.markerCircle(hit.targets[i], 0xf03a3a, 1500);
+    } else void fx.beam(s.to, t, cols[0], 1100 - i * 120, 0.2);
     void fx.squareFlash(hit.targets[i], C.red, 900, 0.55);
     const tv = s.board.pieceAt(hit.targets[i]);
     if (tv) void fx.throb(tv, 0.2, 500, 2);
@@ -388,10 +434,13 @@ async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise
   const cols = colors(s);
   fx.sfx('metal', { gain: 0.7 });
   void fx.focus(s.to, 1.25, 300, E.outExpo);
+  const markers = chance(0.4);
   for (const [a, b] of hit.lines.length ? hit.lines : [[hit.focus[0] ?? s.applied.ply.to, hit.targets[0]] as [string, string]]) {
     if (!a || !b) continue;
-    void fx.beam(fx.center(a), fx.center(b), cols[0], 1100, 0.14);
+    if (markers) void fx.markerArrow(a, b, 0x3a8dff, 1400);
+    else void fx.beam(fx.center(a), fx.center(b), cols[0], 1100, 0.14);
   }
+  if (markers) for (const t of hit.targets) void fx.markerCircle(t, 0xf03a3a, 1400);
   for (const t of hit.targets) void fx.squareFlash(t, cols[0], 900, 0.45);
   if (chance(0.5)) void fx.grade(gradeFor(s), 1100, 0.8);
   const { color, accent } = captionColor(s);
@@ -405,6 +454,7 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
   const strong = kind !== 'check' || s.level >= 3;
   void fx.vignettePulse(0.75, 700, 0x5a0000);
   fx.sfx('heartbeat', { gain: 0.8 });
+  if (strong && chance(0.45)) void reticle(fx, kp, kind === 'doubleCheck' ? 'DOUBLE LOCK: KING' : 'TARGET LOCKED: KING', 1400);
   if (strong) {
     fx.sfx(kind === 'doubleCheck' ? 'braam' : 'metal', { gain: 0.7 });
     void fx.focus(kp, 1.4, 300, E.outExpo, { rot: rand(-0.08, 0.08) });
@@ -446,7 +496,7 @@ async function promotionReveal(s: MoveScene): Promise<void> {
     s.board.promote(s.view, s.facts.promotion);
     void fx.pieceFlash(s.view, 0xffffff, 420);
   }
-  fx.sfx(under ? 'fail' : chance(0.6) ? 'choir' : 'gong', { gain: 0.7 });
+  fx.sfx(under ? 'glitch' : chance(0.6) ? 'choir' : 'gong', { gain: 0.7 });
   fx.burst(s.to, 'stars', cols, 1.2);
   void fx.ring(s.to, cols[0], 3, 600);
   void fx.bloom(1.3, 900);
@@ -533,6 +583,8 @@ export async function motifReveal(s: MoveScene): Promise<void> {
   if (f('en-passant')) return enPassantReveal(s);
   if (facts.isCastle) return castleReveal(s);
   if (f('mate-threat') && lv >= 2) {
+    const ks = kingSquareOf(s, s.mover === 'w' ? 'b' : 'w');
+    if (ks && chance(0.6)) void reticle(s.fx, s.fx.center(ks), 'MATE THREAT', 1500);
     s.fx.sfx('tick-tock', { gain: 0.7 });
     void s.fx.vignettePulse(0.6, 900, 0x200000);
     return smallTag(s, 'mateThreat', C.bone, C.red);
@@ -561,13 +613,48 @@ export async function preRoll(s: MoveScene): Promise<void> {
   const { fx } = s;
   const lv = s.level;
   if (lv < 3) return;
-  const variant = weighted<'letterbox' | 'spot' | 'zoom' | 'tension' | 'none'>([
+  const variant = weighted<'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3'>([
     ['letterbox', 3],
     ['spot', 2],
     ['zoom', 3],
     ['tension', lv >= 4 ? 2 : 0.5],
     ['none', 1],
+    ['black', lv >= 5 ? 3.5 : lv >= 4 ? 1.2 : 0],
+    ['predrop', lv >= 4 ? 2.5 : 0.6],
+    ['crash3', lv >= 3 ? 2 : 0],
   ]);
+  if (variant === 'black') {
+    await blackCut(fx);
+    return;
+  }
+  if (variant === 'predrop') {
+    // Hold: slow push, color drains, the music sinks under a riser. Release on the move.
+    fx.audio.lowpass(320, 1100);
+    fx.sfx('riser', { gain: 0.55 });
+    void fx.grade('mono', 1500, 0.6, 600, 200);
+    void fx.vignetteTo(0.7, 900);
+    await fx.focus(s.from, 1.25, 1100, E.inQuad, { rot: rand(-0.04, 0.04) });
+    fx.audio.openFilter(15);
+    void fx.flash(0xffffff, 0.55, 110);
+    fx.shake(0.45);
+    void fx.vignetteTo(0, 200);
+    return;
+  }
+  if (variant === 'crash3') {
+    // Three hard punch-ins: wide, medium, extreme close-up.
+    for (const [i, z] of [1.35, 1.8, 2.4].entries()) {
+      const f = fx.frame(s.from.x, s.from.y, 1 + (z - 1) * (0.35 + 0.65 * fx.I));
+      const cam = fx.stage.camera;
+      cam.cx = f.cx;
+      cam.cy = f.cy;
+      cam.zoom = 1 + (z - 1) * (0.35 + 0.65 * fx.I);
+      fx.shake(0.25);
+      void fx.flash(0xffffff, 0.3, 70);
+      fx.sfx('impact', { gain: 0.5 + i * 0.15, rate: 0.9 + i * 0.12 });
+      await fx.wait(190);
+    }
+    return;
+  }
   fx.audio.duck(0.4, 200);
   if (variant === 'letterbox' || lv >= 4) void fx.letterbox(true, 300);
   if (variant === 'spot') void fx.spotlightOn(s.from, 0.75, 1.5, 200);
@@ -666,16 +753,17 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       }
       await fx.wait(300);
       void fx.speed(1, 200);
-      fx.sfx('fail', { gain: 0.8 });
+      fx.sfx('boom', { gain: 0.9, rate: 0.8 });
       if (v.view && !v.view.destroyed) void fx.pieceFlash(v.view, C.red, 600);
       void fx.squareFlash(v.facts.to, C.red, 1200, 0.6);
-      await fx.caption(cap({ fx }, 'blunder'), pick(['stamp', 'glitch', 'type', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 650 });
+      if (chance(0.35)) await ribbons(fx, 'BLUNDER', 1500, 0xff3b2f, 0x0a0908);
+      else await fx.caption(cap({ fx }, 'blunder'), pick(['stamp', 'glitch', 'type', 'impact', 'words'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 650 });
       fx.audio.unduck(600);
       if (style === 'tape') fx.audio.music.resume(900);
       break;
     }
     case 'mistake': {
-      fx.sfx('fail', { gain: 0.5, rate: 1.2 });
+      fx.sfx('reverse', { gain: 0.5 });
       void fx.grade('bleach', 900, 0.6);
       void fx.bump(0.05, 280);
       await fx.caption(cap({ fx }, 'mistake'), pick(['pop', 'type', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
@@ -728,6 +816,7 @@ export async function checkmateFinale(s: MoveScene): Promise<void> {
   void fx.impactFrames(3);
   fx.sfx('boom', { gain: 1 });
   fx.sfx(chance(0.5) ? 'gong' : 'braam', { gain: 0.9, delay: 60 });
+  if (chance(0.45)) void ribbons(fx, 'CHECKMATE', 2600);
   fx.shake(0.8);
   void fx.shockwave(kp, { amplitude: 40, dur: 900 });
   void fx.grade(pick(['redkeep', 'noir', 'mono', 'goldkeep'] as GradeName[]), 3600, 1, 120, 600);
@@ -765,7 +854,7 @@ export async function drawFinale(fx: Fx, reason: string): Promise<void> {
 
 export async function timeoutFinale(fx: Fx, loserKing: Pt | null): Promise<void> {
   fx.audio.music.tapeStop(700);
-  fx.sfx('fail', { gain: 0.8 });
+  fx.sfx('braam', { gain: 0.8 });
   fx.sfx('slam', { gain: 0.7 });
   void fx.letterbox(true, 300);
   void fx.grade('blood', 2400, 1);

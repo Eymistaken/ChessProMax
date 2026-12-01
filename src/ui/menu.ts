@@ -43,7 +43,7 @@ export class Menu {
           h('div', { class: 'brand-rule' }),
         ),
         this.list,
-        h('footer', { class: 'home-foot', lang: 'en' }, 'v1.0 · Stockfish 19 · ', h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'))),
+        h('footer', { class: 'home-foot', lang: 'en' }, 'v1.1 · Stockfish 19 · ', h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'))),
       ),
       this.composer,
     );

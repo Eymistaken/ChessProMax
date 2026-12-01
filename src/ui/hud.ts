@@ -147,6 +147,11 @@ export class Hud {
     this.root.classList.toggle('hidden', !on);
   }
 
+  /** Hide the HUD completely during full-screen shots. */
+  cut(on: boolean): void {
+    this.root.classList.toggle('cut', on);
+  }
+
   /** Fade the HUD during cinematics (0..1 visibility). */
   dim(on: boolean): void {
     this.root.classList.toggle('dimmed', on);
@@ -202,6 +207,33 @@ export class Hud {
     this.evalFill.style.height = `${Math.max(2, Math.min(98, ev.whiteWin))}%`;
     this.evalLabel.textContent = scoreLabel(best?.score);
     this.evalBar.classList.toggle('black-ahead', ev.whiteWin < 50);
+  }
+
+  /** Big swing: the bar shakes, the number scrambles, the fill snaps with overshoot. */
+  evalSlam(whiteWin: number, label: string, kind: 'blunder' | 'brilliant' | 'swing'): void {
+    const bar = this.evalBar;
+    bar.classList.remove('slam-blunder', 'slam-brilliant', 'slam-swing');
+    void bar.offsetWidth;
+    bar.classList.add(`slam-${kind}`);
+    const start = performance.now();
+    const scramble = () => {
+      const t = performance.now() - start;
+      if (t < 260) {
+        this.evalLabel.textContent = (Math.random() < 0.5 ? '+' : '-') + (Math.random() * 9.9).toFixed(1);
+        requestAnimationFrame(scramble);
+      } else {
+        this.evalLabel.textContent = label;
+      }
+    };
+    scramble();
+    this.evalFill.classList.add('elastic');
+    this.evalFill.style.height = `${Math.max(2, Math.min(98, whiteWin))}%`;
+    this.lastEval = whiteWin;
+    this.evalBar.classList.toggle('black-ahead', whiteWin < 50);
+    window.setTimeout(() => {
+      this.evalFill.classList.remove('elastic');
+      bar.classList.remove(`slam-${kind}`);
+    }, 900);
   }
 
   setEvalFinal(winner: Color | null): void {

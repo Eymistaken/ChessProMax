@@ -28,7 +28,7 @@ echo "==> Tauri AppImage build (Debian 12)"
   -e NO_STRIP=true \
   -w /src \
   "$IMAGE" \
-  bash -lc 'npx tauri build --bundles appimage --config "{\"build\":{\"beforeBuildCommand\":\"\"}}"'
+  bash -lc 'npx tauri build --verbose --bundles appimage --config "{\"build\":{\"beforeBuildCommand\":\"\"}}"'
 
 mkdir -p release
 SRC="$(ls -t src-tauri/target-debian12/release/bundle/appimage/*.AppImage | head -1)"

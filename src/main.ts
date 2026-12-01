@@ -30,7 +30,10 @@ async function loadFonts(): Promise<void> {
 async function main(): Promise<void> {
   await loadFonts();
   const app = new App();
+  // Debug/test hooks (used by the automated smoke tests).
   (window as any).__app = app;
+  (window as any).__settings = await import('./core/settings.ts');
+  (window as any).__chess = await import('chess.js');
   try {
     await app.boot();
     if (import.meta.env.VITE_SELFTEST === 'engine') void engineSelfTest(app);

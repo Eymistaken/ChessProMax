@@ -12,8 +12,12 @@ export interface DialogButton {
   kind?: 'primary' | 'danger' | 'ghost';
 }
 
-/** Modal question with buttons. Resolves with the chosen value. */
-export function ask(title: string, body: string, buttons: DialogButton[]): Promise<string> {
+/**
+ * Modal question with buttons. Resolves with the chosen value. `facing`
+ * names the player who answers it: in face-to-face play the dialog turns
+ * toward that side of the table.
+ */
+export function ask(title: string, body: string, buttons: DialogButton[], facing?: 'w' | 'b'): Promise<string> {
   return new Promise((resolve) => {
     audio.ui('ui-open');
     const done = (v: string) => {
@@ -24,7 +28,7 @@ export function ask(title: string, body: string, buttons: DialogButton[]): Promi
     };
     const el = h(
       'div',
-      { class: 'modal-wrap' },
+      { class: 'modal-wrap' + (facing ? ` face-${facing}` : '') },
       h(
         'div',
         { class: 'modal', role: 'dialog', 'aria-modal': 'true' },

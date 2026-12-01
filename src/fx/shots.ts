@@ -13,6 +13,8 @@ import { rimLightFilter, uniforms } from './filters.ts';
 import { clock, E, chance, pick, rand, weighted } from './tween.ts';
 import { C } from './palette.ts';
 import { laserTexture, radialTexture } from '../render/textures.ts';
+import { EyeRig } from './eyes.ts';
+import { novelty } from './edits/novelty.ts';
 
 export type CutKind = 'rim' | 'cosmos' | 'manga' | 'sigil' | 'eclipse';
 export type BoardShotKind = 'redDoom' | 'fog' | 'neon' | 'aura' | 'ink';
@@ -52,7 +54,6 @@ const POOLS: Record<PieceType, [ShotKind, number][]> = {
   k: [['redDoom', 4], ['eclipse', 3], ['fog', 3], ['rim', 2], ['ink', 1]],
 };
 
-const recentShots: ShotKind[] = [];
 
 export function pickShot(type: PieceType, hint?: 'check' | 'mate' | 'brilliant' | 'blunder' | 'sacrifice'): ShotKind {
   let pool = POOLS[type].slice();
@@ -60,12 +61,8 @@ export function pickShot(type: PieceType, hint?: 'check' | 'mate' | 'brilliant' 
   if (hint === 'brilliant') pool = [['neon', 4], ['aura', 3], ['cosmos', 2], ...pool];
   if (hint === 'blunder') pool = [['ink', 4], ['fog', 3], ['redDoom', 1]];
   if (hint === 'sacrifice') pool = [['rim', 3], ['manga', 3], ['sigil', 2], ...pool];
-  // Avoid repeating the last two shots.
-  const weightedPool = pool.map(([k, w]) => [k, recentShots.slice(-2).includes(k) ? w * 0.15 : w] as [ShotKind, number]);
-  const k = weighted(weightedPool);
-  recentShots.push(k);
-  if (recentShots.length > 6) recentShots.shift();
-  return k;
+  // Never the same shot twice in a row; recent ones come back slowly (shared memory with the set pieces).
+  return novelty.pick('shot', pool);
 }
 
 export async function playShot(fx: Fx, kind: ShotKind, ctx: ShotContext): Promise<void> {
@@ -106,7 +103,7 @@ function runShot(fx: Fx, kind: ShotKind, ctx: ShotContext): Promise<void> {
 // Helpers
 // ---------------------------------------------------------------------
 
-function cutRoot(fx: Fx): { root: Container; done: () => void } {
+export function cutRoot(fx: Fx): { root: Container; done: () => void } {
   const root = new Container();
   fx.cutLayer.addChild(root);
   const kill = () => {
@@ -122,11 +119,11 @@ function cutRoot(fx: Fx): { root: Container; done: () => void } {
   };
 }
 
-function fullRect(fx: Fx, color: number): Graphics {
+export function fullRect(fx: Fx, color: number): Graphics {
   return new Graphics().rect(-50, -50, fx.W + 100, fx.H + 100).fill(color);
 }
 
-function heroSprite(tex: Texture, height: number): Sprite {
+export function heroSprite(tex: Texture, height: number): Sprite {
   const s = new Sprite(tex);
   s.anchor.set(0.5);
   s.scale.set(height / tex.height);
@@ -134,7 +131,7 @@ function heroSprite(tex: Texture, height: number): Sprite {
 }
 
 /** Cut in with a flash or glitch, run `body`, cut out. */
-async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'flash' | 'glitch' | 'hard' = 'flash'): Promise<void> {
+export async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'flash' | 'glitch' | 'hard' = 'flash'): Promise<void> {
   root.alpha = 1;
   if (how === 'flash') void fx.flash(0xffffff, 0.9, 140);
   else if (how === 'glitch') {
@@ -148,7 +145,7 @@ async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'fla
 }
 
 /** Camera-like jitter for a cutaway root. */
-function jitter(root: Container, amp: number, ms: number): Promise<void> {
+export function jitter(root: Container, amp: number, ms: number): Promise<void> {
   return clock.anim(ms, (k) => {
     if (root.destroyed) return;
     const a = amp * (1 - k);
@@ -159,23 +156,21 @@ function jitter(root: Container, amp: number, ms: number): Promise<void> {
   });
 }
 
-function cardPos(fx: Fx, side: 'left' | 'right' | 'center', y = 0.78): { x: number; y: number; align: 'left' | 'right' | 'center' } {
+export function cardPos(fx: Fx, side: 'left' | 'right' | 'center', y = 0.78): { x: number; y: number; align: 'left' | 'right' | 'center' } {
   const m = fx.W * 0.07;
   if (side === 'left') return { x: m, y: fx.H * y, align: 'left' };
   if (side === 'right') return { x: fx.W - m, y: fx.H * y, align: 'right' };
   return { x: fx.W / 2, y: fx.H * y, align: 'center' };
 }
 
-function showCard(fx: Fx, ctx: ShotContext, style: CardStyle, pos: { x: number; y: number; align: 'left' | 'right' | 'center' }, hold: number, extra: { color?: number; accent?: number } = {}): Promise<void> {
+export function showCard(fx: Fx, ctx: ShotContext, style: CardStyle, pos: { x: number; y: number; align: 'left' | 'right' | 'center' }, hold: number, extra: { color?: number; accent?: number } = {}): Promise<void> {
   if (!ctx.card) return Promise.resolve();
   return fx.storyCard(ctx.card, style, { x: pos.x, y: pos.y, align: pos.align, hold, sfx: false, ...extra });
 }
 
-/** Where the "eye" (or crown) of a piece sits, relative to its sprite size. */
-function eyeOffset(type: PieceType, color: Color): { x: number; y: number } {
-  if (type === 'n') return { x: -0.13, y: -0.2 };
-  if (type === 'p') return { x: 0, y: -0.3 };
-  return { x: 0, y: -0.36 + (color === 'b' ? 0.02 : 0) };
+/** Id of the piece set on the board (eye positions are measured per set). */
+export function pieceSetOf(fx: Fx): string {
+  return fx.board.textures?.set ?? 'cburnett';
 }
 
 // ---------------------------------------------------------------------
@@ -219,29 +214,9 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
   lamp.alpha = 0.35;
   root.addChild(lamp);
   const eyeCol = ctx.eye ?? (ctx.type === 'n' ? 0xff2a2a : undefined);
-  let glint: Container | null = null;
-  if (eyeCol !== undefined) {
-    glint = new Container();
-    const halo = new Sprite(radialTexture(128, 0, 2.2));
-    halo.anchor.set(0.5);
-    halo.blendMode = 'add';
-    halo.tint = eyeCol;
-    halo.width = halo.height = H * 0.16;
-    const line = new Sprite(laserTexture());
-    line.anchor.set(0.5);
-    line.blendMode = 'add';
-    line.tint = eyeCol;
-    line.width = H * 0.5;
-    line.height = H * 0.02;
-    const dot = new Sprite(radialTexture(64, 0.3, 1));
-    dot.anchor.set(0.5);
-    dot.blendMode = 'add';
-    dot.width = dot.height = H * 0.025;
-    glint.addChild(halo, line, dot);
-    glint.alpha = 0;
-    root.addChild(glint);
-  }
-  const eyeOff = eyeOffset(ctx.type, ctx.color);
+  // Eyes ignite and their light falls on the dark silhouette.
+  const rig = eyeCol !== undefined ? new EyeRig(root, hero, pieceSetOf(fx), ctx.type, eyeCol, H * 0.026, { radius: 1.25 }) : null;
+  let eyesLit = false;
   // Drifting smoke.
   const smoke: Sprite[] = [];
   for (let i = 0; i < 7; i++) {
@@ -267,14 +242,13 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
       const s = (H * 1.3) / ctx.tex.height * snap * (1 + raw * 0.07);
       hero.scale.set(fromLeft ? s : -s, s);
       lamp.alpha = 0.3 + Math.sin(raw * 40) * 0.03 + (raw > 0.1 && raw < 0.14 ? 0.2 : 0);
-      if (glint) {
-        const hs = (H * 1.3) * (1 + raw * 0.07);
-        glint.position.set(hero.x + (fromLeft ? 1 : -1) * eyeOff.x * hs, hero.y + eyeOff.y * hs);
+      if (rig) {
         const on = raw < 0.35 ? 0 : Math.min(1, (raw - 0.35) / 0.06);
-        glint.alpha = on * (0.85 + Math.sin(raw * 30) * 0.15);
-        if (raw > 0.35 && !(glint as any)._sfx) {
-          (glint as any)._sfx = true;
+        rig.update(on * (1.05 + Math.sin(raw * 30) * 0.08), (raw * dur) / 1000);
+        if (raw > 0.35 && !eyesLit) {
+          eyesLit = true;
           fx.sfx('sparkle', { gain: 0.5 });
+          fx.sfx('zap', { gain: 0.25 });
         }
       }
       u.uRimStrength = 1.6 + Math.sin(raw * 9) * 0.25;
@@ -329,26 +303,8 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
   const glow = new GlowFilter({ distance: 10, outerStrength: 1.2, innerStrength: 0, color: 0x7fa8ff, quality: 0.15 });
   hero.filters = [glow];
   root.addChild(hero);
-  // Eye flare: soft glow + horizontal anamorphic streak.
-  const eye = eyeOffset(ctx.type, ctx.color);
-  const flare = new Container();
-  const core = new Sprite(radialTexture(128, 0, 2));
-  core.anchor.set(0.5);
-  core.blendMode = 'add';
-  const eyeCol = ctx.eye ?? 0xcfe0ff;
-  core.tint = eyeCol;
-  const streak = new Sprite(laserTexture());
-  streak.anchor.set(0.5);
-  streak.blendMode = 'add';
-  streak.tint = ctx.eye ?? 0x8fb6ff;
-  const pupil = new Sprite(radialTexture(64, 0.25, 1));
-  pupil.anchor.set(0.5);
-  pupil.blendMode = 'add';
-  pupil.tint = 0xffffff;
-  flare.addChild(pupil);
-  flare.addChild(core, streak);
-  flare.alpha = 0;
-  root.addChild(flare);
+  // The eyes ignite in the piece's own eye sockets and light up its face.
+  const rig = new EyeRig(root, hero, pieceSetOf(fx), ctx.type, ctx.eye ?? 0xcfe0ff, H * 0.022, { radius: 1.1 });
   const dur = 1900;
   await cut(fx, root, async () => {
     fx.sfx('riser', { gain: 0.45 });
@@ -372,7 +328,6 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
       hero.scale.set(s);
       hero.y = H * 0.48 + Math.sin(t * 2.2) * H * 0.01;
       hero.rotation = Math.sin(t * 1.3) * 0.04;
-      flare.position.set(hero.x + eye.x * H * 0.52 * (1 + raw * 0.08), hero.y + eye.y * H * 0.52);
       if (raw > 0.32 && !ignited) {
         ignited = true;
         fx.sfx('sparkle', { gain: 0.9 });
@@ -381,11 +336,7 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
       }
       const ig = raw < 0.32 ? 0 : Math.min(1, (raw - 0.32) / 0.08);
       const pulse = 1 + Math.sin(t * 18) * 0.08;
-      flare.alpha = ig;
-      core.width = core.height = H * 0.12 * pulse * (1 + ig * 0.4);
-      pupil.width = pupil.height = H * 0.028 * (0.8 + ig * 0.4);
-      streak.width = W * 0.55 * ig * pulse;
-      streak.height = H * 0.035;
+      rig.update(ig * pulse * 1.1, t);
       glow.outerStrength = 1 + ig * 2.2;
     }, E.linear);
     await cardP;

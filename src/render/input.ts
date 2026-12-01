@@ -39,8 +39,8 @@ export class BoardInput {
   }
 
   private world(e: PointerEvent): { x: number; y: number } {
-    const r = this.stage.app.canvas.getBoundingClientRect();
-    return this.stage.screenToWorld(e.clientX - r.left, e.clientY - r.top);
+    const c = this.stage.fromClient(e.clientX, e.clientY);
+    return this.stage.screenToWorld(c.x, c.y);
   }
 
   clearSelection(): void {

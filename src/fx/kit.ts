@@ -7,9 +7,10 @@ import type { AudioEngine, PlayOpts } from '../audio/audio.ts';
 import type { FxToggles } from '../core/settings.ts';
 import type { Classification } from '../analysis/types.ts';
 import { clock, E, rand, pick, chance, lerp, type Ease } from './tween.ts';
-import { FilterBank, uniforms, type FilterName } from './filters.ts';
+import { FilterBank, pieceLightFilter, uniforms, type FilterName } from './filters.ts';
 import { Particles, Shards } from './particles.ts';
 import { beamTexture, holeTexture, laserTexture, radialTexture, vignetteTexture } from '../render/textures.ts';
+import { EyeRig } from './eyes.ts';
 import { C, CLASS_COLOR, CLASS_SYMBOL } from './palette.ts';
 
 export type Pt = { x: number; y: number };
@@ -1127,11 +1128,14 @@ export class Fx {
   /** Colored glow around a piece. Returns remover. */
   aura(view: PieceView, color = 0x1fc7b6, strength = 3, embers = true): () => void {
     if (view.destroyed) return () => {};
+    // The square under the piece becomes the light source; the outline glow only supports it.
+    const lampOff = this.squareLight(view, color, { intensity: Math.min(1.2, 0.55 + strength * 0.18) });
+    strength *= 0.55;
     let glow = this.pieceGlows.get(view);
     if (!glow) {
-      glow = new GlowFilter({ distance: 14, outerStrength: 0, innerStrength: 0, color, quality: 0.25 });
+      glow = new GlowFilter({ distance: 10, outerStrength: 0, innerStrength: 0, color, quality: 0.25 });
       this.pieceGlows.set(view, glow);
-      view.sprite.filters = [glow];
+      view.sprite.filters = [...((view.sprite.filters as Filter[] | null) ?? []), glow];
     }
     glow.color = color;
     const g = glow;
@@ -1152,17 +1156,155 @@ export class Fx {
     });
     const remove = () => {
       off();
+      lampOff();
       this.cleanups.delete(remove);
       if (view.destroyed) return;
       void clock.tween(g, { outerStrength: 0 }, 260).then(() => {
         if (!view.destroyed && this.pieceGlows.get(view) === g) {
-          view.sprite.filters = null;
+          const rest = ((view.sprite.filters as Filter[] | null) ?? []).filter((f) => f !== g);
+          view.sprite.filters = rest.length ? rest : null;
           this.pieceGlows.delete(view);
         }
       });
     };
     this.cleanups.add(remove);
     return remove;
+  }
+
+  /**
+   * The square under a piece becomes a lamp (the look of the reference edits):
+   * an emitter plate, colored spill over about 1.5 squares of board, a faint
+   * column of light with dust, and the light rising onto the piece's body
+   * from its base (pieceLightFilter). Returns a stopper that fades it out.
+   */
+  squareLight(view: PieceView, color: number, opts: { intensity?: number; holdMs?: number; column?: boolean } = {}): () => void {
+    if (view.destroyed || !this.on.lights) return () => {};
+    const S = this.sq;
+    const peak = opts.intensity ?? 1;
+    const white = (c: number, k: number) => {
+      const r = (c >> 16) & 255;
+      const g = (c >> 8) & 255;
+      const b = c & 255;
+      return (Math.round(r + (255 - r) * k) << 16) | (Math.round(g + (255 - g) * k) << 8) | Math.round(b + (255 - b) * k);
+    };
+    const plate = new Graphics().roundRect(-S * 0.49, -S * 0.49, S * 0.98, S * 0.98, S * 0.06).fill(white(color, 0.45));
+    plate.blendMode = 'add';
+    const spill = new Sprite(radialTexture(128, 0, 1.6));
+    spill.anchor.set(0.5);
+    spill.tint = color;
+    spill.blendMode = 'add';
+    spill.width = spill.height = S * 3.2;
+    const column = new Sprite(beamTexture());
+    column.anchor.set(0.5, 1);
+    column.tint = color;
+    column.blendMode = 'add';
+    column.width = S * 0.9;
+    column.height = S * 2.2;
+    column.visible = opts.column !== false;
+    this.worldUnder.addChild(spill, plate);
+    this.worldTop.addChild(column);
+    const light = pieceLightFilter();
+    const u = uniforms(light);
+    u.uColor = new Float32Array([((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255]);
+    u.uSpec = 0.6;
+    view.sprite.filters = [light, ...((view.sprite.filters as Filter[] | null) ?? [])];
+    let level = 0;
+    let target = peak;
+    let t = 0;
+    let dustAcc = 0;
+    let dead = false;
+    const place = () => {
+      plate.position.set(view.x, view.y);
+      spill.position.set(view.x, view.y);
+      column.position.set(view.x, view.y + S * 0.45);
+    };
+    const finish = () => {
+      if (dead) return;
+      dead = true;
+      off();
+      for (const d of [plate, spill, column]) if (!d.destroyed) d.destroy();
+      if (!view.destroyed) {
+        const rest = ((view.sprite.filters as Filter[] | null) ?? []).filter((f) => f !== light);
+        view.sprite.filters = rest.length ? rest : null;
+      }
+      this.cleanups.delete(finish);
+    };
+    const off = this.stage.onTick((dt) => {
+      if (dead) return;
+      if (view.destroyed) return finish();
+      t += dt;
+      // On in ~90 ms with a small overshoot, off over ~350 ms, a slow breath in between.
+      if (target > 0) level = Math.min(target * 1.25, level + (dt / 90) * peak * 1.25);
+      else level = Math.max(0, level - (dt / 350) * peak);
+      if (target > 0 && t > 110) level += (target - level) * Math.min(1, dt / 120);
+      const breath = target > 0 ? 0.92 + 0.08 * Math.sin(t / 200) : 1;
+      const k = level * breath;
+      place();
+      plate.alpha = 0.55 * k;
+      spill.alpha = 0.7 * k;
+      column.alpha = 0.16 * k;
+      // The lamp sits at the piece's base, a little in front of the board.
+      const tex = view.sprite.texture;
+      const base = view.sprite.toGlobal({ x: 0, y: (0.5 - view.sprite.anchor.y + 0.5) * tex.height * 0.9 });
+      const top = view.sprite.toGlobal({ x: 0, y: -view.sprite.anchor.y * tex.height });
+      const px = Math.hypot(base.x - top.x, base.y - top.y);
+      u.uLight = new Float32Array([base.x, base.y]);
+      u.uTwo = 0;
+      u.uRadius = Math.max(6, px * 0.55);
+      u.uHeight = Math.max(4, px * 0.18);
+      u.uBevel = Math.max(1.5, px * 0.03);
+      u.uIntensity = Math.min(1.2, k * 0.95);
+      if (this.on.particles && k > 0.3) {
+        dustAcc += dt;
+        if (dustAcc > 120) {
+          dustAcc = 0;
+          this.wp.emit({ shape: 'dot', x: view.x, y: view.y + S * 0.3, count: 1, spread: S * 0.35 / Math.max(0.01, this.wp.unit * 3), speed: [15, 40], angle: -Math.PI / 2, cone: 0.4, life: [700, 1300], size: [0.04, 0.1], endSize: 0, colors: [color, 0xffffff], alpha: 0.8, fadeIn: 0.2, wobble: 10 });
+        }
+      }
+      if (target === 0 && level <= 0.001) finish();
+    });
+    this.cleanups.add(finish);
+    const stop = () => {
+      target = 0;
+    };
+    if (opts.holdMs !== undefined) setTimeout(stop, opts.holdMs);
+    return stop;
+  }
+
+  /**
+   * The piece's eyes ignite on the board: glints in its eye sockets and the
+   * same colored light falling on its body. Returns a stopper (fades out).
+   */
+  eyeGlow(view: PieceView, color: number, opts: { intensity?: number; rampMs?: number; holdMs?: number } = {}): () => void {
+    if (view.destroyed || !this.on.lights) return () => {};
+    const rig = new EyeRig(this.worldTop, view.sprite, this.board.textures?.set ?? 'cburnett', view.type, color, this.sq * 0.085, { first: true, radius: 1.15 });
+    const peak = opts.intensity ?? 1;
+    const ramp = opts.rampMs ?? 140;
+    let level = 0;
+    let target = peak;
+    let t = 0;
+    let dead = false;
+    const off = this.stage.onTick((dt) => {
+      if (view.destroyed || dead) return;
+      t += dt;
+      const step = dt / Math.max(16, target > level ? ramp : 320);
+      level = target > level ? Math.min(target, level + step * peak) : Math.max(target, level - step * peak);
+      rig.update(level, t / 1000);
+      if (target === 0 && level <= 0.001) finish();
+    });
+    const finish = () => {
+      if (dead) return;
+      dead = true;
+      off();
+      rig.destroy();
+      this.cleanups.delete(finish);
+    };
+    this.cleanups.add(finish);
+    const stop = () => {
+      target = 0;
+    };
+    if (opts.holdMs !== undefined) setTimeout(stop, opts.holdMs);
+    return stop;
   }
 
   /** Shatter a captured piece into fragments. */

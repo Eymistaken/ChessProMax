@@ -1,7 +1,8 @@
 import { Chess } from 'chess.js';
 import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
-import { createAnalyzer, scoreToString } from './analysis/index.ts';
-import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord } from './core/game.ts';
+import { createAnalyzer, scoreToString, JUDGE_LEVELS } from './analysis/index.ts';
+import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
+import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
 import { settings, type Settings } from './core/settings.ts';
@@ -64,6 +65,11 @@ export class App {
   private chron: Chronicle | null = null;
   private plyStory: ApplyResult[] = [];
   private introduced = new Set<string>();
+  /** Stockfish opponent (its own engine worker, separate from the move judge). */
+  private bot = new Bot();
+  private botThink: Promise<BotMove | null> | null = null;
+  /** The pieces are turning to face the other player. */
+  private turning = false;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -101,7 +107,7 @@ export class App {
     this.buildHud();
     this.menu = new Menu(document.getElementById('screens')!, {
       resume: () => void this.resumeSaved(),
-      start: (o) => void this.startGame(o.tc, o.names),
+      start: (o) => void this.startGame(o.tc, o.names, o.opponent),
       settings: () => openSettings(),
       credits: () => openCredits(),
       quit: () => void this.quit(),
@@ -133,11 +139,11 @@ export class App {
     this.applySettings(settings.get(), []);
     settings.onChange((v, changed) => this.applySettings(v, changed));
     this.stage.onTick((dt) => this.tick(dt));
-    this.stage.onResize((L) => {
-      this.hud.layout(L);
+    this.stage.onResize(() => {
+      this.hud.layout(this.stage.physLayout);
       this.fx.reset();
     });
-    this.hud.layout(this.stage.layout);
+    this.hud.layout(this.stage.physLayout);
 
     window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
@@ -237,6 +243,91 @@ export class App {
     if (has('quality')) this.applyQuality(this.pickQuality(s.quality));
     if (!all && has('lang')) this.buildHud();
     if (!all && has('verdicts') && this.game) this.hud.updateMoves(this.game.plies, s.verdicts === 'live');
+    if (has('judge')) this.analyzer?.setStrength(JUDGE_LEVELS[s.judge] ?? JUDGE_LEVELS.balanced);
+    if (!all && has('faceToFace') && this.mode === 'game' && !this.director.busy && this.moveBusy === 0) this.applyView();
+  }
+
+  // ------------------------------------------------------------------
+  // Orientation: AI games show the human's side at the bottom; face-to-face
+  // games turn everything toward the player to move.
+  // ------------------------------------------------------------------
+
+  /** Two people across a table on one device (setting on, or 'auto' on Android). */
+  private faceToFace(g: Game | null = this.game): boolean {
+    if (!g || g.opponent.kind !== 'human') return false;
+    const f = settings.get().faceToFace;
+    return f === 'on' || (f === 'auto' && platform === 'android');
+  }
+
+  /** Puts the board in the orientation the current game state wants, at once. */
+  private applyView(): void {
+    const g = this.game;
+    let flipped = false;
+    let rotated = false;
+    if (g && this.mode === 'game') {
+      if (g.opponent.kind === 'ai') flipped = g.opponent.color === 'w';
+      else if (this.faceToFace(g)) flipped = rotated = g.turn === 'b';
+    }
+    this.setView(flipped, rotated);
+  }
+
+  private setView(flipped: boolean, rotated: boolean): void {
+    this.stage.setView(flipped, rotated);
+    this.syncHudOrientation();
+    this.director.refreshBadge();
+  }
+
+  private syncHudOrientation(): void {
+    if (!this.hud) return;
+    const rotated = this.stage.rotated;
+    this.hud.setOrientation({ flipped: this.stage.flipped && !rotated, faceToFace: this.mode === 'game' && this.faceToFace(), facingBlack: rotated });
+    document.body.classList.toggle('facing-b', rotated);
+    document.body.classList.toggle('ftf', this.mode === 'game' && this.faceToFace());
+  }
+
+  /** Face-to-face: the pieces spin around to face the player to move, then the whole view follows. */
+  private async turnToward(color: Color): Promise<void> {
+    const want = color === 'b';
+    if (this.stage.flipped === want && this.stage.rotated === want) return;
+    this.turning = true;
+    try {
+      audio.play('swoosh', { gain: 0.32, rate: 0.85 });
+      await this.board.turnPieces(560);
+      this.setView(want, want);
+      this.board.resetTurn();
+    } finally {
+      this.turning = false;
+    }
+  }
+
+  private aiLevel(g: Game): number {
+    return g.opponent.kind === 'ai' ? g.opponent.level : 3;
+  }
+
+  /** Lets the computer move when it is its turn (after every animation of the previous move). */
+  private async playBot(g: Game): Promise<void> {
+    if (this.game !== g || g.isOver || g.aiColor !== g.turn || this.mode !== 'game') return;
+    const ply = g.plies.length;
+    const stale = () => this.game !== g || g.isOver || g.plies.length !== ply || this.mode !== 'game';
+    const started = performance.now();
+    const think = this.botThink ?? this.bot.think(g.fen, this.aiLevel(g));
+    this.botThink = null;
+    this.hud.setThinking(g.turn);
+    let mv: BotMove | null = null;
+    try {
+      mv = await think;
+      if (!mv && !stale()) mv = await this.bot.think(g.fen, this.aiLevel(g));
+    } finally {
+      this.hud.setThinking(null);
+    }
+    if (!mv || stale()) return;
+    // Never reply instantly, and never in the middle of a cinematic or a dialog.
+    const minMs = 380 + Math.random() * 520;
+    while (performance.now() - started < minMs || g.isPaused || this.modal || this.director.busy || this.moveBusy > 0) {
+      await clock.wait(80, false);
+      if (stale()) return;
+    }
+    await this.applyMove({ from: mv.from, to: mv.to, promotion: mv.promotion as PieceType | undefined });
   }
 
   private buildHud(): void {
@@ -256,8 +347,9 @@ export class App {
     if (old) {
       old.root.remove();
     }
-    this.hud.layout(this.stage.layout);
+    this.hud.layout(this.stage.physLayout);
     this.hud.show(this.mode === 'game');
+    this.syncHudOrientation();
     if (this.game) this.refreshHud();
   }
 
@@ -322,7 +414,9 @@ export class App {
       !g.isPaused &&
       !this.director.busy &&
       this.moveBusy === 0 &&
-      !this.modal
+      !this.modal &&
+      !this.turning &&
+      g.turn !== g.aiColor
     );
   }
 
@@ -352,10 +446,13 @@ export class App {
 
   showMenu(): void {
     this.replayToken++;
+    this.bot.cancel();
+    this.botThink = null;
     this.review.close();
     this.closeReelButton();
     this.mode = 'menu';
     this.hud.show(false);
+    this.setView(false, false);
     this.setLayout('menu');
     this.fx.reset();
     this.director.clearBadge();
@@ -388,14 +485,22 @@ export class App {
     while (alive() && performance.now() < end) await clock.wait(Math.min(100, end - performance.now()), false);
   }
 
-  async startGame(tc: TimeControl | null, names: { w: string; b: string }): Promise<void> {
+  async startGame(tc: TimeControl | null, names: { w: string; b: string }, opponent: OpponentSpec = { kind: 'human' }): Promise<void> {
     this.menu.hide();
     await this.stopAttract();
     this.review.close();
     this.fx.reset();
-    const g = new Game({ tc, names });
+    this.bot.cancel();
+    this.botThink = null;
+    if (opponent.kind === 'ai') {
+      this.bot.preload();
+      const bot = `STOCKFISH ${opponent.level}`;
+      names = opponent.color === 'w' ? { w: bot, b: names.b || names.w || t('you') } : { w: names.w || t('you'), b: bot };
+    }
+    const g = new Game({ tc, names, opponent });
     this.game = g;
     this.mode = 'game';
+    this.applyView();
     this.resetStory(g);
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
@@ -415,6 +520,7 @@ export class App {
     }
     g.setPaused(false);
     this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    if (g.aiColor === g.turn) void this.playBot(g);
   }
 
   async resumeSaved(saved?: SavedGame | null): Promise<void> {
@@ -427,8 +533,11 @@ export class App {
     this.menu.hide();
     this.fx.reset();
     const g = Game.restore(data);
+    this.bot.cancel();
+    this.botThink = null;
     this.game = g;
     this.mode = 'game';
+    this.applyView();
     this.resetStory(g);
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
@@ -456,6 +565,7 @@ export class App {
     this.modal = false;
     g.setPaused(false);
     this.director.pickMusic(0.1);
+    if (g.aiColor === g.turn) void this.playBot(g);
   }
 
   private refreshHud(): void {
@@ -500,7 +610,13 @@ export class App {
       else {
         const v = this.board.pieceAt(from);
         const dest = this.stage.squareCenter(to);
+        // Canvas coordinates: when the view is turned, the picker's layer turns with it.
         const sp = this.stage.worldToScreen(dest.x, dest.y);
+        if (!this.stage.rotated) {
+          const c = this.stage.toClient(sp.x, sp.y);
+          sp.x = c.x;
+          sp.y = c.y;
+        }
         this.modal = true;
         const choice = await pickPromotion(g.turn, sp.x, sp.y, this.stage.layout.sq);
         this.modal = false;
@@ -537,6 +653,9 @@ export class App {
       return;
     }
     this.moveBusy++;
+    // The clock does not run while the move plays out (animations, verdict, the board turning).
+    const holdClock = settings.get().pauseClockDuringFx && g.isTimed;
+    if (holdClock) g.holdClock();
     this.input.clearSelection();
     this.director.resetLowTime(applied.ply.color);
     let facts: MoveFacts;
@@ -554,7 +673,14 @@ export class App {
     this.refreshHud();
     this.persist();
     const plyIndex = g.plies.length - 1;
-    const verdictP = this.analyzer.failed ? null : this.analyzer.verdict(facts);
+    const judge = JUDGE_LEVELS[settings.get().judge] ?? JUDGE_LEVELS.balanced;
+    const verdictP = this.analyzer.failed ? null : this.analyzer.verdict(facts, { timeMs: judge.verdictTimeMs });
+    // Opens once the verdict's animation (if any) is queued, so whatever follows plays after it.
+    let gateOpen!: () => void;
+    const gate = new Promise<void>((res) => (gateOpen = res));
+    const botNext = !applied.result && g.aiColor === g.turn;
+    if (botNext) this.botThink = this.bot.think(g.fen, this.aiLevel(g));
+    const faceToFace = this.faceToFace(g);
 
     const seq = this.enqueue(async () => {
       await this.director.playMove({ facts, drama, applied, card: story.card, intro: story.intro });
@@ -564,9 +690,23 @@ export class App {
       this.updateCheck();
       this.hud.updateMaterial(g);
     });
-    void seq.finally(() => {
+    const post = seq.then(async () => {
+      if (applied.result || !(faceToFace || botNext)) return;
+      // Let the judge finish with this move first: its verdict belongs to the mover's moment.
+      const cap = window.setTimeout(gateOpen, judge.verdictTimeMs * 1.6 + 700);
+      await gate;
+      window.clearTimeout(cap);
+      if (!faceToFace) return;
+      await this.enqueue(async () => {
+        if (this.game !== g || this.mode !== 'game' || g.isOver) return;
+        await this.turnToward(g.turn);
+      });
+    });
+    void post.finally(() => {
       this.moveBusy = Math.max(0, this.moveBusy - 1);
+      if (holdClock) g.releaseClock();
       if (applied.result) void this.onGameEnd();
+      else if (botNext && this.game === g) void this.playBot(g);
     });
 
     if (verdictP) {
@@ -596,12 +736,14 @@ export class App {
         })
         .catch((err) => console.warn('[verdict]', err))
         .finally(() => {
+          gateOpen();
           if (this.game === g && !g.isOver && g.plies.length - 1 === plyIndex && this.mode === 'game') {
             this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
           }
         });
-    } else if (!applied.result) {
-      this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+    } else {
+      gateOpen();
+      if (!applied.result) this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
     }
   }
 
@@ -765,17 +907,25 @@ export class App {
     const g = this.game;
     if (!g || g.isOver || !g.canUndo() || !this.inputEnabled()) return;
     const last = g.plies[g.plies.length - 1];
-    const who = colorName(last.color);
-    const other = colorName(last.color === 'w' ? 'b' : 'w');
-    this.modal = true;
-    const ans = await ask(t('takeback'), t('takebackAsk', { who, other }), [
-      { label: t('decline'), value: 'no', kind: 'ghost' },
-      { label: t('accept'), value: 'yes', kind: 'primary' },
-    ]);
-    this.modal = false;
-    if (ans !== 'yes' || this.game !== g) return;
+    // Against the computer a takeback rewinds to the human's previous turn, no questions asked.
+    const undoCount = g.aiColor ? (last.color === g.aiColor ? 2 : 1) : 1;
+    if (g.plies.length < undoCount) return;
+    if (!g.aiColor) {
+      const who = colorName(last.color);
+      const other = colorName(last.color === 'w' ? 'b' : 'w');
+      this.modal = true;
+      const ans = await ask(t('takeback'), t('takebackAsk', { who, other }), [
+        { label: t('decline'), value: 'no', kind: 'ghost' },
+        { label: t('accept'), value: 'yes', kind: 'primary' },
+      ], last.color === 'w' ? 'b' : 'w');
+      this.modal = false;
+      if (ans !== 'yes' || this.game !== g) return;
+    }
     this.analyzer.stop();
-    g.undo();
+    this.bot.cancel();
+    this.botThink = null;
+    for (let i = 0; i < undoCount; i++) g.undo();
+    this.applyView();
     this.resetStory(g);
     this.fx.reset();
     this.director.clearBadge();
@@ -788,18 +938,31 @@ export class App {
     audio.play('reverse', { gain: 0.6 });
     void this.fx.rgbSplit(8, 260);
     this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+    if (g.aiColor === g.turn) void this.playBot(g);
   }
 
   private async offerDraw(): Promise<void> {
     const g = this.game;
     if (!g || g.isOver || !this.inputEnabled()) return;
+    if (g.aiColor) {
+      // The computer takes a draw only when it is not better.
+      const aiWin = g.aiColor === 'w' ? this.hud.evalWhite : 100 - this.hud.evalWhite;
+      if (aiWin > 46 || g.plies.length < 16) {
+        toast(t('aiDeclinesDraw'));
+        return;
+      }
+      toast(t('aiAcceptsDraw'));
+      g.agreeDraw();
+      void this.onGameEnd();
+      return;
+    }
     const who = colorName(g.turn);
     const other = colorName(g.turn === 'w' ? 'b' : 'w');
     this.modal = true;
     const ans = await ask(t('offerDraw'), t('drawAsk', { who, other }), [
       { label: t('decline'), value: 'no', kind: 'ghost' },
       { label: t('accept'), value: 'yes', kind: 'primary' },
-    ]);
+    ], g.turn === 'w' ? 'b' : 'w');
     this.modal = false;
     if (ans !== 'yes' || this.game !== g || g.isOver) return;
     g.agreeDraw();
@@ -810,11 +973,17 @@ export class App {
     const g = this.game;
     if (!g || g.isOver || !this.inputEnabled()) return;
     this.modal = true;
-    const ans = await ask(t('resign'), t('resignAsk'), [
-      { label: t('cancel'), value: 'cancel', kind: 'ghost' },
-      { label: t('white'), value: 'w', kind: 'danger' },
-      { label: t('black'), value: 'b', kind: 'danger' },
-    ]);
+    const human: Color | null = g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
+    const ans = human
+      ? await ask(t('resign'), t('resignAskAi'), [
+          { label: t('cancel'), value: 'cancel', kind: 'ghost' },
+          { label: t('resign'), value: human, kind: 'danger' },
+        ])
+      : await ask(t('resign'), t('resignAsk'), [
+          { label: t('cancel'), value: 'cancel', kind: 'ghost' },
+          { label: t('white'), value: 'w', kind: 'danger' },
+          { label: t('black'), value: 'b', kind: 'danger' },
+        ]);
     this.modal = false;
     if ((ans !== 'w' && ans !== 'b') || this.game !== g || g.isOver) return;
     g.resign(ans);
@@ -875,6 +1044,12 @@ export class App {
     const g = this.game;
     if (!g) return;
     // Swap colors for the rematch.
+    if (g.opponent.kind === 'ai') {
+      const ai = g.opponent.color;
+      const human = ai === 'w' ? g.names.b : g.names.w;
+      void this.startGame(g.tc, { w: human, b: human }, { kind: 'ai', level: g.opponent.level, color: ai === 'w' ? 'b' : 'w' });
+      return;
+    }
     void this.startGame(g.tc, { w: g.names.b, b: g.names.w });
   }
 
@@ -1023,6 +1198,7 @@ export class App {
     this.review.close();
     this.mode = 'replay';
     this.hud.show(false);
+    this.setView(false, false);
     this.setLayout('cinema');
     this.showReelButton();
     this.fx.reset();
@@ -1062,6 +1238,7 @@ export class App {
     if (this.game !== g) return;
     this.mode = 'game';
     this.setLayout('game');
+    this.applyView();
     this.board.setPosition(g.chess.board());
     const last = g.plies[g.plies.length - 1];
     this.board.setLastMove(last ? [last.from, last.to] : null);

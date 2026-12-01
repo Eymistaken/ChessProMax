@@ -359,7 +359,19 @@ export class Stage {
   /** Above post-processing (e.g. letterbox bars must stay crisp black). */
   top = new Container();
   camera = new Camera();
+  /**
+   * Layout in the drawing frame (what everything in Pixi uses). Equal to
+   * `physLayout` unless the canvas is turned 180° for face-to-face play, in
+   * which case the board rectangle is mirrored so that it stays put on the
+   * physical screen.
+   */
   layout!: Layout;
+  /** Layout on the physical screen (the DOM HUD is placed with this one). */
+  physLayout!: Layout;
+  /** Black at the bottom of the drawing frame. */
+  flipped = false;
+  /** The canvas is turned 180° (face-to-face play, Black to move). */
+  rotated = false;
   quality: QualityLevel = 2;
   showEval = true;
   layoutMode: LayoutMode = 'game';
@@ -466,7 +478,11 @@ export class Stage {
     if (!force && w === this.lastW && h === this.lastH) return;
     this.lastW = w;
     this.lastH = h;
-    this.layout = computeLayout(w, h, this.showEval, this.layoutMode);
+    this.physLayout = computeLayout(w, h, this.showEval, this.layoutMode);
+    const P = this.physLayout;
+    this.layout = this.rotated
+      ? { ...P, boardX: P.w - P.boardX - P.boardSize, boardY: P.h - P.boardY - P.boardSize }
+      : P;
     const L = this.layout;
     this.backdrop.width = w;
     this.backdrop.height = h;
@@ -483,6 +499,37 @@ export class Stage {
     for (const cb of this.resizeCbs) cb(L);
   }
 
+  /**
+   * Sets the board orientation and whether the canvas is turned 180°.
+   * Flipped + turned shows the board in the same physical place, with every
+   * piece, caption and cinematic upright for the player sitting across.
+   */
+  setView(flipped: boolean, rotated: boolean): void {
+    if (this.flipped === flipped && this.rotated === rotated) return;
+    this.flipped = flipped;
+    this.rotated = rotated;
+    this.app.canvas.style.transform = rotated ? 'rotate(180deg)' : '';
+    this.relayout(true);
+  }
+
+  /** Client (CSS px) point -> canvas point, undoing the 180° turn. */
+  fromClient(x: number, y: number): { x: number; y: number } {
+    const r = this.app.canvas.getBoundingClientRect();
+    let px = x - r.left;
+    let py = y - r.top;
+    if (this.rotated) {
+      px = r.width - px;
+      py = r.height - py;
+    }
+    return { x: px, y: py };
+  }
+
+  /** Canvas point -> client (CSS px) point on the physical screen. */
+  toClient(x: number, y: number): { x: number; y: number } {
+    const r = this.app.canvas.getBoundingClientRect();
+    return this.rotated ? { x: r.left + r.width - x, y: r.top + r.height - y } : { x: r.left + x, y: r.top + y };
+  }
+
   onResize(cb: (l: Layout) => void): () => void {
     this.resizeCbs.add(cb);
     return () => this.resizeCbs.delete(cb);
@@ -496,17 +543,25 @@ export class Stage {
   /** Square -> world/screen-at-rest center point. */
   squareCenter(sq: string): { x: number; y: number } {
     const L = this.layout;
-    const f = sq.charCodeAt(0) - 97;
-    const r = sq.charCodeAt(1) - 49;
+    let f = sq.charCodeAt(0) - 97;
+    let r = sq.charCodeAt(1) - 49;
+    if (this.flipped) {
+      f = 7 - f;
+      r = 7 - r;
+    }
     return { x: L.boardX + (f + 0.5) * L.sq, y: L.boardY + (7 - r + 0.5) * L.sq };
   }
 
   /** World point -> square (or null if outside the board). */
   squareAt(x: number, y: number): string | null {
     const L = this.layout;
-    const f = Math.floor((x - L.boardX) / L.sq);
-    const r = 7 - Math.floor((y - L.boardY) / L.sq);
+    let f = Math.floor((x - L.boardX) / L.sq);
+    let r = 7 - Math.floor((y - L.boardY) / L.sq);
     if (f < 0 || f > 7 || r < 0 || r > 7) return null;
+    if (this.flipped) {
+      f = 7 - f;
+      r = 7 - r;
+    }
     return String.fromCharCode(97 + f) + String(r + 1);
   }
 

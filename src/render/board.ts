@@ -208,10 +208,24 @@ export class BoardView {
     return Math.min(512, Math.max(96, Math.ceil(sq * res * 2.2)));
   }
 
+  /** 512 px rasterization of the set for full-screen close-ups (loaded in the background). */
+  private hiRes: PieceTextures | null = null;
+
   async setPieceSet(set: string): Promise<void> {
     const size = this.textureSizeFor(this.sq);
     const old = this.textures;
     this.textures = await loadPieceTextures(set, size);
+    if (this.hiRes?.set !== set) {
+      const oldHi = this.hiRes;
+      this.hiRes = null;
+      void loadPieceTextures(set, 512)
+        .then((t) => {
+          if (this.textures?.set === set) this.hiRes = t;
+          else for (const x of t.tex.values()) x.destroy(true);
+        })
+        .catch(() => {});
+      if (oldHi) setTimeout(() => oldHi.tex.forEach((x) => x.destroy(true)), 4000);
+    }
     for (const v of this.pieces.values()) {
       v.sprite.texture = this.texFor(v.color, v.type);
       v.setSize(this.sq);
@@ -222,6 +236,11 @@ export class BoardView {
 
   texFor(color: Color, type: PieceType): Texture {
     return this.textures?.tex.get(pieceCode(color, type)) ?? Texture.WHITE;
+  }
+
+  /** Sharp texture for cutaways that blow a piece up to screen size (falls back to the board one). */
+  texHi(color: Color, type: PieceType): Texture {
+    return this.hiRes?.tex.get(pieceCode(color, type)) ?? this.texFor(color, type);
   }
 
   canvasFor(color: Color, type: PieceType): HTMLCanvasElement | undefined {
@@ -277,14 +296,14 @@ export class BoardView {
       // Rank numbers on the h-file (top-right corner), file letters on rank 1 (bottom-left).
       const rankDark = (i + 7) % 2 === 1;
       const rank = new Text({
-        text: String(8 - i),
+        text: String(this.stage.flipped ? i + 1 : 8 - i),
         style: { fontFamily: 'Inter Tight Variable, sans-serif', fontWeight: '700', fontSize: fs, fill: rankDark ? t.light : t.dark },
       });
       rank.anchor.set(1, 0);
       rank.position.set(L.boardX + L.boardSize - L.sq * 0.06, L.boardY + i * L.sq + L.sq * 0.04);
       const fileDark = (7 + i) % 2 === 1;
       const file = new Text({
-        text: String.fromCharCode(97 + i),
+        text: String.fromCharCode(this.stage.flipped ? 104 - i : 97 + i),
         style: { fontFamily: 'Inter Tight Variable, sans-serif', fontWeight: '700', fontSize: fs, fill: fileDark ? t.light : t.dark },
       });
       file.anchor.set(0, 1);
@@ -395,6 +414,47 @@ export class BoardView {
     view.position.set(dest.x, dest.y);
     view.setLift(0);
     view.zIndex = 10;
+  }
+
+  /**
+   * Spins every piece half a turn in place, so the set turns to face the
+   * player across the table. The caller then switches the stage view
+   * (flipped + turned canvas), which shows the very same picture, and the
+   * sprites go back to rotation 0.
+   */
+  async turnPieces(dur = 520): Promise<void> {
+    const views = [...this.pieces.values()];
+    if (views.length === 0) return;
+    const delays = new Map<PieceView, number>();
+    // A wave from the center outward reads as one deliberate motion.
+    const c = this.stage.boardCenter();
+    let maxD = 1;
+    for (const v of views) maxD = Math.max(maxD, Math.hypot(v.x - c.x, v.y - c.y));
+    for (const v of views) delays.set(v, (Math.hypot(v.x - c.x, v.y - c.y) / maxD) * 0.35);
+    await clock.anim(
+      dur,
+      (_k, raw) => {
+        for (const v of views) {
+          if (v.destroyed) continue;
+          const d = delays.get(v) ?? 0;
+          const t = Math.max(0, Math.min(1, (raw - d) / (1 - 0.35)));
+          const pop = Math.sin(Math.PI * t);
+          v.setLift(pop * 0.45);
+          v.sprite.rotation = Math.PI * E.inOutCubic(t);
+        }
+      },
+      E.linear,
+      { scaled: false },
+    );
+  }
+
+  /** Undo turnPieces() once the view switched. */
+  resetTurn(): void {
+    for (const v of this.pieces.values()) {
+      if (v.destroyed) continue;
+      v.sprite.rotation = 0;
+      v.setLift(0);
+    }
   }
 
   promote(view: PieceView, type: PieceType): void {

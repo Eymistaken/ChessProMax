@@ -51,6 +51,8 @@ export interface SearchLimits {
 
 export interface SearchOptions extends SearchLimits {
   multiPv?: number;
+  /** UCI options to set before this search (e.g. { 'Skill Level': 5 }); kept until changed. */
+  options?: Record<string, string | number>;
 }
 
 export interface SearchHandle {
@@ -144,6 +146,7 @@ class Job implements SearchHandle {
   readonly fen: string;
   readonly multiPv: number;
   readonly stm: 'w' | 'b';
+  readonly options: Record<string, string | number> | undefined;
   readonly done: Promise<PositionEval>;
   latest: PositionEval | null = null;
   finished = false;
@@ -162,9 +165,10 @@ class Job implements SearchHandle {
   private chess: Chess | null = null;
   private readonly owner: UciEngine;
 
-  constructor(owner: UciEngine, fen: string, multiPv: number, limits: SearchLimits) {
+  constructor(owner: UciEngine, fen: string, multiPv: number, limits: SearchLimits, options?: Record<string, string | number>) {
     this.owner = owner;
     this.fen = fen;
+    this.options = options;
     this.multiPv = Math.max(1, Math.min(8, Math.round(multiPv)));
     this.limits = { ...limits };
     this.stm = fen.split(/\s+/)[1] === 'b' ? 'b' : 'w';
@@ -262,6 +266,7 @@ export class UciEngine {
   private current: Job | null = null;
   private queued: Job | null = null;
   private engineMultiPv = 1;
+  private engineOptions = new Map<string, string>();
   private readonly transport: EngineTransport;
   private readonly opts: Required<UciEngineOptions>;
   private readyResolve!: () => void;
@@ -310,7 +315,7 @@ export class UciEngine {
   }
 
   search(fen: string, opts: SearchOptions = {}): SearchHandle {
-    const job = new Job(this, fen, opts.multiPv ?? this.opts.multiPv, { depth: opts.depth, timeMs: opts.timeMs });
+    const job = new Job(this, fen, opts.multiPv ?? this.opts.multiPv, { depth: opts.depth, timeMs: opts.timeMs }, opts.options);
     if (this.state === 'failed' || this.state === 'disposed') {
       job.finish();
       return job;
@@ -450,6 +455,11 @@ export class UciEngine {
       if (job.multiPv !== this.engineMultiPv) {
         this.transport.send(`setoption name MultiPV value ${job.multiPv}`);
         this.engineMultiPv = job.multiPv;
+      }
+      for (const [name, value] of Object.entries(job.options ?? {})) {
+        if (this.engineOptions.get(name) === String(value)) continue;
+        this.transport.send(`setoption name ${name} value ${value}`);
+        this.engineOptions.set(name, String(value));
       }
       this.transport.send(`position fen ${job.fen}`);
       this.transport.send(`go depth ${ENGINE_DEPTH_CAP} movetime ${ENGINE_TIME_CAP_MS}`);

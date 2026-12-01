@@ -1,6 +1,6 @@
 import type { Color, DramaReport, MoveFacts, MoveVerdict, PieceType } from '../analysis/types.ts';
 import type { AppliedMove, GameResult } from '../core/game.ts';
-import type { BoardView } from '../render/board.ts';
+import type { BoardView, PieceView } from '../render/board.ts';
 import type { Mood } from '../audio/audio.ts';
 import type { Fx, CardText } from './kit.ts';
 import { introCard, pickShot, playShot, ribbons, sacrificeMeme, shotRedDoom, type IntroInfo, type ShotContext } from './shots.ts';
@@ -23,6 +23,11 @@ import {
   introSequence,
   type MoveScene,
 } from './sequences.ts';
+import { eventFor, makeCtx, novelty, pickSignature, playSignature, type EditCtx, type EditEvent } from './edits/index.ts';
+import { playFlourish } from './edits/flourish.ts';
+
+/** Events whose on-board reveal (arrows to the targets, the pinned line) carries chess information. */
+const TACTICAL: ReadonlySet<EditEvent> = new Set(['fork', 'royalFork', 'pin', 'skewer', 'discovered']);
 
 export interface MovePlay {
   facts: MoveFacts;
@@ -76,6 +81,7 @@ export class Director {
   }
 
   newGame(): void {
+    novelty.resetGame();
     const pair = pick(SIDE_SCHEMES);
     this.sides = chance(0.5) ? { w: pair[0], b: pair[1] } : { w: pair[0], b: pair[1] };
     this.levels = [];
@@ -114,14 +120,14 @@ export class Director {
     const f = p.facts;
     const type = (f.promotion ?? f.piece) as PieceType;
     const opp: Color = f.color === 'w' ? 'b' : 'w';
-    const extras = [board.texFor(opp, 'k'), board.texFor(opp, 'q')];
-    if (f.captured) extras.unshift(board.texFor(opp, f.captured as PieceType));
+    const extras = [board.texHi(opp, 'k'), board.texHi(opp, 'q')];
+    if (f.captured) extras.unshift(board.texHi(opp, f.captured as PieceType));
     let kingSq: string | undefined;
     for (const [sq, v] of board.pieces) if (v.type === 'k' && v.color === opp) kingSq = sq;
     return {
       type,
       color: f.color,
-      tex: board.texFor(f.color, type),
+      tex: board.texHi(f.color, type),
       view: scene.view.destroyed ? undefined : scene.view,
       from: f.from,
       to: f.to,
@@ -156,6 +162,21 @@ export class Director {
     return 'hype';
   }
 
+  private editCtx(p: MovePlay, scene: MoveScene, event: EditEvent, tier: number): EditCtx {
+    return makeCtx({
+      fx: this.fx,
+      board: this.board,
+      facts: p.facts,
+      event,
+      tier,
+      hero: scene.view.destroyed ? undefined : scene.view,
+      accent: SCHEMES[scene.scheme][0],
+      eye: this.eyeFor(p.facts),
+      card: p.card,
+      replay: p.replay,
+    });
+  }
+
   private setBusy(b: boolean, heavy = true): void {
     if (this.busy === b) return;
     this.busy = b;
@@ -171,6 +192,18 @@ export class Director {
   clearBadge(): void {
     this.badgeRemover?.();
     this.badgeRemover = null;
+    this.badgeInfo = null;
+  }
+
+  private badgeInfo: { sq: string; cls: MoveVerdict['classification'] } | null = null;
+
+  /** Re-pin the current badge (after the board orientation changed). */
+  refreshBadge(): void {
+    const b = this.badgeInfo;
+    if (!b) return;
+    this.badgeRemover?.();
+    this.badgeRemover = this.fx.badge(b.sq, b.cls);
+    this.badgeInfo = b;
   }
 
   /** A rook offered for less (an exchange sacrifice), judged by static exchange. */
@@ -255,12 +288,26 @@ export class Director {
       const motifs = facts.motifs.map((m) => m.type);
       const rookSac = Director.rookSac(facts);
       const sacrifice = (motifs.includes('sacrifice') || rookSac) && level >= 2;
-      const meme = sacrifice && !p.replay && (facts.piece === 'r' ? chance(0.85) : chance(0.22)) && fx.I > 0.2;
+      const meme = sacrifice && !p.replay && (facts.piece === 'r' ? chance(0.75) : chance(0.18)) && fx.I > 0.2;
+      const event = eventFor(facts);
       if (facts.isMate) {
-        if (chance(0.6) && fx.I > 0.2) await this.redDoomFinale(p, scene);
-        else await checkmateFinale(scene);
+        await this.mateFinale(p, scene);
       } else if (meme) {
         await sacrificeMeme(fx, facts.piece as PieceType, scene.to);
+      } else if (level >= 3 && fx.I > 0.25 && facts.ply - this.lastShotPly >= 2 && chance(this.shotChance(level)) && this.trySignature(p, scene, event)) {
+        this.lastShotPly = facts.ply;
+        if (TACTICAL.has(event)) {
+          const capOn = fx.on.captions;
+          fx.on.captions = false;
+          try {
+            await motifReveal(scene);
+          } finally {
+            fx.on.captions = capOn;
+          }
+          await fx.settle(200);
+        }
+        await playSignature(this.pendingSig!, this.editCtx(p, scene, event, 3));
+        this.pendingSig = null;
       } else if (level >= 3 && fx.I > 0.25 && facts.ply - this.lastShotPly >= 2 && chance(this.shotChance(level))) {
         this.lastShotPly = facts.ply;
         const capOn = fx.on.captions;
@@ -276,6 +323,8 @@ export class Director {
         const ctx = this.shotContext(p, scene, this.cardFor(p, this.shotKeyFor(facts)));
         ctx.eye = this.eyeFor(facts);
         await playShot(fx, kind, ctx);
+      } else if (level >= 2 && fx.I > 0.15 && event !== 'quiet' && !TACTICAL.has(event) && chance(0.5 * (0.5 + 0.5 * fx.F))) {
+        await playFlourish(this.editCtx(p, scene, event, 2));
       } else await motifReveal(scene);
       if (facts.promotion && !view.destroyed && view.type !== facts.promotion) board.promote(view, facts.promotion as PieceType);
       if (!facts.isMate) await fx.settle(level >= 3 ? 420 : 260);
@@ -288,6 +337,55 @@ export class Director {
     }
     this.updateTension(p.drama, facts);
     return level;
+  }
+
+  private pendingSig: ReturnType<typeof pickSignature> = null;
+
+  /**
+   * Decides whether a big moment gets one of the new set pieces (about two
+   * in three when one fits) rather than a classic cutaway shot.
+   */
+  private trySignature(p: MovePlay, scene: MoveScene, event: EditEvent): boolean {
+    if (!chance(0.68)) return false;
+    this.pendingSig = pickSignature(this.editCtx(p, scene, event, 3));
+    return !!this.pendingSig;
+  }
+
+  /** Checkmate: a classic finale or one of the mate set pieces, never the same one twice running. */
+  private async mateFinale(p: MovePlay, scene: MoveScene): Promise<void> {
+    const fx = this.fx;
+    if (fx.I <= 0.2) return checkmateFinale(scene);
+    const kind = novelty.pick('finale-kind', [
+      ['redDoom', 2],
+      ['classic', 1.2],
+      ['signature', 4.5],
+    ] as const);
+    if (kind === 'signature') {
+      const ctx = this.editCtx(p, scene, 'mate', 3);
+      const sig = pickSignature(ctx);
+      if (sig) {
+        fx.audio.music.tapeStop(700);
+        fx.hitStop(160);
+        await playSignature(sig, ctx);
+        const winner = scene.view;
+        if (!winner.destroyed) {
+          const stop = fx.aura(winner, C.gold, 4);
+          setTimeout(stop, 2000);
+        }
+        return;
+      }
+    }
+    if (kind === 'redDoom') await this.redDoomFinale(p, scene);
+    else await checkmateFinale(scene);
+  }
+
+  /** A set piece for an engine verdict moment (brilliant, great, blunder, comeback). */
+  private async verdictSignature(event: EditEvent, facts: MoveFacts, view: PieceView | undefined, accent: number, eye: number, card?: CardText): Promise<boolean> {
+    const ctx = makeCtx({ fx: this.fx, board: this.board, facts: { ...facts, motifs: facts.motifs }, event, tier: 3, hero: view && !view.destroyed ? view : undefined, accent, eye, card });
+    const sig = pickSignature(ctx);
+    if (!sig) return false;
+    await playSignature(sig, ctx);
+    return true;
   }
 
   /** Checkmate as a red-lit 3D shot: the board leans back, the king falls. */
@@ -337,6 +435,7 @@ export class Director {
     if (['brilliant', 'great', 'best', 'blunder', 'mistake', 'inaccuracy', 'miss', 'book', 'excellent'].includes(v.classification)) {
       this.clearBadge();
       this.badgeRemover = fx.badge(facts.to, v.classification);
+      this.badgeInfo = { sq: facts.to, cls: v.classification };
       if (v.classification !== 'book' && v.classification !== 'excellent') fx.sfx('notify', { gain: 0.25, bus: 'ui' });
     }
     const cls = v.classification;
@@ -348,8 +447,12 @@ export class Director {
         void fx.grade('tealorange', 1400, 0.9);
         void fx.focus(fx.center(facts.to), 1.3, 400);
         const story = this.storyProvider?.('comeback', facts);
-        if (story) await fx.storyCard({ ...story, chapter: `CHAPTER ${roman(++this.chapter)}` }, pick(['trailer', 'slam'] as const), { hold: 900, accent: C.gold });
-        else await fx.caption(captionLine('comeback', fx.captionLang), pick(['trailer', 'stack', 'split'] as const), { color: C.bone, accent: C.gold, hold: 600 });
+        const card = story ? { ...story, chapter: `CHAPTER ${roman(++this.chapter)}` } : undefined;
+        const played = fx.I > 0.25 && chance(0.55) && view && !view.destroyed ? await this.verdictSignature('comeback', facts, view, C.gold, 0xffd36b, card) : false;
+        if (!played) {
+          if (card) await fx.storyCard(card, pick(['trailer', 'slam'] as const), { hold: 900, accent: C.gold });
+          else await fx.caption(captionLine('comeback', fx.captionLang), pick(['trailer', 'stack', 'split'] as const), { color: C.bone, accent: C.gold, hold: 600 });
+        }
         await fx.settle(320);
       } finally {
         clock.timeScale = 1;
@@ -373,6 +476,10 @@ export class Director {
         scheme: this.sides[facts.color],
         level: 4,
       });
+      if (cls === 'blunder' && fx.I > 0.25 && F >= 0.35 && chance(0.4)) {
+        await fx.settle(200);
+        await this.verdictSignature('blunder', facts, view, C.red, 0xff3b3b);
+      }
       if ((cls === 'brilliant' || (cls === 'great' && chance(0.4))) && fx.I > 0.25 && view && !view.destroyed) {
         await fx.settle(240);
         const type = (facts.promotion ?? facts.piece) as PieceType;
@@ -386,15 +493,21 @@ export class Director {
               line: `${facts.san} · ${cls === 'brilliant' ? 'BRILLIANT' : 'GREAT MOVE'}`,
             };
         const opp: Color = facts.color === 'w' ? 'b' : 'w';
+        const accent = cls === 'brilliant' ? 0x1fc7b6 : 0x5c8bb0;
+        const eye = cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff;
+        if (chance(0.62) && (await this.verdictSignature(cls === 'brilliant' ? 'brilliant' : 'great', facts, view, accent, eye, story ? card : undefined))) {
+          await fx.settle(360);
+          return;
+        }
         await playShot(fx, kind, {
           type,
           color: facts.color,
-          tex: this.board.texFor(facts.color, type),
+          tex: this.board.texHi(facts.color, type),
           view,
           from: facts.from,
           to: facts.to,
           focusSq: facts.to,
-          extras: [this.board.texFor(opp, 'k'), this.board.texFor(opp, 'q')],
+          extras: [this.board.texHi(opp, 'k'), this.board.texHi(opp, 'q')],
           card,
           accent: cls === 'brilliant' ? 0x1fc7b6 : 0x5c8bb0,
           eye: cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff,

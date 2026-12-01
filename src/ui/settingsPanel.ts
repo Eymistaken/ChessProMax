@@ -110,6 +110,10 @@ export function openSettings(onClose?: () => void): void {
       section(
         t('sGame'),
         segmented<Settings['verdicts']>(t('sVerdicts'), [['live', t('sVerdictLive')], ['end', t('sVerdictEnd')], ['off', t('sVerdictOff')]], () => s().verdicts, (v) => settings.update({ verdicts: v })),
+        segmented<Settings['faceToFace']>(t('sFaceToFace'), [['auto', t('sAuto')], ['on', t('sOn')], ['off', t('sOff')]], () => s().faceToFace, (v) => settings.update({ faceToFace: v })),
+        h('p', { class: 'set-note' }, t('sFaceToFaceDesc')),
+        segmented<Settings['judge']>(t('sJudge'), [['light', t('sJudgeLight')], ['balanced', t('sJudgeBalanced')], ['strong', t('sJudgeStrong')], ['deep', t('sJudgeDeep')]], () => s().judge, (v) => settings.update({ judge: v })),
+        h('p', { class: 'set-note' }, t('sJudgeDesc')),
         toggle(t('sEvalBar'), () => s().showEvalBar, (v) => settings.update({ showEvalBar: v })),
         toggle(t('sPauseClock'), () => s().pauseClockDuringFx, (v) => settings.update({ pauseClockDuringFx: v })),
         toggle(t('sAutoQueen'), () => s().autoQueen, (v) => settings.update({ autoQueen: v })),

@@ -1,0 +1,325 @@
+/**
+ * Stagecraft shared by the edit set pieces: procedural textures (moon,
+ * clouds, flowers), lightning, sliced sprites, board snapshots, beat timing.
+ */
+import { Container, Graphics, RenderTexture, Sprite, Texture } from 'pixi.js';
+import type { Fx, Pt } from '../kit.ts';
+import { clock, E, rand } from '../tween.ts';
+import { radialTexture } from '../../render/textures.ts';
+
+export { cutRoot, fullRect, heroSprite, cut, jitter, cardPos, showCard, pieceSetOf } from '../shots.ts';
+
+const texCache = new Map<string, Texture>();
+
+function canvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture {
+  const hit = texCache.get(key);
+  if (hit && !hit.destroyed) return hit;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  draw(ctx);
+  const t = Texture.from(c);
+  texCache.set(key, t);
+  return t;
+}
+
+/** Seeded random for stable procedural art. */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** A full moon: limb darkening, maria and craters. */
+export function moonTexture(size = 512, tint = '#dfe6f2'): Texture {
+  return canvasTex(`moon-${size}-${tint}`, size, size, (ctx) => {
+    const r = size / 2;
+    const R = rng(7);
+    const g = ctx.createRadialGradient(r * 0.85, r * 0.8, r * 0.1, r, r, r);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.6, tint);
+    g.addColorStop(1, '#8e98ab');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(r, r, r * 0.98, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(r, r, r * 0.98, 0, Math.PI * 2);
+    ctx.clip();
+    // Maria: big soft dark patches.
+    for (let i = 0; i < 9; i++) {
+      const x = r + (R() - 0.5) * r * 1.2;
+      const y = r + (R() - 0.5) * r * 1.2;
+      const rr = r * (0.12 + R() * 0.28);
+      const m = ctx.createRadialGradient(x, y, 0, x, y, rr);
+      m.addColorStop(0, 'rgba(80,90,110,0.35)');
+      m.addColorStop(1, 'rgba(80,90,110,0)');
+      ctx.fillStyle = m;
+      ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+    }
+    // Craters.
+    for (let i = 0; i < 46; i++) {
+      const x = R() * size;
+      const y = R() * size;
+      const rr = r * (0.01 + R() * 0.05);
+      ctx.fillStyle = 'rgba(70,78,96,0.28)';
+      ctx.beginPath();
+      ctx.arc(x, y, rr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = Math.max(1, rr * 0.25);
+      ctx.beginPath();
+      ctx.arc(x - rr * 0.15, y - rr * 0.15, rr, Math.PI * 0.9, Math.PI * 1.7);
+      ctx.stroke();
+    }
+    // Limb darkening.
+    const l = ctx.createRadialGradient(r, r, r * 0.55, r, r, r);
+    l.addColorStop(0, 'rgba(0,0,0,0)');
+    l.addColorStop(1, 'rgba(10,14,30,0.55)');
+    ctx.fillStyle = l;
+    ctx.fillRect(0, 0, size, size);
+    ctx.restore();
+  });
+}
+
+/** Soft cloud puff (white, alpha). */
+export function cloudTexture(size = 256, seed = 3): Texture {
+  return canvasTex(`cloud-${size}-${seed}`, size, size / 2, (ctx) => {
+    const R = rng(seed);
+    for (let i = 0; i < 22; i++) {
+      const x = size * (0.15 + R() * 0.7);
+      const y = (size / 2) * (0.35 + R() * 0.4);
+      const rr = size * (0.06 + R() * 0.12);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rr);
+      g.addColorStop(0, 'rgba(255,255,255,0.35)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+    }
+  });
+}
+
+/** A cosmos flower seen from the front: eight petals with veins, a golden heart. */
+export function flowerTexture(size = 512, petal = '#ff2f8e', deep = '#7a0a3e', heart = '#ffe03a'): Texture {
+  return canvasTex(`flower-${size}-${petal}-${deep}-${heart}`, size, size, (ctx) => {
+    const c = size / 2;
+    const R = rng(11);
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + (R() - 0.5) * 0.15;
+      ctx.save();
+      ctx.translate(c, c);
+      ctx.rotate(a);
+      const len = c * (0.86 + R() * 0.1);
+      const wid = c * 0.36;
+      const g = ctx.createLinearGradient(0, 0, len, 0);
+      g.addColorStop(0, deep);
+      g.addColorStop(0.35, petal);
+      g.addColorStop(1, petal);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(c * 0.08, 0);
+      ctx.bezierCurveTo(len * 0.3, -wid, len * 0.85, -wid * 0.9, len, -wid * 0.25);
+      ctx.lineTo(len * 0.96, 0);
+      ctx.lineTo(len, wid * 0.25);
+      ctx.bezierCurveTo(len * 0.85, wid * 0.9, len * 0.3, wid, c * 0.08, 0);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,220,240,0.18)';
+      ctx.lineWidth = Math.max(1, size / 260);
+      for (let v = -2; v <= 2; v++) {
+        ctx.beginPath();
+        ctx.moveTo(c * 0.12, 0);
+        ctx.quadraticCurveTo(len * 0.5, v * wid * 0.25, len * 0.92, v * wid * 0.12);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    const h = ctx.createRadialGradient(c, c, 0, c, c, c * 0.24);
+    h.addColorStop(0, '#fff7b0');
+    h.addColorStop(0.6, heart);
+    h.addColorStop(1, '#b07a00');
+    ctx.fillStyle = h;
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 70; i++) {
+      const a = R() * Math.PI * 2;
+      const d = Math.sqrt(R()) * c * 0.2;
+      ctx.fillStyle = R() < 0.5 ? '#ffd000' : '#fff3a0';
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, size / 170, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+/** A single loose petal. */
+export function petalTexture(color = '#ff4fa0'): Texture {
+  return canvasTex(`petal-${color}`, 64, 32, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 64, 0);
+    g.addColorStop(0, 'rgba(120,10,60,1)');
+    g.addColorStop(0.4, color);
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(2, 16);
+    ctx.bezierCurveTo(20, 0, 50, 2, 62, 12);
+    ctx.lineTo(62, 20);
+    ctx.bezierCurveTo(50, 30, 20, 32, 2, 16);
+    ctx.fill();
+  });
+}
+
+/** Draws a jagged lightning bolt from a to b into g (with optional branches). */
+export function lightningPath(g: Graphics, a: Pt, b: Pt, color: number, width: number, jag = 0.18, branches = 2): void {
+  const pts: Pt[] = [a];
+  const n = 9;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const off = (Math.random() - 0.5) * len * jag;
+    pts.push({ x: a.x + dx * t + nx * off, y: a.y + dy * t + ny * off });
+  }
+  pts.push(b);
+  const stroke = (p: Pt[], w: number, alpha: number) => {
+    g.moveTo(p[0].x, p[0].y);
+    for (const q of p.slice(1)) g.lineTo(q.x, q.y);
+    g.stroke({ color, width: w, alpha, cap: 'round', join: 'round' });
+  };
+  stroke(pts, width * 3.2, 0.25);
+  stroke(pts, width, 1);
+  for (let k = 0; k < branches; k++) {
+    const i = 2 + Math.floor(Math.random() * (n - 4));
+    const s = pts[i];
+    const ang = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.6;
+    const bl = len * rand(0.12, 0.28);
+    stroke([s, { x: s.x + Math.cos(ang) * bl * 0.5 + (Math.random() - 0.5) * 10, y: s.y + Math.sin(ang) * bl * 0.5 }, { x: s.x + Math.cos(ang) * bl, y: s.y + Math.sin(ang) * bl }], width * 0.6, 0.8);
+  }
+}
+
+/** Electric arcs crawling around a rectangle (a piece's silhouette box). */
+export function arcAround(g: Graphics, cx: number, cy: number, rx: number, ry: number, color: number, width: number): void {
+  const a0 = Math.random() * Math.PI * 2;
+  const a1 = a0 + rand(0.6, 1.4);
+  const p = (a: number, j: number): Pt => ({ x: cx + Math.cos(a) * rx * (1 + j), y: cy + Math.sin(a) * ry * (1 + j) });
+  const steps = 7;
+  const pts: Pt[] = [];
+  for (let i = 0; i <= steps; i++) pts.push(p(a0 + ((a1 - a0) * i) / steps, (Math.random() - 0.5) * 0.18));
+  g.moveTo(pts[0].x, pts[0].y);
+  for (const q of pts.slice(1)) g.lineTo(q.x, q.y);
+  g.stroke({ color, width, alpha: 0.95, cap: 'round', join: 'round' });
+}
+
+/**
+ * Two halves of a sprite split along a line through its center at `angle`.
+ * Returns a container holding both (each masked) and the halves to animate.
+ */
+export function sliceSprite(tex: Texture, height: number, angle: number): { root: Container; a: Container; b: Container } {
+  const root = new Container();
+  const mk = (side: 1 | -1) => {
+    const holder = new Container();
+    const s = new Sprite(tex);
+    s.anchor.set(0.5);
+    s.scale.set(height / tex.height);
+    const m = new Graphics();
+    const R = height * 2;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    // Half-plane on one side of the cut line.
+    const nx = -sa * side;
+    const ny = ca * side;
+    m.poly([-ca * R, -sa * R, ca * R, sa * R, ca * R + nx * R, sa * R + ny * R, -ca * R + nx * R, -sa * R + ny * R]).fill(0xffffff);
+    holder.addChild(s, m);
+    s.mask = m;
+    root.addChild(holder);
+    return holder;
+  };
+  return { root, a: mk(1), b: mk(-1) };
+}
+
+/** Snapshot of the board world as the camera sees it right now. */
+export function grabWorld(fx: Fx): Sprite {
+  const L = fx.stage.layout;
+  const r = fx.stage.app.renderer;
+  const rt = RenderTexture.create({ width: L.w, height: L.h, resolution: Math.min(r.resolution, 1.5) });
+  r.render({ container: fx.stage.world, target: rt, clear: true, clearColor: [0, 0, 0, 0] });
+  const s = new Sprite(rt);
+  (s as any)._rt = rt;
+  return s;
+}
+
+export function destroyGrab(s: Sprite): void {
+  const rt = (s as any)._rt as RenderTexture | undefined;
+  if (!s.destroyed) s.destroy();
+  rt?.destroy(true);
+}
+
+/** A soft round light sprite. */
+export function glowSprite(color: number, size: number, alpha = 1, falloff = 2): Sprite {
+  const s = new Sprite(radialTexture(128, 0, falloff));
+  s.anchor.set(0.5);
+  s.blendMode = 'add';
+  s.tint = color;
+  s.alpha = alpha;
+  s.width = s.height = size;
+  return s;
+}
+
+/** Fire `fn(i)` on `n` beats of `bpm`, starting now; resolves after the last. */
+export async function onBeats(n: number, bpm: number, fn: (i: number) => void): Promise<void> {
+  const period = 60000 / bpm;
+  for (let i = 0; i < n; i++) {
+    fn(i);
+    await clock.wait(period);
+  }
+}
+
+/** Tween a value on the fx clock. */
+export function tweenVal(dur: number, fn: (k: number, raw: number) => void, ease = E.outCubic): Promise<void> {
+  return clock.anim(dur, fn, ease);
+}
+
+/** Squares on the straight path between two squares (exclusive of both), for line pieces. */
+export function lineBetween(a: string, b: string): string[] {
+  const f0 = a.charCodeAt(0) - 97;
+  const r0 = a.charCodeAt(1) - 49;
+  const f1 = b.charCodeAt(0) - 97;
+  const r1 = b.charCodeAt(1) - 49;
+  const df = Math.sign(f1 - f0);
+  const dr = Math.sign(r1 - r0);
+  const straight = f0 === f1 || r0 === r1 || Math.abs(f1 - f0) === Math.abs(r1 - r0);
+  if (!straight) return [];
+  const out: string[] = [];
+  let f = f0 + df;
+  let r = r0 + dr;
+  while (f !== f1 || r !== r1) {
+    out.push(String.fromCharCode(97 + f) + String(r + 1));
+    f += df;
+    r += dr;
+    if (out.length > 8) break;
+  }
+  return out;
+}
+
+/** Squares around a king square (on the board). */
+export function kingRing(sq: string): string[] {
+  const f0 = sq.charCodeAt(0) - 97;
+  const r0 = sq.charCodeAt(1) - 49;
+  const out: string[] = [];
+  for (let df = -1; df <= 1; df++)
+    for (let dr = -1; dr <= 1; dr++) {
+      if (!df && !dr) continue;
+      const f = f0 + df;
+      const r = r0 + dr;
+      if (f >= 0 && f < 8 && r >= 0 && r < 8) out.push(String.fromCharCode(97 + f) + String(r + 1));
+    }
+  return out;
+}

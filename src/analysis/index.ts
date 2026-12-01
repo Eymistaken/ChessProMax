@@ -66,6 +66,29 @@ export interface AnalyzerOptions {
   openings?: OpeningBookData | string | false;
 }
 
+/** Search budget of the move judge (the engine behind verdicts, drama and captions). */
+export interface JudgeStrength {
+  verdictTimeMs: number;
+  verdictDepth: number;
+  minVerdictDepth: number;
+  watchDepth: number;
+  watchTimeMs: number;
+}
+
+export type JudgeLevel = 'light' | 'balanced' | 'strong' | 'deep';
+
+/**
+ * From a quick read that keeps phones cool to a deep search that catches
+ * subtle brilliancies. Even "deep" stays far below a full analysis: the judge
+ * only has to tell how dramatic a move is.
+ */
+export const JUDGE_LEVELS: Record<JudgeLevel, JudgeStrength> = {
+  light: { verdictTimeMs: 450, verdictDepth: 12, minVerdictDepth: 9, watchDepth: 14, watchTimeMs: 3000 },
+  balanced: { verdictTimeMs: 900, verdictDepth: 16, minVerdictDepth: 12, watchDepth: 18, watchTimeMs: 6000 },
+  strong: { verdictTimeMs: 1500, verdictDepth: 19, minVerdictDepth: 14, watchDepth: 21, watchTimeMs: 9000 },
+  deep: { verdictTimeMs: 2400, verdictDepth: 22, minVerdictDepth: 16, watchDepth: 24, watchTimeMs: 12000 },
+};
+
 /** Display label for a classification. */
 export function classificationLabel(c: Classification): string {
   switch (c) {
@@ -225,10 +248,10 @@ class AnalyzerImpl implements Analyzer {
   readonly ready: Promise<void>;
   private engine: UciEngine | null = null;
   private readonly multiPv: number;
-  private readonly watchDepth: number;
-  private readonly watchTimeMs: number;
-  private readonly verdictDepth: number;
-  private readonly minVerdictDepth: number;
+  private watchDepth: number;
+  private watchTimeMs: number;
+  private verdictDepth: number;
+  private minVerdictDepth: number;
   private evals = new LruMap<string, PositionEval>(400);
   private factsMemo = new LruMap<string, MoveFacts>(256);
   private verdictMemo = new LruMap<string, MoveVerdict>(256);
@@ -269,6 +292,13 @@ class AnalyzerImpl implements Analyzer {
 
   get failed(): boolean {
     return !this.engine || this.engine.failed;
+  }
+
+  setStrength(o: JudgeStrength): void {
+    this.watchDepth = o.watchDepth;
+    this.watchTimeMs = o.watchTimeMs;
+    this.verdictDepth = o.verdictDepth;
+    this.minVerdictDepth = o.minVerdictDepth;
   }
 
   // --- Rules-only API ------------------------------------------------------

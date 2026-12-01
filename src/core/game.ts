@@ -78,8 +78,12 @@ export interface PlyRecord {
   card?: { title: string; line?: string; sub?: string };
 }
 
+/** Who plays the other side: a second person on this device, or Stockfish. */
+export type OpponentSpec = { kind: 'human' } | { kind: 'ai'; level: number; color: Color };
+
 export interface SavedGame {
   v: 1;
+  opponent?: OpponentSpec;
   id: string;
   createdAt: number;
   updatedAt: number;
@@ -166,6 +170,7 @@ export class Game {
   plies: PlyRecord[] = [];
   clocks = { w: 0, b: 0 };
   result: GameResult | null = null;
+  opponent: OpponentSpec = { kind: 'human' };
 
   /** performance.now() when the running clock last started counting. */
   private runningSince: number | null = null;
@@ -174,8 +179,9 @@ export class Game {
   private paused = true;
   private listeners = new Map<GameEvent, Set<() => void>>();
 
-  constructor(opts: { tc: TimeControl | null; names?: { w: string; b: string }; startFen?: string; id?: string }) {
+  constructor(opts: { tc: TimeControl | null; names?: { w: string; b: string }; startFen?: string; id?: string; opponent?: OpponentSpec }) {
     this.startFen = opts.startFen ?? START_FEN;
+    if (opts.opponent) this.opponent = opts.opponent;
     this.chess = new Chess(this.startFen);
     this.tc = opts.tc;
     this.names = opts.names ?? { w: '', b: '' };
@@ -205,6 +211,11 @@ export class Game {
 
   get isOver(): boolean {
     return this.result !== null;
+  }
+
+  /** The computer's color, or null in a two-player game. */
+  get aiColor(): Color | null {
+    return this.opponent.kind === 'ai' ? this.opponent.color : null;
   }
 
   get isTimed(): boolean {
@@ -447,11 +458,12 @@ export class Game {
       plies: this.plies,
       clocks: this.tc ? { w: this.timeLeft('w', now), b: this.timeLeft('b', now) } : { w: 0, b: 0 },
       result: this.result,
+      opponent: this.opponent,
     };
   }
 
   static restore(saved: SavedGame): Game {
-    const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id });
+    const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id, opponent: saved.opponent });
     g.createdAt = saved.createdAt;
     for (const p of saved.plies) {
       try {

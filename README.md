@@ -1,6 +1,6 @@
 # ChessProMax
 
-**Sinematik iki kişilik satranç.** Aynı ekranda (dokunmatik akıllı tahta, dizüstü, masaüstü) iki kişi klasik satranç oynar; her hamle bir *chess edit* gibi oynatılır: kamera dalışları, ağır çekim, ışık huzmeleri, şok dalgaları, glitch, dev yazılar, bas düşüşleri ve müzik. Arkada çalışan hafif bir Stockfish modeli her hamlenin ne kadar ciddi olduğunu ölçer; efektlerin dozu buna göre ayarlanır.
+**Sinematik satranç.** Aynı ekranda (dokunmatik akıllı tahta, telefon, tablet, dizüstü, masaüstü) iki kişi karşılıklı ya da Stockfish'e karşı klasik satranç oynanır; her hamle bir *chess edit* gibi oynatılır: kamera dalışları, ağır çekim, ışık huzmeleri, şok dalgaları, glitch, dev yazılar, bas düşüşleri ve müzik. Arkada çalışan hafif bir Stockfish modeli her hamlenin ne kadar ciddi olduğunu ölçer; efektlerin dozu buna göre ayarlanır.
 
 ![Ana menü](docs/screenshots/menu.jpg)
 
@@ -35,16 +35,19 @@ chmod +x ChessProMax-*-x86_64.AppImage
 
 - **Satrancın tüm kuralları:** rok, geçerken alma, terfi (seçici ile), şah mat, pat, üç kez tekrar, 50 hamle, yetersiz taş; süre bitince rakibin mat edecek taşı yoksa berabere.
 - **Süreli ve süresiz modlar:** 1+0, 2+1, 3+0, 3+2, 5+0, 5+3, 10+0, 10+5, 15+10, 30+0, 30+20, özel süre ve süresiz. Fischer artışı, düşük süre uyarısı (kalp atışı, kırmızı titreşim).
-- **Üst üste tahta, dönmeyen yön:** beyaz altta, siyah üstte; iki oyuncu yan yana aynı ekrana bakar.
+- **Bilgisayara karşı:** cihazın içinde çalışan Stockfish 19, lichess'teki gibi 8 seviye (yaklaşık 800'den 2700'e). Beyaz, siyah ya da rastgele renk; siyahla oynarken tahta sana göre döner. Geri alma senin önceki hamlene döner, beraberlik teklifini Stockfish konuma bakarak kabul eder ya da reddeder.
+- **Yüz yüze oyun:** telefon ya da tablet iki oyuncunun arasında masada dururken taşlar, yazılar, sinematik çekimler ve 3B tahta çekimleri sırası gelen oyuncuya döner. Dönüş, hamlenin bütün animasyonları ve değerlendirmesi bittikten sonra olur; bu sırada saat işlemez. Siyahın saat şeridi her zaman siyaha dönüktür. Android'de kendiliğinden açıktır, diğer cihazlarda Ayarlar'dan açılır. Yan yana oturulan akıllı tahtada kapalı kalır.
 - **Dokunmatik:** dokun-dokun ya da sürükle-bırak; parmak altında taş biraz yukarı kalkar.
-- **Hamle yargıcı (Stockfish 19 lite, WASM):** kitap, muhteşem (!!), harika (!), en iyi, mükemmel, iyi, kusurlu (?!), hata (?), büyük hata (??), kaçırılan, zorunlu. Yanlış "muhteşem" ya da yanlış "büyük hata" vermemek için tutucu eşikler kullanılır.
+- **Hamle yargıcı (Stockfish 19 lite, WASM), ayarlanabilir güç:** Hafif, Dengeli, Güçlü ve Derin arasından seçilir; efektleri ve cümleleri seçen motorun ne kadar düşüneceğini belirler. kitap, muhteşem (!!), harika (!), en iyi, mükemmel, iyi, kusurlu (?!), hata (?), büyük hata (??), kaçırılan, zorunlu. Yanlış "muhteşem" ya da yanlış "büyük hata" vermemek için tutucu eşikler kullanılır.
 - **Motif tespiti:** çatal, kraliyet ve aile çatalı, açmaz, şiş, açarak saldırı, açarak ve çifte şah, fedalar, boğma ve son sıra matı, terfi ve alt terfi, geçer piyon, kral yürüyüşü, ilk kan...
 - **Efekt yönetmeni:** her hamleye 0–100 arası bir "drama" puanı verir. Sessiz hamleler temiz kalır, büyük anlar patlar. Her sahne kamera hareketi, renk derecelendirmesi, yazı stili, parçacık türü, ses ve taşın yok oluş biçimi (parçalanma, toz olma, yanma, fırlatma, kesilme...) havuzlarından rastgele kurulur; aynı motif nadiren iki kez aynı görünür.
 - **Sinematik ara çekimler:** Büyük anlarda oyun tahtadan kopar: karanlıkta kenar ışığıyla dev taş yakın çekimi, yıldızlı uzayda gözleri parlayan at, kan kırmızısı ay önünde siyah siluet, beyaz manga sayfasında hız çizgileri ve taşın hareket sembolü (vezir için 8 yönlü kaos yıldızı), mor ışık huzmeleri altında neon sembol.
 - **Eğik 3B tahta:** Tahta perspektifle geriye yatar: kırmızı ışıkta devrilen şah, sisli noir, siyah-beyaz tahtada camgöbeği neon hamle yolu, mor aura, mürekkep poster görünümü.
 - **Her taşın bir hikâyesi var:** Taşlar oyun boyunca biyografi tutar (nereden geldi, kaç hamle yaptı, kimleri aldı, ne kadar bekledi). Büyük anlarda "CHAPTER IV" kartları bu hikâyeyi anlatır; intikam, ilk kan, son direniş, uyanış gibi anlar tanınır. Bir taşın ilk büyük anında oyun durur ve dövüş oyunu tarzında tanıtılır: "THE KNIGHT — THE DARK RIDER". Her taşın kendi personası, sembolü ve iniş imzası vardır.
+- **İmza sahneler ve "flourish"ler:** 30 imza sahne: kırmızıya kesen ve şahı gördüğü çizgi boyunca içinden geçip ikiye bölen kale, sevdiği vezir için tahtayı aşan at, dolunay önünde gözleri yanan siluet, açan çiçeğin içinden çıkan taş, mor şimşek aurası, tahtanın etrafında dönen 3B kamera, kırmızı LED alarm tahtası, ekranı kırıp uzaya çıkan at, gün doğumunda düşen şah, kalp monitörü, VHS geri sarma, taç giyme ve daha fazlası. Orta büyüklükteki anlar kamera, ışık, renk, geçiş, kelime, yazı stili ve ses kitinden kurulan bir saniyelik "flourish"lerle oynanır (bir buçuk milyonu aşkın kombinasyon). Aynı efekt art arda gelmez: son oynananlar yasaklanır, eskiler yavaşça geri döner ve imza sahneler maçlar arasında da hatırlanır.
+- **Gözler ve ışık:** Her taşın, taş setine göre ölçülmüş "gözleri" vardır (atın gözü, şahın taç lobları, kalenin pencereleri...). Gözler yandığında ışık gözlerden taşın yüzeyine düşer; parlayan kare de bir lamba gibi tahtaya yayılır ve taşı alttan aydınlatır.
 - **Edit klasikleri:** kale fedasında "he.. SACRIFICED. THE ROOOOK!!!!!", siyaha kesip tek kelime ("BUT..."), patlamadan önce nefes tutma, üç sert zoom, el çizimi analiz okları ve daireleri, şaha kilitlenen nişangâh, "CHECKMATE" uyarı şeritleri, kelime kelime altyazılar, sarsılan değerlendirme çubuğu. Sinematik yazılar İngilizcedir.
-- **Sesler ve müzik:** 159 CC0 ses efekti ve Kevin MacLeod'un 10 parçası (CC BY 4.0). Müzik maçın gerilimine göre sakin, gergin, yoğun ve epik arasında geçiş yapar. Büyük hatalarda plak durması, büyük anlarda bas düşüşü duyulur.
+- **Sesler ve müzik:** 159 CC0 ses efekti, imza sahneler için WebAudio ile üretilen 20 yeni ses (kılıç kesiği, kından çekilen bıçak, alt bas düşüşü, phonk inek zili, örs, lazer, EKG, VHS geri sarma, çan...) ve Kevin MacLeod'un 10 parçası (CC BY 4.0). Müzik maçın gerilimine göre sakin, gergin, yoğun ve epik arasında geçiş yapar. Büyük hatalarda plak durması, büyük anlarda bas düşüşü duyulur.
 - **Maç sonu:** isabet yüzdeleri, sınıflandırma sayıları, değerlendirme grafiği, en dramatik anlardan otomatik **highlight** filmi, rövanş, PGN kopyalama.
 - **Ayarlar:** efekt modu (Sade / Sinematik / Edit modu / Özel), yoğunluk ve sıklık kaydırıcıları, her efekt türü için ayrı anahtar, ışığa duyarlı mod, ses seviyeleri, 7 tahta teması, 8 taş seti, Türkçe/İngilizce arayüz ve sinematik yazı dili, grafik kalitesi (otomatik kalite, akıllı tahtalarda FPS düşerse kendini kısar).
 - **Menü arkasında:** Morphy'nin Opera Maçı, Ölümsüz Oyun, Evergreen gibi klasik maçlar efektlerle kendi kendine oynar.
@@ -77,7 +80,9 @@ npm run dist         # Debian 12 konteynerinde AppImage -> release/
 | Kurallar, saat, kayıt | `src/core/` (chess.js, atomik dosya kaydı Tauri tarafında) |
 | Analiz | `src/analysis/` (Stockfish worker, motifler, SEE, sınıflandırma, drama puanı, açılış kitabı) |
 | Çizim | `src/render/` (PixiJS 8, WebGL; sahne, kamera, tahta, dokunmatik giriş) |
-| Efektler | `src/fx/` (araç takımı, 22 post-process filtresi, parçacıklar, sekanslar, yönetmen, altyazı bankası) |
+| Efektler | `src/fx/` (araç takımı, 22 post-process filtresi, parçacıklar, sekanslar, yönetmen, altyazı bankası, göz ve ışık sistemi) |
+| Edit kütüphanesi | `src/fx/edits/` (imza sahneler, flourish parçaları, tekrar önleyici) |
+| Rakip | `src/analysis/bot.ts` (8 seviyeli Stockfish, ayrı worker) |
 | Ses | `src/audio/` (WebAudio, iki desteli müzik çalar, sentez yedekleri) |
 | Arayüz | `src/ui/` (menü, HUD, ayarlar, maç özeti) |
 | Masaüstü kabuğu | `src-tauri/` (Tauri 2, WebKitGTK ayarları) |
@@ -95,9 +100,11 @@ npm run dist         # Debian 12 konteynerinde AppImage -> release/
 
 ## English
 
-**ChessProMax** is cinematic two-player chess for one shared screen (touch smart boards included). Every move plays out like a chess edit: camera punch-ins, slow motion, light rays, shockwaves, glitch, huge captions, bass drops and adaptive music. A lightweight Stockfish 19 (WASM) judge rates each move (book, brilliant, great, best, ... blunder) and detects tactics such as forks, pins, skewers, sacrifices and discovered checks; an effects director turns that into a 0–100 drama score and builds each scene from randomized pools of camera moves, color grades, typography, particles, sounds and capture styles.
+**ChessProMax** is cinematic chess for one shared screen (touch smart boards, phones and tablets included), for two players or against Stockfish. Every move plays out like a chess edit: camera punch-ins, slow motion, light rays, shockwaves, glitch, huge captions, bass drops and adaptive music. A lightweight Stockfish 19 (WASM) judge rates each move (book, brilliant, great, best, ... blunder) and detects tactics such as forks, pins, skewers, sacrifices and discovered checks; an effects director turns that into a 0–100 drama score and builds each scene from randomized pools of camera moves, color grades, typography, particles, sounds and capture styles.
 
 On big moments the game cuts away from the board to full-screen cinematic shots (rim-lit close-ups in darkness, a knight with glowing eyes in a starfield, a silhouette against a blood-red moon, manga speed-line panels with the piece's movement sigil, neon sigils), or leans the whole board back in 3D (a red-lit board with the king toppling, foggy noir, a neon move path). Every piece keeps a biography through the game and gets its own persona, chapter cards, a fighting-game style intro on its first big moment and a signature landing. Cinematic text is in English.
+
+A local Stockfish 19 opponent offers eight levels, from about 800 to 2700. In face-to-face play on a phone or tablet lying between two players, the pieces, captions and cinematics turn to the player to move once the previous move has finished playing out, and the clock waits meanwhile. Thirty signature set pieces (among them a rook that turns red, sees the king and cuts straight through it) and composable one-second flourishes keep the edits varied, and a freshness memory makes sure the same effect never plays twice in a row. Pieces have glowing eyes whose light falls onto their bodies, and highlighted squares light the pieces from below.
 
 Full chess rules, timed and untimed modes, resume after quitting, game review with accuracy and an automatic highlight reel, adjustable effect intensity and frequency, a photosensitive mode, and a Turkish or English interface.
 

@@ -4,6 +4,9 @@ export type Lang = 'tr' | 'en';
 export type FxPreset = 'clean' | 'cinematic' | 'chaos' | 'custom';
 export type Quality = 'auto' | 'low' | 'medium' | 'high';
 export type VerdictMode = 'live' | 'end' | 'off';
+export type FaceToFace = 'auto' | 'on' | 'off';
+export type JudgeLevel = 'light' | 'balanced' | 'strong' | 'deep';
+export type Opponent = 'human' | 'ai';
 
 export interface FxToggles {
   camera: boolean;
@@ -48,6 +51,19 @@ export interface Settings {
   lastTimeControl: string;
   /** Remembered window state (restored at launch). */
   fullscreen: boolean;
+  /**
+   * Two players across a table on one device: the pieces, captions and
+   * cinematics turn to face whoever is to move. 'auto' = on for Android.
+   */
+  faceToFace: FaceToFace;
+  /** Search budget of the move judge that drives effects and captions. */
+  judge: JudgeLevel;
+  /** Last opponent picked in the new-game composer. */
+  opponent: Opponent;
+  /** Stockfish level 1-8 when playing the computer. */
+  aiLevel: number;
+  /** The human's color against the computer. */
+  aiSide: 'w' | 'b' | 'random';
 }
 
 export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
@@ -125,6 +141,11 @@ export function defaultSettings(): Settings {
     names: { w: '', b: '' },
     lastTimeControl: '5+3',
     fullscreen: false,
+    faceToFace: 'auto',
+    judge: 'balanced',
+    opponent: 'human',
+    aiLevel: 3,
+    aiSide: 'w',
   };
 }
 

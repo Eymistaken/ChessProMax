@@ -320,6 +320,95 @@ void main(){
   );
 }
 
+/**
+ * Point light that falls ON a piece: a colored lamp hovering in front of the
+ * sprite (usually at its glowing eyes). A height field is guessed from the
+ * blurred alpha (the silhouette swells toward its middle) plus the drawn
+ * shading lines (luma as a bump), which gives every flat piece a believable
+ * curved surface: parts that face the lamp catch colored light and a small
+ * specular sheen, the rest falls off into the ambient level. Black pieces
+ * still pick up a colored wash so the light reads on them too.
+ *
+ * uLight is in global (render target) pixels, uRadius/uHeight in pixels.
+ */
+export function pieceLightFilter(): Filter {
+  return makeFilter(
+    'piece-light',
+    `
+uniform vec2 uLight;
+uniform vec2 uLight2;
+uniform float uTwo;
+uniform vec3 uColor;
+uniform float uIntensity;
+uniform float uRadius;
+uniform float uHeight;
+uniform float uBevel;
+uniform float uAmbient;
+uniform float uSpec;
+float h(vec2 uv, vec2 px) {
+  // Blurred alpha: a dome that is high inside the silhouette and low at its edges.
+  float a = texture(uTexture, uv).a * 0.28;
+  a += texture(uTexture, uv + vec2(uBevel, 0.0) * px).a * 0.09;
+  a += texture(uTexture, uv - vec2(uBevel, 0.0) * px).a * 0.09;
+  a += texture(uTexture, uv + vec2(0.0, uBevel) * px).a * 0.09;
+  a += texture(uTexture, uv - vec2(0.0, uBevel) * px).a * 0.09;
+  a += texture(uTexture, uv + vec2(uBevel, uBevel) * 1.6 * px).a * 0.09;
+  a += texture(uTexture, uv - vec2(uBevel, uBevel) * 1.6 * px).a * 0.09;
+  a += texture(uTexture, uv + vec2(uBevel, -uBevel) * 1.6 * px).a * 0.09;
+  a += texture(uTexture, uv - vec2(uBevel, -uBevel) * 1.6 * px).a * 0.09;
+  vec4 c = texture(uTexture, uv);
+  return a + 0.18 * luma(c.rgb / max(c.a, 0.001)) * c.a;
+}
+void main(){
+  vec4 c = texture(uTexture, vTextureCoord);
+  if (c.a < 0.003) { finalColor = c; return; }
+  vec2 px = uInputSize.zw;
+  float e = max(1.0, uBevel * 0.5);
+  float dx = h(vTextureCoord + vec2(e, 0.0) * px, px) - h(vTextureCoord - vec2(e, 0.0) * px, px);
+  float dy = h(vTextureCoord + vec2(0.0, e) * px, px) - h(vTextureCoord - vec2(0.0, e) * px, px);
+  vec3 n = normalize(vec3(-dx * 2.4, -dy * 2.4, 1.0));
+  vec2 sp = uOutputFrame.xy + vTextureCoord * uInputSize.xy;
+  // One lamp per eye; the nearer one dominates the direction.
+  vec2 d1 = uLight - sp;
+  vec2 d2 = uLight2 - sp;
+  float f1 = 1.0 / (1.0 + dot(d1, d1) / (uRadius * uRadius));
+  float f2 = uTwo / (1.0 + dot(d2, d2) / (uRadius * uRadius));
+  vec3 l1 = normalize(vec3(d1, uHeight));
+  vec3 l2 = normalize(vec3(d2, uHeight));
+  float fall = min(1.0, f1 + f2);
+  float lam = (max(dot(n, l1), 0.0) * f1 + max(dot(n, l2), 0.0) * f2) / max(f1 + f2, 1e-4);
+  vec3 hv1 = normalize(l1 + vec3(0.0, 0.0, 1.0));
+  vec3 hv2 = normalize(l2 + vec3(0.0, 0.0, 1.0));
+  float spec = (pow(max(dot(n, hv1), 0.0), 24.0) * f1 + pow(max(dot(n, hv2), 0.0), 24.0) * f2) / max(f1 + f2, 1e-4);
+  vec3 base = c.rgb / c.a;
+  float lum = luma(base);
+  float k = clamp(fall * uIntensity, 0.0, 1.4);
+  // Colored illumination: near the lamp the surface takes the light's hue
+  // (a white piece turns the light's color instead of staying white), shaded
+  // by how much each part faces the lamp.
+  vec3 tint = mix(vec3(1.0), uColor * 1.15, clamp(k * 0.7, 0.0, 0.8));
+  float shade = mix(1.0, 0.5 + 0.7 * lam, clamp(k * 1.3, 0.0, 1.0));
+  vec3 lit = base * tint * shade * (1.0 - uAmbient * (1.0 - fall));
+  // Glow wash (reads on black pieces too) and a specular sheen on the curves.
+  lit += uColor * k * (0.1 + 0.22 * lam) * (1.0 - 0.5 * lum);
+  lit += mix(uColor, vec3(1.0), 0.5) * spec * k * uSpec * (0.3 + 0.7 * lum);
+  finalColor = vec4(min(lit, vec3(1.0)) * c.a, c.a);
+}`,
+    {
+      uLight: { value: new Float32Array([0, 0]), type: 'vec2<f32>' },
+      uLight2: { value: new Float32Array([0, 0]), type: 'vec2<f32>' },
+      uTwo: { value: 0, type: 'f32' },
+      uColor: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
+      uIntensity: { value: 0, type: 'f32' },
+      uRadius: { value: 60, type: 'f32' },
+      uHeight: { value: 30, type: 'f32' },
+      uBevel: { value: 4, type: 'f32' },
+      uAmbient: { value: 0, type: 'f32' },
+      uSpec: { value: 0.8, type: 'f32' },
+    },
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Filter bank: lazily constructed, ordered, reference counted.        */
 /* ------------------------------------------------------------------ */

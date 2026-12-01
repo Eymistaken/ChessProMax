@@ -267,6 +267,8 @@ export interface Analyzer {
   drama(facts: MoveFacts, verdict: MoveVerdict | null, ctx: DramaContext): DramaReport;
   /** Opening name for a position (by EPD), or null. */
   opening(fen: string): { eco: string; name: string } | null;
+  /** Change the search budget (see JUDGE_LEVELS); applies to the next searches. */
+  setStrength(o: { verdictDepth: number; minVerdictDepth: number; watchDepth: number; watchTimeMs: number }): void;
   /** Cancel pending searches. */
   stop(): void;
   dispose(): void;

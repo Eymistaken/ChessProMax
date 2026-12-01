@@ -115,6 +115,10 @@ class PlayerCard {
     this.nameEl.textContent = name;
   }
 
+  setThinking(on: boolean): void {
+    this.el.toggleAttribute('data-thinking', on);
+  }
+
   setClock(ms: number, active: boolean, low: boolean, timed: boolean): void {
     this.el.toggleAttribute('data-active', active);
     this.el.toggleAttribute('data-low', low && timed);
@@ -370,6 +374,24 @@ export class Hud {
   setNames(names: { w: string; b: string }): void {
     this.cards.w.setName(names.w || t('white'));
     this.cards.b.setName(names.b || t('black'));
+  }
+
+  /**
+   * - flipped: Black's strip at the bottom (playing Black against the computer);
+   * - faceToFace: Black's strip always reads upright for the player across the table;
+   * - facingBlack: the toolbar and dialogs face Black (Black to move, face-to-face).
+   */
+  setOrientation(o: { flipped: boolean; faceToFace: boolean; facingBlack: boolean }): void {
+    const cl = this.root.classList;
+    cl.toggle('flip', o.flipped);
+    cl.toggle('ftf', o.faceToFace);
+    cl.toggle('facing-b', o.facingBlack);
+  }
+
+  /** The computer is thinking (a pulsing dot on its strip). */
+  setThinking(color: Color | null): void {
+    this.cards.w.setThinking(color === 'w');
+    this.cards.b.setThinking(color === 'b');
   }
 
   setStatus(text: string): void {

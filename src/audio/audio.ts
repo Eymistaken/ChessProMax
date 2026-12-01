@@ -402,6 +402,142 @@ export class AudioEngine {
         osc('sawtooth', 82.5, 80, 2.2, 0.25, 0.05);
         osc('sine', 41, 40, 2.2, 0.5, 0.05);
         break;
+      // ---- Edit kit: designed for the set pieces (all synthesized, no samples) ----
+      case 'sub-drop':
+        osc('sine', 92, 27, 1.5, 1.0, 0.003);
+        osc('sine', 46, 24, 1.2, 0.45, 0.003);
+        noise(0.02, 0.5, 'lowpass', 1800, 300, 0.001);
+        break;
+      case 'kick':
+        osc('sine', 160, 42, 0.28, 0.95, 0.002);
+        noise(0.015, 0.45, 'highpass', 3000, 1500, 0.001);
+        break;
+      case 'slash':
+        noise(0.2, 0.95, 'bandpass', 7000, 1100, 0.004, 4);
+        osc('triangle', 2500, 2250, 0.45, 0.09, 0.003);
+        osc('sine', 3720, 3600, 0.35, 0.05, 0.003);
+        break;
+      case 'shing':
+        noise(0.45, 0.4, 'highpass', 3500, 9000, 0.06, 1.2);
+        osc('sine', 2900, 2880, 0.9, 0.07, 0.02);
+        osc('sine', 4350, 4300, 0.8, 0.05, 0.02);
+        osc('sine', 6120, 6100, 0.6, 0.03, 0.02);
+        break;
+      case 'whip':
+        noise(0.16, 0.8, 'bandpass', 700, 5200, 0.1, 2.2);
+        noise(0.012, 0.6, 'highpass', 4000, 3000, 0.11);
+        break;
+      case 'charge':
+        osc('sawtooth', 110, 960, 1.05, 0.11, 0.95);
+        osc('sine', 55, 220, 1.05, 0.3, 0.95);
+        noise(1.05, 0.3, 'bandpass', 400, 4200, 0.95, 3);
+        break;
+      case 'stamp':
+        osc('square', 190, 85, 0.09, 0.25, 0.001);
+        noise(0.13, 0.75, 'lowpass', 2200, 260, 0.001);
+        break;
+      case 'anvil':
+        for (const [f, pk] of [[520, 0.22], [1213, 0.16], [1747, 0.12], [2634, 0.09], [3911, 0.05]] as const) osc('sine', f, f * 0.995, 1.3, pk, 0.001);
+        noise(0.03, 0.7, 'highpass', 2500, 1800, 0.001);
+        break;
+      case 'stomp':
+        osc('sine', 95, 38, 0.45, 0.95, 0.002);
+        noise(0.32, 0.6, 'lowpass', 900, 90, 0.002);
+        break;
+      case 'implode':
+        noise(0.85, 0.55, 'lowpass', 180, 5000, 0.8, 1.2);
+        osc('sine', 36, 140, 0.85, 0.5, 0.8);
+        break;
+      case 'wind':
+        noise(2.1, 0.32, 'bandpass', 380, 720, 0.7, 0.8);
+        noise(1.6, 0.18, 'bandpass', 900, 500, 0.5, 1.5);
+        break;
+      case 'lock':
+        osc('sine', 1800, 1800, 0.07, 0.25, 0.002);
+        setTimeout(() => this.synth('lock-2', opts), 90);
+        break;
+      case 'lock-2':
+        osc('sine', 2400, 2400, 0.1, 0.25, 0.002);
+        break;
+      case 'glass-crack':
+        for (let i = 0; i < 7; i++) {
+          const st = t + Math.random() * 0.18;
+          const s = ctx.createBufferSource();
+          s.buffer = this.noise();
+          const f = ctx.createBiquadFilter();
+          f.type = 'highpass';
+          f.frequency.value = 3000 + Math.random() * 4000;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, st);
+          g.gain.exponentialRampToValueAtTime(0.5, st + 0.002);
+          g.gain.exponentialRampToValueAtTime(0.0001, st + 0.03);
+          s.connect(f).connect(g).connect(out);
+          s.start(st, Math.random());
+          s.stop(st + 0.05);
+        }
+        break;
+      case 'laser':
+        osc('sawtooth', 1900, 180, 0.55, 0.16, 0.003);
+        osc('sine', 950, 60, 0.6, 0.35, 0.003);
+        noise(0.5, 0.25, 'bandpass', 3000, 600, 0.01, 2);
+        break;
+      case 'beep':
+        osc('sine', 1000, 1000, 0.12, 0.28, 0.003);
+        break;
+      case 'flatline': {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = 1000;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.22, t + 0.01);
+        g.gain.setValueAtTime(0.22, t + 2.0);
+        g.gain.linearRampToValueAtTime(0.0001, t + 2.4);
+        o.connect(g).connect(out);
+        o.start(t);
+        o.stop(t + 2.5);
+        break;
+      }
+      case 'rewind':
+        for (let i = 0; i < 4; i++) {
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          const st = t + i * 0.14;
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(260, st);
+          o.frequency.exponentialRampToValueAtTime(2200, st + 0.13);
+          g.gain.setValueAtTime(0.07, st);
+          g.gain.exponentialRampToValueAtTime(0.0001, st + 0.14);
+          o.connect(g).connect(out);
+          o.start(st);
+          o.stop(st + 0.15);
+        }
+        noise(0.6, 0.2, 'bandpass', 2000, 6000, 0.05, 1);
+        break;
+      case 'bell':
+        for (const [f, pk, d] of [[660, 0.2, 2.6], [1333, 0.12, 2.0], [1961, 0.08, 1.6], [2650, 0.05, 1.2]] as const) osc('sine', f, f, d, pk, 0.002);
+        break;
+      case 'cowbell': {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 820;
+        bp.Q.value = 1.4;
+        const g = ctx.createGain();
+        this.env(g, t, 0.002, 0.3, 0.36);
+        bp.connect(g).connect(out);
+        for (const f of [545, 815]) {
+          const o = ctx.createOscillator();
+          o.type = 'square';
+          o.frequency.value = f;
+          o.connect(bp);
+          o.start(t);
+          o.stop(t + 0.42);
+        }
+        break;
+      }
+      case 'shimmer':
+        for (let i = 0; i < 7; i++) osc('sine', 2400 + i * 410, 2600 + i * 410, 0.7, 0.05, 0.03 + i * 0.02);
+        break;
       default:
         noise(0.08, 0.4, 'bandpass', 1200, 800, 0.002, 1.5);
     }

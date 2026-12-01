@@ -1,12 +1,13 @@
-import { settings, type FxPreset } from '../core/settings.ts';
+import { settings, type FxPreset, type Opponent } from '../core/settings.ts';
+import { BOT_LEVELS } from '../analysis/bot.ts';
 import { t } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
-import { TIME_CONTROLS, makeTimeControl, type TimeControl, type SavedGame } from '../core/game.ts';
+import { TIME_CONTROLS, makeTimeControl, type TimeControl, type SavedGame, type OpponentSpec } from '../core/game.ts';
 import { h, icon } from './dom.ts';
 
 export interface MenuHandlers {
   resume(): void;
-  start(opts: { tc: TimeControl | null; names: { w: string; b: string } }): void;
+  start(opts: { tc: TimeControl | null; names: { w: string; b: string }; opponent: OpponentSpec }): void;
   settings(): void;
   credits(): void;
   quit(): void;
@@ -144,16 +145,73 @@ export class Menu {
       presetCard('cinematic', t('presetCinematic'), t('presetCinematicDesc'), 'II'),
       presetCard('chaos', t('presetChaos'), t('presetChaosDesc'), 'III'),
     ];
+    // Opponent: a second person on this device, or Stockfish.
+    let opp: Opponent = s.opponent;
+    let level = Math.max(1, Math.min(8, s.aiLevel || 3));
+    let side: 'w' | 'b' | 'random' = s.aiSide;
+    const oppCard = (id: Opponent, title: string, desc: string, glyph: string) =>
+      h(
+        'button',
+        { class: 'preset-card opp-card', 'data-o': id, onclick: () => { audio.ui('ui-toggle'); opp = id; paintOpp(); } },
+        h('span', { class: 'pc-glyph' }, glyph),
+        h('b', {}, title),
+        h('small', {}, desc),
+      );
+    const oppCards = [oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'), oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞')];
+    const levelBtns = BOT_LEVELS.map((L) => {
+      const b = h('button', { class: 'tc-chip lvl-chip', onclick: () => { audio.ui('ui-click'); level = L.level; paintOpp(); } }, h('b', {}, String(L.level)), h('small', {}, `~${L.elo}`));
+      (b as any)._lv = L.level;
+      return b;
+    });
+    const sideBtns = (
+      [
+        ['w', t('white')],
+        ['random', t('randomSide')],
+        ['b', t('black')],
+      ] as const
+    ).map(([v, label]) => {
+      const b = h('button', { class: 'seg-btn', onclick: () => { audio.ui('ui-click'); side = v; paintOpp(); } }, label);
+      (b as any)._v = v;
+      return b;
+    });
+    const aiBox = h(
+      'div',
+      { class: 'ai-box' },
+      h('div', { class: 'ng-sub' }, t('aiLevel')),
+      h('div', { class: 'tc-row lvl-row' }, levelBtns),
+      h('div', { class: 'ng-sub' }, t('playAs')),
+      h('div', { class: 'seg' }, sideBtns),
+    );
     const wIn = h('input', { type: 'text', maxlength: '18', placeholder: t('whiteName'), value: names.w, autocomplete: 'off', enterkeyhint: 'next', 'aria-label': t('whiteName') }) as HTMLInputElement;
     const bIn = h('input', { type: 'text', maxlength: '18', placeholder: t('blackName'), value: names.b, autocomplete: 'off', enterkeyhint: 'done', 'aria-label': t('blackName') }) as HTMLInputElement;
+    const youIn = h('input', { type: 'text', maxlength: '18', placeholder: t('yourName'), value: names.w, autocomplete: 'off', enterkeyhint: 'done', 'aria-label': t('yourName') }) as HTMLInputElement;
+    const namesHuman = h('div', { class: 'names' }, h('span', { class: 'chip-w name-chip' }), wIn, h('span', { class: 'chip-b name-chip' }), bIn);
+    const namesAi = h('div', { class: 'names names-ai' }, h('span', { class: 'chip-w name-chip' }), youIn);
+    const namesLabel = h('div', { class: 'ng-label' });
+    const paintOpp = () => {
+      oppCards.forEach((c) => c.classList.toggle('on', c.dataset.o === opp));
+      levelBtns.forEach((b) => b.classList.toggle('on', (b as any)._lv === level));
+      sideBtns.forEach((b) => b.classList.toggle('on', (b as any)._v === side));
+      aiBox.style.display = opp === 'ai' ? '' : 'none';
+      namesHuman.style.display = opp === 'ai' ? 'none' : '';
+      namesAi.style.display = opp === 'ai' ? '' : 'none';
+      namesLabel.textContent = opp === 'ai' ? t('yourName') : `${t('white')} ${t('vs')} ${t('black')}`;
+    };
     const start = () => {
       let tc: TimeControl | null = null;
       if (this.selectedTc === 'custom') tc = makeTimeControl(this.custom.min, this.custom.inc, 'custom');
       else if (this.selectedTc !== 'untimed') tc = TIME_CONTROLS.find((x) => x.id === this.selectedTc) ?? null;
-      const nm = { w: wIn.value.trim(), b: bIn.value.trim() };
-      settings.update({ names: nm, lastTimeControl: this.selectedTc });
       audio.ui('ui-confirm');
-      this.hnd.start({ tc, names: nm });
+      if (opp === 'ai') {
+        const you = youIn.value.trim();
+        const humanColor = side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : side;
+        settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'ai', aiLevel: level, aiSide: side });
+        this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level, color: humanColor === 'w' ? 'b' : 'w' } });
+        return;
+      }
+      const nm = { w: wIn.value.trim(), b: bIn.value.trim() };
+      settings.update({ names: nm, lastTimeControl: this.selectedTc, opponent: 'human' });
+      this.hnd.start({ tc, names: nm, opponent: { kind: 'human' } });
     };
     this.composer.replaceChildren(
       h(
@@ -162,6 +220,7 @@ export class Menu {
         h('header', { class: 'composer-head' }, h('h2', {}, t('newGame')), h('button', { class: 'icon-btn', onclick: () => { audio.ui('ui-close'); this.composer.classList.remove('open'); }, 'aria-label': t('close') }, icon('close'))),
         // Body and foot are `display: contents` on desktop; on phones the body scrolls under a fixed start button.
         h('div', { class: 'composer-body' },
+        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('opponent')), h('div', { class: 'presets opp-cards' }, oppCards), aiBox),
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('timeControl')),
           h('div', { class: 'tc-groups' },
             groups.map((g) => h('div', { class: 'tc-group' }, h('span', { class: 'tc-group-label' }, g.label), h('div', { class: 'tc-row' }, TIME_CONTROLS.filter((x) => x.family === g.key).map((x) => chip(x.id, x.id))))),
@@ -169,13 +228,14 @@ export class Menu {
           ),
           customBox,
         ),
-        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, `${t('white')} ${t('vs')} ${t('black')}`), h('div', { class: 'names' }, h('span', { class: 'chip-w name-chip' }), wIn, h('span', { class: 'chip-b name-chip' }), bIn)),
+        h('div', { class: 'ng-block' }, namesLabel, namesHuman, namesAi),
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('fxMode')), h('div', { class: 'presets' }, presets)),
         ),
         h('div', { class: 'composer-foot' }, h('button', { class: 'btn primary big start-btn', onclick: start }, t('start'), icon('play', 20))),
       ),
     );
     paint();
+    paintOpp();
     requestAnimationFrame(() => this.composer.classList.add('open'));
   }
 }

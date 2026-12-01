@@ -5,6 +5,7 @@
  * same twice: the combinations number in the thousands.
  */
 import type { Color, MotifHit, MotifType, MoveFacts, MoveVerdict, DramaReport, Classification } from '../analysis/types.ts';
+import { novelty } from './edits/novelty.ts';
 import type { AppliedMove } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
@@ -12,6 +13,15 @@ import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions
 import { clock, E, chance, pick, rand, weighted, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
 import { blackCut, reticle, ribbons } from './shots.ts';
+
+/** Novelty-aware choices: the same variant never plays twice in a row. */
+function fresh<T extends string>(cat: string, pool: [T, number][]): T {
+  return novelty.pick(cat, pool);
+}
+
+function freshStyle(list: readonly CaptionStyle[]): CaptionStyle {
+  return novelty.pickOf('caption-style', list);
+}
 
 export interface MoveScene {
   fx: Fx;
@@ -91,9 +101,9 @@ export function chooseApproach(s: MoveScene): Approach {
   const lv = s.level;
   const knight = s.facts.piece === 'n';
   if (lv <= 0) return 'slide';
-  if (lv === 1) return weighted<Approach>([['slide', 6], ['velocity', 2], ['hop', knight ? 3 : 0.5]]);
-  if (lv === 2) return weighted<Approach>([['velocity', 4], ['hop', knight ? 4 : 1], ['snap', 2], ['dash', 2], ['slide', 1]]);
-  return weighted<Approach>([
+  if (lv === 1) return fresh<Approach>('approach', [['slide', 6], ['velocity', 2], ['hop', knight ? 3 : 0.5]]);
+  if (lv === 2) return fresh<Approach>('approach', [['velocity', 4], ['hop', knight ? 4 : 1], ['snap', 2], ['dash', 2], ['slide', 1]]);
+  return fresh<Approach>('approach', [
     ['glide', 3],
     ['velocity', 3],
     ['snap', 3],
@@ -199,8 +209,8 @@ export function chooseDestroy(s: MoveScene): Destroy {
   const v = VALUE[s.facts.captured ?? 'p'] ?? 1;
   const lv = s.level;
   if (lv <= 0) return 'fade';
-  if (lv === 1) return weighted<Destroy>([['fade', 3], ['crush', 2], ['shatter', v >= 3 ? 2 : 1]]);
-  return weighted<Destroy>([
+  if (lv === 1) return fresh<Destroy>('destroy', [['fade', 3], ['crush', 2], ['shatter', v >= 3 ? 2 : 1]]);
+  return fresh<Destroy>('destroy', [
     ['shatter', 4],
     ['disintegrate', 3],
     ['knockout', 2.5],
@@ -378,7 +388,7 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
   const cols = colors(s);
   const targets = hit.targets.map((t) => fx.center(t));
   const royal = kind !== 'fork';
-  const variant = weighted<'freeze' | 'pullback' | 'spot' | 'strobe'>([
+  const variant = fresh<'freeze' | 'pullback' | 'spot' | 'strobe'>('fork-variant', [
     ['freeze', 3],
     ['pullback', 3],
     ['spot', royal ? 3 : 1.5],
@@ -393,6 +403,8 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
   void fx.focus(s.to, royal ? 1.55 : 1.35, 260, E.outExpo, { rot: rand(-0.06, 0.06) });
   fx.sfx('impact', { gain: 0.8 });
   fx.shake(0.4);
+  const eyesOff = s.view.destroyed ? () => {} : fx.eyeGlow(s.view, royal ? 0xff2a2a : cols[0], { intensity: 1.1, holdMs: 1800 });
+  void eyesOff;
   await fx.wait(180);
   // Beams (or a coach's marker) to every target, one by one.
   const markers = chance(0.35);
@@ -417,7 +429,7 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
     void fx.camTo({ cx, cy, zoom: 1.18, rot: 0 }, 420, E.inOutCubic);
   }
   const { color, accent } = captionColor(s);
-  const style = royal ? pick(['trailer', 'impact', 'stack', 'split'] as CaptionStyle[]) : pick(AGGRESSIVE);
+  const style = royal ? freshStyle(['trailer', 'impact', 'stack', 'split'] as CaptionStyle[]) : freshStyle(AGGRESSIVE);
   const pos = captionPos(s, s.to);
   if (royal) {
     fx.sfx('braam', { gain: 0.75 });
@@ -444,7 +456,7 @@ async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise
   for (const t of hit.targets) void fx.squareFlash(t, cols[0], 900, 0.45);
   if (chance(0.5)) void fx.grade(gradeFor(s), 1100, 0.8);
   const { color, accent } = captionColor(s);
-  await fx.caption(cap(s, key), pick(['slam', 'stack', 'glitch', 'split', 'stamp'] as CaptionStyle[]), { color, accent, hold: 450, size: 0.85, y: captionPos(s, s.to).y });
+  await fx.caption(cap(s, key), freshStyle(['slam', 'stack', 'glitch', 'split', 'stamp'] as CaptionStyle[]), { color, accent, hold: 450, size: 0.85, y: captionPos(s, s.to).y });
 }
 
 async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discoveredCheck'): Promise<void> {
@@ -455,6 +467,7 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
   void fx.vignettePulse(0.75, 700, 0x5a0000);
   fx.sfx('heartbeat', { gain: 0.8 });
   if (strong && chance(0.45)) void reticle(fx, kp, kind === 'doubleCheck' ? 'DOUBLE LOCK: KING' : 'TARGET LOCKED: KING', 1400);
+  if (strong && !s.view.destroyed) fx.eyeGlow(s.view, 0xff2a2a, { intensity: 1, holdMs: 1400 });
   if (strong) {
     fx.sfx(kind === 'doubleCheck' ? 'braam' : 'metal', { gain: 0.7 });
     void fx.focus(kp, 1.4, 300, E.outExpo, { rot: rand(-0.08, 0.08) });
@@ -502,7 +515,7 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   void fx.bloom(1.3, 900);
   void fx.sweep(cols[0], 700, 0.45);
   const stopAura = fx.aura(s.view, cols[0], 3, true);
-  await fx.caption(cap(s, under ? 'underpromotion' : 'promotion'), under ? pick(PLAYFUL) : pick(['trailer', 'slam', 'split'] as CaptionStyle[]), { color: under ? C.bone : C.gold, accent: cols[0], hold: 600 });
+  await fx.caption(cap(s, under ? 'underpromotion' : 'promotion'), under ? freshStyle(PLAYFUL) : freshStyle(['trailer', 'slam', 'split'] as CaptionStyle[]), { color: under ? C.bone : C.gold, accent: cols[0], hold: 600 });
   setTimeout(stopAura, 1800);
 }
 
@@ -514,14 +527,14 @@ async function castleReveal(s: MoveScene): Promise<void> {
   const mid = { x: (kp.x + rp.x) / 2, y: (kp.y + rp.y) / 2 };
   void fx.ring(mid, C.ice, 2.2, 600, 0.08);
   fx.burst(mid, 'magic', SCHEMES.ice, 0.6);
-  if (s.level >= 2) await fx.caption(cap(s, 'castle'), pick(['whisper', 'subtitle', 'pop'] as CaptionStyle[]), { color: C.bone, accent: C.ice, hold: 400, size: 0.8 });
+  if (s.level >= 2) await fx.caption(cap(s, 'castle'), freshStyle(['whisper', 'subtitle', 'pop'] as CaptionStyle[]), { color: C.bone, accent: C.ice, hold: 400, size: 0.8 });
 }
 
 async function enPassantReveal(s: MoveScene): Promise<void> {
   const { fx } = s;
   fx.sfx('record-scratch', { gain: 0.5 });
   void fx.halftone(700);
-  await fx.caption(cap(s, 'enPassant'), pick(['type', 'pop', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 600 });
+  await fx.caption(cap(s, 'enPassant'), freshStyle(['type', 'pop', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 600 });
 }
 
 async function sacrificeReveal(s: MoveScene): Promise<void> {
@@ -537,7 +550,7 @@ async function sacrificeReveal(s: MoveScene): Promise<void> {
   fx.audio.openFilter(80);
   fx.sfx('boom', { gain: 0.8 });
   fx.shake(0.4);
-  await fx.caption(cap(s, queen ? 'queenSac' : 'sacrifice'), pick(['trailer', 'stack', 'whisper', 'impact'] as CaptionStyle[]), { color: C.bone, accent: colors(s)[0], hold: 600 });
+  await fx.caption(cap(s, queen ? 'queenSac' : 'sacrifice'), freshStyle(['trailer', 'stack', 'whisper', 'impact'] as CaptionStyle[]), { color: C.bone, accent: colors(s)[0], hold: 600 });
   void fx.spotlightOff(300);
   setTimeout(stop, 1200);
 }
@@ -548,11 +561,11 @@ async function queenCaptureReveal(s: MoveScene): Promise<void> {
   void fx.grade('mono', 1200, 1);
   void fx.focus(s.to, 1.45, 300, E.outExpo, { rot: rand(-0.07, 0.07) });
   void fx.godrays(null, 1300, 0.4, rand(15, 40));
-  await fx.caption(cap(s, 'queenCapture'), pick(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650 });
+  await fx.caption(cap(s, 'queenCapture'), freshStyle(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650 });
 }
 
 async function smallTag(s: MoveScene, key: CaptionKey, color = C.bone, accent = C.gold): Promise<void> {
-  await s.fx.caption(cap(s, key), pick(['pop', 'whisper', 'subtitle'] as CaptionStyle[]), { color, accent, hold: 420, size: 0.75, y: captionPos(s, s.to).y });
+  await s.fx.caption(cap(s, key), freshStyle(['pop', 'whisper', 'subtitle'] as CaptionStyle[]), { color, accent, hold: 420, size: 0.75, y: captionPos(s, s.to).y });
 }
 
 /** Pick and play the motif reveal for this move. */
@@ -598,10 +611,10 @@ export async function motifReveal(s: MoveScene): Promise<void> {
   if (f('king-walk') && lv >= 2) return smallTag(s, 'kingWalk');
   if (f('attack-queen') && lv >= 3) return smallTag(s, 'attackQueen', C.bone, C.red);
   if (s.captured && VALUE[facts.captured ?? 'p'] >= 5 && lv >= 3) {
-    return s.fx.caption(cap(s, 'bigCapture'), pick(AGGRESSIVE), { ...captionColor(s), hold: 400, size: 0.85, y: captionPos(s, s.to).y });
+    return s.fx.caption(cap(s, 'bigCapture'), freshStyle(AGGRESSIVE), { ...captionColor(s), hold: 400, size: 0.85, y: captionPos(s, s.to).y });
   }
   if (lv >= 4) {
-    return s.fx.caption(cap(s, 'hype'), pick(AGGRESSIVE), { ...captionColor(s), hold: 450, y: captionPos(s, s.to).y });
+    return s.fx.caption(cap(s, 'hype'), freshStyle(AGGRESSIVE), { ...captionColor(s), hold: 450, y: captionPos(s, s.to).y });
   }
 }
 
@@ -613,7 +626,7 @@ export async function preRoll(s: MoveScene): Promise<void> {
   const { fx } = s;
   const lv = s.level;
   if (lv < 3) return;
-  const variant = weighted<'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3'>([
+  const variant = fresh<'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3'>('preroll', [
     ['letterbox', 3],
     ['spot', 2],
     ['zoom', 3],
@@ -719,8 +732,9 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       void fx.pillar(v.at, col, 1500, 1.4);
       void fx.sweep(col, 900, 0.55);
       const stop = v.view && !v.view.destroyed ? fx.aura(v.view, col, 3.5) : () => {};
+      if (v.view && !v.view.destroyed) fx.eyeGlow(v.view, 0x2ef2d8, { intensity: 1.2, holdMs: 2600 });
       await fx.bigBadge('brilliant', label(fx, 'brilliant'), 750);
-      await fx.caption(cap({ fx }, 'brilliant'), pick(['trailer', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 500 });
+      await fx.caption(cap({ fx }, 'brilliant'), freshStyle(['trailer', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 500 });
       fx.audio.unduck(500);
       setTimeout(stop, 2500);
       break;
@@ -731,11 +745,12 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       void fx.focus(v.at, 1.3, 320, E.outExpo);
       fx.burst(v.at, 'stars', SCHEMES.ice, 1);
       void fx.ring(v.at, col, 2.6, 550);
+      if (v.view && !v.view.destroyed) fx.eyeGlow(v.view, 0x6fa8ff, { intensity: 1, holdMs: 1700 });
       await fx.bigBadge('great', label(fx, 'great'), 520);
       break;
     }
     case 'blunder': {
-      const style = weighted<'tape' | 'scratch' | 'freeze'>([['tape', 3], ['scratch', 3], ['freeze', 2]]);
+      const style = fresh<'tape' | 'scratch' | 'freeze'>('blunder-style', [['tape', 3], ['scratch', 3], ['freeze', 2]]);
       if (style === 'tape') {
         fx.audio.music.tapeStop(650);
         void fx.speed(0.25, 500);
@@ -757,7 +772,7 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       if (v.view && !v.view.destroyed) void fx.pieceFlash(v.view, C.red, 600);
       void fx.squareFlash(v.facts.to, C.red, 1200, 0.6);
       if (chance(0.35)) await ribbons(fx, 'BLUNDER', 1500, 0xff3b2f, 0x0a0908);
-      else await fx.caption(cap({ fx }, 'blunder'), pick(['stamp', 'glitch', 'type', 'impact', 'words'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 650 });
+      else await fx.caption(cap({ fx }, 'blunder'), freshStyle(['stamp', 'glitch', 'type', 'impact', 'words'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 650 });
       fx.audio.unduck(600);
       if (style === 'tape') fx.audio.music.resume(900);
       break;
@@ -766,13 +781,13 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       fx.sfx('reverse', { gain: 0.5 });
       void fx.grade('bleach', 900, 0.6);
       void fx.bump(0.05, 280);
-      await fx.caption(cap({ fx }, 'mistake'), pick(['pop', 'type', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
+      await fx.caption(cap({ fx }, 'mistake'), freshStyle(['pop', 'type', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
       break;
     }
     case 'miss': {
       fx.sfx('reverse', { gain: 0.5 });
       void fx.grade('sepia', 900, 0.6);
-      await fx.caption(cap({ fx }, 'miss'), pick(['whisper', 'type', 'pop'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
+      await fx.caption(cap({ fx }, 'miss'), freshStyle(['whisper', 'type', 'pop'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
       break;
     }
     default:
@@ -782,7 +797,7 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
     fx.sfx('tick-tock', { gain: 0.7 });
     await fx.counter(cap({ fx }, 'mateFound', { n: verdict.mateFound }), verdict.mateFound, C.gold);
   } else if (verdict.missedMate && cls !== 'brilliant') {
-    await fx.caption(cap({ fx }, 'missedMate'), pick(['type', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 500, size: 0.8 });
+    await fx.caption(cap({ fx }, 'missedMate'), freshStyle(['type', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 500, size: 0.8 });
   }
 }
 
@@ -838,7 +853,7 @@ export async function checkmateFinale(s: MoveScene): Promise<void> {
   const stop = !winnerView.destroyed ? fx.aura(winnerView, C.gold, 4) : () => {};
   const key: CaptionKey = smothered ? 'smothered' : backRank ? 'backRank' : 'checkmate';
   if (key !== 'checkmate') void fx.caption(cap(s, key), 'subtitle', { color: C.bone, accent: C.gold, hold: 1600 });
-  await fx.caption(cap(s, 'checkmate'), pick(['trailer', 'stack', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 1100, size: 1.15 });
+  await fx.caption(cap(s, 'checkmate'), freshStyle(['trailer', 'stack', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 1100, size: 1.15 });
   setTimeout(stop, 2000);
 }
 
@@ -860,7 +875,7 @@ export async function timeoutFinale(fx: Fx, loserKing: Pt | null): Promise<void>
   void fx.grade('blood', 2400, 1);
   if (loserKing) void fx.focus(loserKing, 1.5, 600, E.outExpo, { rot: rand(-0.08, 0.08) });
   void fx.vhs(1400, 1);
-  await fx.caption(captionLine('timeout', fx.captionLang), pick(['stamp', 'glitch', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 1100 });
+  await fx.caption(captionLine('timeout', fx.captionLang), freshStyle(['stamp', 'glitch', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 1100 });
 }
 
 export async function resignFinale(fx: Fx, loserKing: Pt | null, loserKingView?: PieceView): Promise<void> {
@@ -878,7 +893,7 @@ export async function resignFinale(fx: Fx, loserKing: Pt | null, loserKingView?:
     }, E.outBounce, { delay: 300 });
   }
   fx.sfx('slam', { gain: 0.6, delay: 700 });
-  await fx.caption(captionLine('resign', fx.captionLang), pick(['trailer', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: 0x9a958c, hold: 1200 });
+  await fx.caption(captionLine('resign', fx.captionLang), freshStyle(['trailer', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: 0x9a958c, hold: 1200 });
 }
 
 /** Victory confetti in screen space (after the finale). */
@@ -910,7 +925,7 @@ export async function introSequence(fx: Fx, names: { w: string; b: string }, sub
   fx.sfx('boom', { gain: 0.8 });
   fx.shake(0.35);
   void fx.letterbox(false, 400);
-  await fx.caption(captionLine('gameStart', fx.captionLang), pick(['slam', 'split', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 260, sfx: false });
+  await fx.caption(captionLine('gameStart', fx.captionLang), freshStyle(['slam', 'split', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 260, sfx: false });
 }
 
 export type { Ease };

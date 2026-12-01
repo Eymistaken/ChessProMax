@@ -2934,3 +2934,154 @@ html[data-platform='web'] [data-action='quit'] {
     animation: none;
   }
 }
+
+/* --- Orientation ---------------------------------------------------------
+ * flip:      playing Black against the computer: Black's strip at the bottom.
+ * ftf:       face-to-face on one device: Black's strip always faces Black.
+ * facing-b:  Black to move face-to-face: toolbar, dialogs and pop-ups turn
+ *            to face the far side of the table.
+ */
+
+.hud.flip.kind-stack .card-b {
+  top: calc(var(--by) + var(--bs) + var(--gap));
+}
+
+.hud.flip.kind-stack .card-w {
+  top: calc(var(--ey) - var(--gap) - var(--cardh));
+}
+
+.hud.flip .panel .card-b {
+  order: 3;
+}
+
+.hud.flip .panel .panel-mid {
+  order: 2;
+}
+
+.hud.flip .panel .card-w {
+  order: 1;
+}
+
+.hud.flip.kind-flank .card-b {
+  top: auto;
+  bottom: calc(100% - var(--by) - var(--bs));
+}
+
+.hud.flip.kind-flank .card-w {
+  top: var(--by);
+  bottom: auto;
+}
+
+.hud.ftf .card-b {
+  transform: rotate(180deg);
+}
+
+.hud.ftf.flip .card-b {
+  transform: none;
+}
+
+.hud.facing-b .actions,
+.hud.facing-b .sheet-wrap,
+.hud.facing-b .engine-status {
+  transform: rotate(180deg);
+}
+
+body.facing-b .modal-wrap:not(.face-w),
+body.facing-b .promo-wrap,
+body.facing-b .curtain,
+body.facing-b .drawer-wrap,
+body.facing-b .review-wrap,
+body.facing-b .skip-pill,
+body.ftf .modal-wrap.face-b {
+  transform: rotate(180deg);
+}
+
+body.facing-b .toast {
+  transform: translate(-50%, 20px) rotate(180deg);
+}
+
+body.facing-b .toast.on {
+  transform: translate(-50%, 0) rotate(180deg);
+}
+
+/* The computer is thinking. */
+.card[data-thinking] .card-name::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: think-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes think-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* --- New game: opponent --------------------------------------------------- */
+
+.presets.opp-cards {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.opp-card {
+  min-height: 92px;
+}
+
+.ai-box {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.ng-sub {
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--bone-2);
+}
+
+.lvl-row {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lvl-chip {
+  min-width: 0;
+  padding: 6px 2px;
+}
+
+.lvl-chip small {
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.names.names-ai {
+  grid-template-columns: auto 1fr;
+}
+
+@media (max-width: 520px) {
+  .lvl-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.set-note {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}

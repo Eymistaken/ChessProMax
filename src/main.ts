@@ -7,7 +7,9 @@ import '@fontsource-variable/inter-tight/index.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/700.css';
 import './styles/main.css';
+import './styles/platform.css';
 import { App } from './app.ts';
+import { markDocument } from './core/platform.ts';
 
 async function loadFonts(): Promise<void> {
   const faces = [
@@ -28,6 +30,7 @@ async function loadFonts(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  markDocument();
   await loadFonts();
   const app = new App();
   // Debug/test hooks (used by the automated smoke tests).

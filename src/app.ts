@@ -23,6 +23,7 @@ import { openSettings } from './ui/settingsPanel.ts';
 import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
 import { h, icon } from './ui/dom.ts';
 import { ATTRACT_GAMES } from './core/famous.ts';
+import { deviceTier, isPhone, isTouch, platform } from './core/platform.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
 
@@ -165,6 +166,10 @@ export class App {
     if (q === 'low') return 0;
     if (q === 'medium') return 1;
     if (q === 'high') return 2;
+    const tier = deviceTier();
+    if (tier === 'low') return 0;
+    // Phones and tablets start at medium; auto quality can still step down.
+    if (platform === 'android' || isTouch && (isPhone || tier === 'mid')) return 1;
     const px = window.screen.width * window.screen.height * (window.devicePixelRatio || 1) ** 2;
     const cores = navigator.hardwareConcurrency || 4;
     if (cores <= 2) return 0;
@@ -173,7 +178,9 @@ export class App {
   }
 
   private resolutionFor(q: QualityLevel): number {
-    const dpr = window.devicePixelRatio || 1;
+    // Phones report a DPR of 2.5-3.5: rendering that many pixels through the
+    // post-processing chain costs far more than it shows.
+    const dpr = Math.min(window.devicePixelRatio || 1, isPhone ? 2 : 3);
     const px = window.innerWidth * window.innerHeight;
     if (q === 0) return Math.min(dpr, 1) * (px > 3_000_000 ? 0.6 : 0.8);
     if (q === 1) return Math.min(dpr, 1.25) * (px > 5_000_000 ? 0.75 : 1);

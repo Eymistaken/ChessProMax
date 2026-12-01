@@ -1,0 +1,50 @@
+/*
+ * Platform-specific rules (web, desktop app, Android app).
+ * Layout and design live in main.css; this file only adapts to the host.
+ */
+
+/* The browser can't close its own tab: no Quit on the website. */
+html[data-platform='web'] [data-action='quit'] {
+  display: none !important;
+}
+
+/* The Android app is always immersive full screen. */
+html[data-platform='android'] [data-action='fullscreen'] {
+  display: none !important;
+}
+
+/* Long-press callouts and tap highlights would break touch play. */
+html.is-touch,
+html.is-touch body {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/*
+ * Hide the Netlify badge / drawer that the host injects in the bottom-right
+ * corner of the website (requested by the site owner).
+ */
+#nl-badge-frame,
+#nl-hud-frame,
+iframe[id^='nl-'],
+iframe[title='Powered by Netlify'],
+#netlify-badge,
+.netlify-badge,
+#netlify-drawer,
+netlify-drawer,
+netlify-badge,
+[id^='netlify-'],
+[class^='netlify-'],
+[data-netlify-badge],
+iframe[src*='netlify'],
+iframe[title*='Netlify' i],
+iframe[name*='netlify' i],
+a[href*='netlify.com'][target='_blank'],
+a[href*='netlify.app/?utm'][target='_blank'] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}

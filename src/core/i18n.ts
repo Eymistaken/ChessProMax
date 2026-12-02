@@ -147,6 +147,13 @@ const tr = {
   vs: 'vs',
   gameMenu: 'Menü',
   noMoves: 'Henüz hamle yok',
+  navFirst: 'İlk konum',
+  navPrev: 'Önceki hamle (←)',
+  navNext: 'Sonraki hamle (→)',
+  navLast: 'Canlı konuma dön',
+  browseBoard: 'Hamleleri incele',
+  sPremove: 'Önceden hamle (premove)',
+  sPremoveDesc: 'Bilgisayara karşı, rakip düşünürken bir sonraki hamleni hazırla; sıra sana gelince anında oynanır. Sağ tık ya da boş kareye tıklamak iptal eder.',
 };
 
 type Dict = typeof tr;
@@ -297,6 +304,13 @@ const en: Dict = {
   vs: 'vs',
   gameMenu: 'Menu',
   noMoves: 'No moves yet',
+  navFirst: 'Starting position',
+  navPrev: 'Previous move (←)',
+  navNext: 'Next move (→)',
+  navLast: 'Back to the live position',
+  browseBoard: 'Browse moves',
+  sPremove: 'Premoves',
+  sPremoveDesc: 'Against the computer, queue your next move while it thinks; it is played the instant your turn comes. A right click or a click on an empty square cancels it.',
 };
 
 const DICTS = { tr, en };

@@ -12,12 +12,14 @@ import { audio } from './audio/audio.ts';
 import { Stage, type QualityLevel } from './render/stage.ts';
 import { BoardView } from './render/board.ts';
 import { BoardInput } from './render/input.ts';
+import { BoardShapes } from './render/shapes.ts';
+import { premoveDests } from './core/premove.ts';
 import { Fx } from './fx/kit.ts';
 import { Director } from './fx/director.ts';
 import { verdictIsBig } from './fx/sequences.ts';
 import { clock } from './fx/tween.ts';
 import { C } from './fx/palette.ts';
-import { Hud } from './ui/hud.ts';
+import { Hud, type NavStep } from './ui/hud.ts';
 import { Menu, openCredits } from './ui/menu.ts';
 import { Review } from './ui/gameover.ts';
 import { openSettings } from './ui/settingsPanel.ts';
@@ -31,6 +33,9 @@ import type { IntroInfo } from './fx/shots.ts';
 
 const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING' };
 
+/** Verdicts that get a badge on the board (as the director pins them live). */
+const BADGED = new Set<string>(['brilliant', 'great', 'best', 'blunder', 'mistake', 'inaccuracy', 'miss', 'book', 'excellent']);
+
 type Mode = 'boot' | 'menu' | 'game' | 'replay';
 
 const SAVE_KEY = 'current-game';
@@ -41,6 +46,7 @@ export class App {
   fx!: Fx;
   director!: Director;
   input!: BoardInput;
+  shapes!: BoardShapes;
   hud!: Hud;
   menu!: Menu;
   review!: Review;
@@ -70,6 +76,22 @@ export class App {
   private botThink: Promise<BotMove | null> | null = null;
   /** The pieces are turning to face the other player. */
   private turning = false;
+  /** A full cinematic plays over the board (taps skip it). */
+  private fxHeavy = false;
+  /** Move queued while the computer is to move (played as soon as the turn comes). */
+  private premove: { from: string; to: string } | null = null;
+  /** Plies shown on the board while browsing the history; null = the live position. */
+  private viewPly: number | null = null;
+  /** Plies the board shows right now (it lags the game while a move animates). */
+  private shownPly = 0;
+  /** Plies whose animations finished: the live position the board can show. */
+  private settledPly = 0;
+  /** A history render is queued. */
+  private navQueued = false;
+  /** The end-of-game scene is playing: the board must stay on the final position. */
+  private endScene = false;
+  private wheelAcc = 0;
+  private wheelAt = 0;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -100,6 +122,7 @@ export class App {
     this.fx.onShot = (on) => this.hud.cut(on);
     this.review = new Review({
       highlights: () => void this.playHighlights(),
+      browse: () => this.browseFinishedGame(),
       rematch: () => this.rematch(),
       home: () => this.showMenu(),
     });
@@ -113,20 +136,35 @@ export class App {
       quit: () => void this.quit(),
     });
     this.input = new BoardInput(this.stage, this.board, {
-      enabled: () => this.inputEnabled(),
+      enabled: () => this.inputEnabled() || this.premoveMode(),
       canPick: (sq) => {
         const g = this.game;
         if (!g) return false;
         const p = g.pieceAt(sq);
-        return !!p && p.color === g.turn;
+        if (!p) return false;
+        return p.color === (this.inputEnabled() ? g.turn : this.humanColor(g));
       },
-      targets: (sq) => (this.game?.legalMovesFrom(sq) ?? []).map((m) => ({ to: m.to, capture: !!m.captured })),
-      commit: (from, to) => void this.commit(from, to),
+      targets: (sq) => this.targetsFrom(sq),
+      commit: (from, to) => this.onCommit(from, to),
       onPick: () => audio.play('select', { gain: 0.5 }),
+      onPress: (sq) => this.onBoardPress(sq),
+      onMiss: () => this.cancelPremove(),
       onBlockedTap: () => {
         if (this.director.busy) this.director.skip();
       },
     });
+    this.shapes = new BoardShapes(this.stage, {
+      enabled: () => this.mode === 'game' && !!this.game && !this.modal && !this.fxHeavy && !this.review.isOpen,
+      onStart: () => {
+        // Like lichess: a right click drops a piece in hand, the selection and the premove.
+        const dragged = this.input.cancelDrag();
+        this.input.clearSelection();
+        if (dragged) return false;
+        this.cancelPremove();
+        return true;
+      },
+    });
+    this.stage.app.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     this.analyzer = createAnalyzer();
     this.hud.setStatus(t('engineLoading'));
     this.analyzer.ready
@@ -245,6 +283,10 @@ export class App {
     if (!all && has('verdicts') && this.game) this.hud.updateMoves(this.game.plies, s.verdicts === 'live');
     if (has('judge')) this.analyzer?.setStrength(JUDGE_LEVELS[s.judge] ?? JUDGE_LEVELS.balanced);
     if (!all && has('faceToFace') && this.mode === 'game' && !this.director.busy && this.moveBusy === 0) this.applyView();
+    if (!all && has('premove') && !s.premove) {
+      this.cancelPremove();
+      this.input.refresh();
+    }
   }
 
   // ------------------------------------------------------------------
@@ -275,6 +317,260 @@ export class App {
     this.stage.setView(flipped, rotated);
     this.syncHudOrientation();
     this.director.refreshBadge();
+  }
+
+  // ------------------------------------------------------------------
+  // Premoves: against the computer, the player may queue a move while the
+  // computer is to move (or its move still plays out). It is played the
+  // moment the turn comes, if it is legal then; otherwise it is dropped.
+  // ------------------------------------------------------------------
+
+  /** The human's color in a game against the computer (null in two-player games). */
+  private humanColor(g: Game): Color | null {
+    return g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
+  }
+
+  /** The player may pick up pieces now, but only to queue a premove. */
+  private premoveMode(): boolean {
+    const g = this.game;
+    if (!g || this.mode !== 'game' || g.isOver || g.isPaused || this.modal || this.turning || this.fxHeavy) return false;
+    if (this.viewPly !== null || !settings.get().premove) return false;
+    const me = this.humanColor(g);
+    if (!me) return false;
+    return g.turn !== me || this.director.busy || this.moveBusy > 0;
+  }
+
+  private targetsFrom(sq: string): { to: string; capture: boolean }[] {
+    const g = this.game;
+    if (!g) return [];
+    // Once it is the player's turn by the rules (the computer's move still animating), the real moves apply.
+    if (this.inputEnabled() || g.turn === this.humanColor(g)) return g.legalMovesFrom(sq).map((m) => ({ to: m.to, capture: !!m.captured }));
+    const castling = g.fen.split(' ')[2] ?? '-';
+    return premoveDests(g.chess.board(), sq, castling).map((to) => ({ to, capture: !!g.pieceAt(to) }));
+  }
+
+  /** From the input layer: play the move now, or queue it as a premove. */
+  private onCommit(from: string, to: string): boolean {
+    const g = this.game;
+    if (!g) return false;
+    if (this.inputEnabled()) {
+      if (!g.isLegal(from, to)) return false;
+      void this.commit(from, to);
+      return true;
+    }
+    if (this.premoveMode()) {
+      this.premove = { from, to };
+      this.board.setPremove([from, to]);
+      audio.play('select', { gain: 0.35, rate: 1.25 });
+    }
+    return false;
+  }
+
+  private cancelPremove(): void {
+    if (!this.premove) return;
+    this.premove = null;
+    this.board.setPremove(null);
+  }
+
+  /** Called every frame: plays a queued premove as soon as the player may move. */
+  private runPremove(): void {
+    const pm = this.premove;
+    const g = this.game;
+    if (!pm || !g || !this.inputEnabled()) return;
+    this.cancelPremove();
+    if (!g.isLegal(pm.from, pm.to)) {
+      // The computer's move made it impossible: drop it quietly, like lichess.
+      this.input.refresh();
+      return;
+    }
+    this.input.reset();
+    // Premoved promotions become queens (there is no time to ask).
+    const promotion: PieceType | undefined = g.needsPromotion(pm.from, pm.to) ? 'q' : undefined;
+    void this.applyMove({ from: pm.from, to: pm.to, promotion });
+  }
+
+  // ------------------------------------------------------------------
+  // Move history: the board can show any earlier position (only the view
+  // changes, the game goes on). Arrows, the move list, the wheel and the
+  // arrow keys browse it; a live move or a click on the board comes back.
+  // ------------------------------------------------------------------
+
+  /** Pieces, last move, check and captures for the position after `ply` plies. */
+  private positionAt(g: Game, ply: number): Chess {
+    return new Chess(ply <= 0 ? g.startFen : g.plies[ply - 1].fenAfter);
+  }
+
+  private nav(step: NavStep): void {
+    const g = this.game;
+    if (!g) return;
+    const at = this.viewPly ?? g.plies.length;
+    const to = step === 'first' ? 0 : step === 'prev' ? at - 1 : step === 'next' ? at + 1 : g.plies.length;
+    this.navTo(to);
+  }
+
+  /** Show the position after `ply` plies (the live one when ply reaches the end). */
+  private navTo(ply: number): void {
+    const g = this.game;
+    if (!g || this.mode !== 'game' || this.modal || this.review.isOpen || this.endScene) return;
+    const total = g.plies.length;
+    const target = Math.max(0, Math.min(total, Math.round(ply)));
+    const next = target >= total ? null : target;
+    if (next === this.viewPly) return;
+    if (this.viewPly === null) {
+      // Leaving the live position: nothing stays in hand.
+      this.input.reset();
+    }
+    this.viewPly = next;
+    this.shapes.clear();
+    this.hud.setView(next);
+    this.queueHistoryRender();
+  }
+
+  /** Back to the live position (a live move, a click on the board, a game action). */
+  private leaveHistory(): void {
+    if (this.viewPly === null) return;
+    this.viewPly = null;
+    this.shapes.clear();
+    this.hud.setView(null);
+    this.queueHistoryRender();
+  }
+
+  /**
+   * Renders the wanted history position through the move queue, so it never
+   * runs while a move animates, and a move queued after it finds the board on
+   * the live position again.
+   */
+  private queueHistoryRender(): void {
+    if (this.navQueued) return;
+    this.navQueued = true;
+    void this.enqueue(async () => {
+      this.navQueued = false;
+      await this.renderHistory();
+    });
+  }
+
+  private async renderHistory(): Promise<void> {
+    const g = this.game;
+    if (!g || this.mode !== 'game') return;
+    // The end scene runs outside the queue.
+    while ((this.director.busy || this.turning) && this.game === g) await clock.wait(50, false);
+    if (this.game !== g || this.mode !== 'game') return;
+    const want = Math.min(this.viewPly ?? this.settledPly, this.settledPly);
+    const from = this.shownPly;
+    if (want !== from) {
+      if (Math.abs(want - from) === 1) await this.stepAnimation(g, from, want);
+      if (this.game !== g) return;
+      this.board.sync(this.positionAt(g, want).board());
+      this.shownPly = want;
+    }
+    this.paintPosition(g, want);
+  }
+
+  /** Slides the pieces one ply forward or back, with the move's sound. */
+  private async stepAnimation(g: Game, from: number, to: number): Promise<void> {
+    const forward = to > from;
+    const ply = g.plies[forward ? from : to];
+    if (!ply) return;
+    const before = new Chess(ply.fenBefore);
+    const castle = ply.piece === 'k' && Math.abs(ply.from.charCodeAt(0) - ply.to.charCodeAt(0)) === 2;
+    const rank = ply.from[1];
+    const rook = castle ? (ply.to[0] === 'g' ? { from: 'h' + rank, to: 'f' + rank } : { from: 'a' + rank, to: 'd' + rank }) : null;
+    const enPassant = ply.piece === 'p' && !!ply.captured && !before.get(ply.to as Parameters<Chess['get']>[0]);
+    const capSq = ply.captured ? (enPassant ? ply.to[0] + ply.from[1] : ply.to) : null;
+    const dur = 170;
+    const anims: Promise<void>[] = [];
+    if (forward) {
+      const view = this.board.pieceAt(ply.from);
+      if (capSq) {
+        const victim = this.board.detach(capSq);
+        if (victim) anims.push(this.board.fadeOut(victim, 150));
+      }
+      if (view) anims.push(this.board.moveView(view, ply.to, { dur }).then(() => {
+        if (ply.promotion && !view.destroyed) this.board.promote(view, ply.promotion);
+      }));
+      const rv = rook && this.board.pieceAt(rook.from);
+      if (rook && rv) anims.push(this.board.moveView(rv, rook.to, { dur }));
+      const after = new Chess(ply.fenAfter);
+      audio.play(after.inCheck() ? 'check' : castle ? 'castle' : ply.captured ? 'capture' : 'move', { gain: 0.55 });
+    } else {
+      const view = this.board.pieceAt(ply.to);
+      if (view) {
+        if (ply.promotion) this.board.promote(view, 'p');
+        anims.push(this.board.moveView(view, ply.from, { dur }));
+      }
+      const rv = rook && this.board.pieceAt(rook.to);
+      if (rook && rv) anims.push(this.board.moveView(rv, rook.from, { dur }));
+      if (capSq && ply.captured && !this.board.pieceAt(capSq)) {
+        const back = this.board.addPiece(capSq, ply.color === 'w' ? 'b' : 'w', ply.captured);
+        back.alpha = 0;
+        anims.push(clock.tween(back, { alpha: 1 }, dur, undefined, { scaled: false }));
+      }
+      audio.play(ply.captured ? 'capture' : 'move', { gain: 0.4, rate: 0.92 });
+    }
+    await Promise.all(anims);
+  }
+
+  /** Last move, check, captured pieces and verdict badge for the position after `ply` plies. */
+  private paintPosition(g: Game, ply: number): void {
+    const c = this.positionAt(g, ply);
+    const last = ply > 0 ? g.plies[ply - 1] : null;
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    let king: string | null = null;
+    if (c.inCheck()) for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === c.turn()) king = p.square;
+    this.board.setCheck(king);
+    this.board.setPremove(this.viewPly === null && this.premove ? [this.premove.from, this.premove.to] : null);
+    const caps: { w: PieceType[]; b: PieceType[] } = { w: [], b: [] };
+    for (const p of g.plies.slice(0, ply)) if (p.captured) caps[p.color].push(p.captured);
+    const value: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+    let diff = 0;
+    for (const row of c.board()) for (const p of row) if (p) diff += (p.color === 'w' ? 1 : -1) * value[p.type];
+    this.hud.setMaterial(caps, diff);
+    const s = settings.get();
+    const showVerdicts = s.verdicts === 'live' || (s.verdicts === 'end' && g.isOver);
+    const cls = last?.classification;
+    if (last && cls && showVerdicts && BADGED.has(cls)) this.director.pinBadge(last.to, cls);
+    else this.director.clearBadge();
+  }
+
+  /** A left press on the board: clears drawn arrows; while browsing, comes back to the live position. */
+  private onBoardPress(sq: string | null): boolean {
+    if (this.mode !== 'game') return false;
+    if (sq) this.shapes.clear();
+    if (this.viewPly !== null && sq && !this.modal && !this.review.isOpen) {
+      this.leaveHistory();
+      return true;
+    }
+    return false;
+  }
+
+  /** Mouse wheel over the board browses the moves (down = forward), like lichess. */
+  private onWheel(e: WheelEvent): void {
+    const g = this.game;
+    if (!g || this.mode !== 'game' || this.modal || this.review.isOpen || this.endScene) return;
+    const c = this.stage.fromClient(e.clientX, e.clientY);
+    const p = this.stage.screenToWorld(c.x, c.y);
+    if (!this.stage.squareAt(p.x, p.y)) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - this.wheelAt > 300) this.wheelAcc = 0;
+    this.wheelAt = now;
+    // One move per wheel notch; a touchpad's stream of small deltas adds up to one first.
+    const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    if (Math.sign(dy) !== Math.sign(this.wheelAcc)) this.wheelAcc = 0;
+    this.wheelAcc += dy;
+    if (Math.abs(this.wheelAcc) < 30) return;
+    const forward = this.wheelAcc > 0;
+    this.wheelAcc = 0;
+    this.nav(forward ? 'next' : 'prev');
+  }
+
+  /** Game over: close the review and look through the game on the board. */
+  private browseFinishedGame(): void {
+    const g = this.game;
+    this.review.close();
+    if (!g) return;
+    this.hud.setOver(true);
+    this.hud.show(true);
   }
 
   private syncHudOrientation(): void {
@@ -333,6 +629,9 @@ export class App {
   private buildHud(): void {
     const old = this.hud;
     this.hud = new Hud(document.getElementById('hud')!, {
+      nav: (step) => this.nav(step),
+      jump: (ply) => this.navTo(ply),
+      review: () => this.reopenReview(),
       takeback: () => void this.takeback(),
       draw: () => void this.offerDraw(),
       resign: () => void this.resign(),
@@ -350,7 +649,17 @@ export class App {
     this.hud.layout(this.stage.physLayout);
     this.hud.show(this.mode === 'game');
     this.syncHudOrientation();
-    if (this.game) this.refreshHud();
+    if (this.game) {
+      this.refreshHud();
+      this.hud.setView(this.viewPly);
+    }
+  }
+
+  private reopenReview(): void {
+    const g = this.game;
+    if (!g || !g.isOver || this.mode !== 'game' || this.review.isOpen || this.endScene) return;
+    this.leaveHistory();
+    this.review.open(g, settings.get().lang, 0);
   }
 
   // ------------------------------------------------------------------
@@ -371,6 +680,7 @@ export class App {
     this.fx.update();
     const g = this.game;
     if (g && this.mode === 'game') {
+      if (this.premove) this.runPremove();
       const now = performance.now();
       if (g.tick(now)) void this.onGameEnd();
       this.hud.updateClocks(g, now);
@@ -416,6 +726,7 @@ export class App {
       this.moveBusy === 0 &&
       !this.modal &&
       !this.turning &&
+      this.viewPly === null &&
       g.turn !== g.aiColor
     );
   }
@@ -423,6 +734,11 @@ export class App {
   private onDirectorBusy(b: boolean, heavy: boolean): void {
     this.skipPill.show(b && heavy && this.mode !== 'menu');
     this.hud.dim(b && heavy);
+    this.fxHeavy = b && heavy;
+    this.shapes?.setHidden(this.fxHeavy);
+    // A cinematic takes the board: whatever was in hand goes back; afterwards the selection's targets may change.
+    if (this.fxHeavy) this.input?.reset();
+    else this.input?.refresh();
     const g = this.game;
     if (!g || this.mode !== 'game') return;
     if (b && settings.get().pauseClockDuringFx && !this.clockHeld) {
@@ -434,8 +750,15 @@ export class App {
     }
   }
 
+  /** Board work queued or running (move animations, verdicts, history renders). */
+  private queueDepth = 0;
+
   private enqueue(fn: () => Promise<void>): Promise<void> {
-    const p = this.queue.then(fn).catch((err) => console.error('[queue]', err));
+    this.queueDepth++;
+    const p = this.queue
+      .then(fn)
+      .catch((err) => console.error('[queue]', err))
+      .finally(() => this.queueDepth--);
     this.queue = p;
     return p;
   }
@@ -460,7 +783,7 @@ export class App {
     void loadJSON<SavedGame>(SAVE_KEY).then((saved) => this.menu.show(saved));
     this.board.setLastMove(null);
     this.board.setCheck(null);
-    this.input.clearSelection();
+    this.resetBoardState();
     this.attractPromise = this.runAttract();
   }
 
@@ -485,6 +808,16 @@ export class App {
     while (alive() && performance.now() < end) await clock.wait(Math.min(100, end - performance.now()), false);
   }
 
+  /** A new position on the board: no premove, no history view, no drawings, nothing in hand. */
+  private resetBoardState(): void {
+    this.premove = null;
+    this.board.setPremove(null);
+    this.viewPly = null;
+    this.input?.reset();
+    this.shapes?.clear();
+    this.hud?.setView(null);
+  }
+
   async startGame(tc: TimeControl | null, names: { w: string; b: string }, opponent: OpponentSpec = { kind: 'human' }): Promise<void> {
     this.menu.hide();
     await this.stopAttract();
@@ -505,6 +838,9 @@ export class App {
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
     this.board.setPosition(g.chess.board());
+    this.shownPly = this.settledPly = 0;
+    this.endScene = false;
+    this.resetBoardState();
     this.board.setLastMove(null);
     this.board.setCheck(null);
     this.hud.resetEval();
@@ -542,6 +878,9 @@ export class App {
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
     this.board.setPosition(g.chess.board());
+    this.shownPly = this.settledPly = g.plies.length;
+    this.endScene = false;
+    this.resetBoardState();
     const last = g.plies[g.plies.length - 1];
     this.board.setLastMove(last ? [last.from, last.to] : null);
     this.updateCheck();
@@ -573,9 +912,11 @@ export class App {
     if (!g) return;
     this.hud.setNames(g.names);
     this.hud.updateClocks(g);
-    this.hud.updateMaterial(g);
+    // While browsing, the cards show the captures of the position on the board.
+    if (this.viewPly === null) this.hud.updateMaterial(g);
     this.hud.updateMoves(g.plies, settings.get().verdicts === 'live' || g.isOver);
     this.hud.updateTension(g.plies);
+    this.hud.setOver(g.isOver);
   }
 
   private persist(): void {
@@ -645,6 +986,8 @@ export class App {
 
   private async applyMove(input: MoveInput): Promise<void> {
     const g = this.game!;
+    // Every move plays on the live board: browsing ends here (queued before the move's animation).
+    this.leaveHistory();
     const fenBefore = g.fen;
     const history = g.plies.map((p) => p.uci);
     const applied = g.move(input);
@@ -656,7 +999,13 @@ export class App {
     // The clock does not run while the move plays out (animations, verdict, the board turning).
     const holdClock = settings.get().pauseClockDuringFx && g.isTimed;
     if (holdClock) g.holdClock();
-    this.input.clearSelection();
+    if (applied.ply.color === g.aiColor) {
+      // The computer moved: a piece the player picked up for a premove stays in hand.
+      this.input.refresh();
+    } else {
+      this.input.clearSelection();
+      this.cancelPremove();
+    }
     this.director.resetLowTime(applied.ply.color);
     let facts: MoveFacts;
     try {
@@ -686,9 +1035,12 @@ export class App {
       await this.director.playMove({ facts, drama, applied, card: story.card, intro: story.intro });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
+      this.shownPly = this.settledPly = plyIndex + 1;
       this.board.setLastMove([applied.ply.from, applied.ply.to]);
       this.updateCheck();
-      this.hud.updateMaterial(g);
+      if (this.viewPly === null) this.hud.updateMaterial(g);
+      // The player went back in the history while this move was waiting to play.
+      else this.queueHistoryRender();
     });
     const post = seq.then(async () => {
       if (applied.result || !(faceToFace || botNext)) return;
@@ -704,6 +1056,7 @@ export class App {
     });
     void post.finally(() => {
       this.moveBusy = Math.max(0, this.moveBusy - 1);
+      this.input.refresh();
       if (holdClock) g.releaseClock();
       if (applied.result) void this.onGameEnd();
       else if (botNext && this.game === g) void this.playBot(g);
@@ -721,7 +1074,7 @@ export class App {
           ply.drama = Math.max(ply.drama ?? 0, finalDrama.score);
           this.refreshHud();
           this.persist();
-          const latest = () => this.game === g && g.plies.length - 1 === plyIndex && !g.isOver;
+          const latest = () => this.game === g && g.plies.length - 1 === plyIndex && !g.isOver && this.viewPly === null;
           if (settings.get().verdicts === 'live' && settings.get().showEvalBar && latest()) {
             const cls = v.classification;
             const swing = Math.abs(v.winAfter - v.winBefore) >= 30;
@@ -861,12 +1214,20 @@ export class App {
     if (!g || !g.result || (g as any)._ended) return;
     (g as any)._ended = true;
     this.analyzer.stop();
-    this.input.clearSelection();
+    this.cancelPremove();
+    this.input.reset();
     this.hud.setEvalFinal(g.result.winner);
     this.persistNow();
     if (!restored) {
-      await this.queue;
-      await this.director.playEnd(g.result, (c) => g.kingSquare(c));
+      this.endScene = true;
+      try {
+        // The final position is where the end scene plays.
+        this.leaveHistory();
+        await this.queue;
+        if (this.game === g) await this.director.playEnd(g.result, (c) => g.kingSquare(c));
+      } finally {
+        this.endScene = false;
+      }
     }
     if (this.game !== g) return;
     this.refreshHud();
@@ -905,7 +1266,9 @@ export class App {
 
   private async takeback(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver || !g.canUndo() || !this.inputEnabled()) return;
+    if (!g || g.isOver || !g.canUndo()) return;
+    this.leaveHistory();
+    if (!this.inputEnabled()) return;
     const last = g.plies[g.plies.length - 1];
     // Against the computer a takeback rewinds to the human's previous turn, no questions asked.
     const undoCount = g.aiColor ? (last.color === g.aiColor ? 2 : 1) : 1;
@@ -930,6 +1293,8 @@ export class App {
     this.fx.reset();
     this.director.clearBadge();
     this.board.setPosition(g.chess.board());
+    this.shownPly = this.settledPly = g.plies.length;
+    this.resetBoardState();
     const prev = g.plies[g.plies.length - 1];
     this.board.setLastMove(prev ? [prev.from, prev.to] : null);
     this.updateCheck();
@@ -943,7 +1308,9 @@ export class App {
 
   private async offerDraw(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver || !this.inputEnabled()) return;
+    if (!g || g.isOver) return;
+    this.leaveHistory();
+    if (!this.inputEnabled()) return;
     if (g.aiColor) {
       // The computer takes a draw only when it is not better.
       const aiWin = g.aiColor === 'w' ? this.hud.evalWhite : 100 - this.hud.evalWhite;
@@ -971,7 +1338,9 @@ export class App {
 
   private async resign(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver || !this.inputEnabled()) return;
+    if (!g || g.isOver) return;
+    this.leaveHistory();
+    if (!this.inputEnabled()) return;
     this.modal = true;
     const human: Color | null = g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
     const ans = human
@@ -1110,6 +1479,15 @@ export class App {
       void this.playDemo();
       return;
     }
+    if (this.mode === 'game' && this.game && !this.modal && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(e.target)) {
+      const step: NavStep | null =
+        e.key === 'ArrowLeft' ? 'prev' : e.key === 'ArrowRight' ? 'next' : e.key === 'ArrowUp' || e.key === 'Home' ? 'first' : e.key === 'ArrowDown' || e.key === 'End' ? 'last' : null;
+      if (step) {
+        e.preventDefault();
+        this.nav(step);
+        return;
+      }
+    }
     if (e.key === 'F11') {
       e.preventDefault();
       void this.toggleFullscreen();
@@ -1155,6 +1533,7 @@ export class App {
     if (this.mode === 'replay') return this.stopHighlights();
     // The menu's background demo keeps the director busy, so only skip in a game.
     if (this.mode === 'game' && this.director.busy) return this.director.skip();
+    if (this.mode === 'game' && this.viewPly !== null) return this.leaveHistory();
     if (this.mode === 'game') {
       if (this.game && !this.game.isOver && !this.review.isOpen) void this.pause();
       else this.showMenu();
@@ -1196,6 +1575,7 @@ export class App {
     if (!g) return;
     const token = ++this.replayToken;
     this.review.close();
+    this.resetBoardState();
     this.mode = 'replay';
     this.hud.show(false);
     this.setView(false, false);
@@ -1240,6 +1620,8 @@ export class App {
     this.setLayout('game');
     this.applyView();
     this.board.setPosition(g.chess.board());
+    this.shownPly = this.settledPly = g.plies.length;
+    this.resetBoardState();
     const last = g.plies[g.plies.length - 1];
     this.board.setLastMove(last ? [last.from, last.to] : null);
     this.updateCheck();
@@ -1304,6 +1686,14 @@ export class App {
       if (token === this.attractToken || this.mode !== 'menu') this.fx.reset();
     }
   }
+}
+
+/** Keys typed into a text field are not shortcuts. */
+function isTyping(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
 export { toast };

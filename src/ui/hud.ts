@@ -6,13 +6,20 @@ import { t } from '../core/i18n.ts';
 import { h, clear, icon, fmtClock } from './dom.ts';
 import { CLASS_COLOR, CLASS_SYMBOL, hex } from '../fx/palette.ts';
 
-const VALUE: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const ORDER: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Below this dock height (px) the stack layout shows a one-line move rail instead of a list. */
 const RAIL_MAX = 96;
 
+export type NavStep = 'first' | 'prev' | 'next' | 'last';
+
 export interface HudActions {
+  /** Browse the move history (only the board view changes, never the game). */
+  nav(step: NavStep): void;
+  /** Show the position after `ply` plies (0 = start). */
+  jump(ply: number): void;
+  /** Reopen the game review once the game is over. */
+  review(): void;
   takeback(): void;
   draw(): void;
   resign(): void;
@@ -60,19 +67,24 @@ function drawTension(svg: SVGSVGElement, valEl: HTMLElement, plies: PlyRecord[])
   valEl.classList.toggle('hot', last >= 66);
 }
 
-/** Renders the move list as numbered rows (white move, black move). */
-function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean): void {
+/**
+ * Renders the move list as numbered rows (white move, black move). `cursor` is
+ * the index of the ply the board shows (the last one when live).
+ */
+function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean, cursor: number): void {
   const rows = Math.ceil(plies.length / 2);
   clear(el);
+  el.classList.toggle('browsing', cursor < plies.length - 1);
   for (let r = 0; r < rows; r++) {
     const row = h('div', { class: 'move-row' }, h('span', { class: 'move-num' }, `${r + 1}.`));
     for (let k = 0; k < 2; k++) {
-      const p = plies[r * 2 + k];
+      const i = r * 2 + k;
+      const p = plies[i];
       if (!p) {
         row.appendChild(h('span', { class: 'move' }));
         continue;
       }
-      const cell = h('span', { class: 'move' + (r * 2 + k === plies.length - 1 ? ' last' : '') }, p.san);
+      const cell = h('span', { class: 'move' + (i === cursor ? ' last' : '') + (i > cursor ? ' ahead' : ''), 'data-ply': i, role: 'button' }, p.san);
       if (showVerdicts && p.classification && p.classification !== 'good') {
         const c = p.classification;
         cell.appendChild(h('i', { class: `cls cls-${c}`, style: `--c:${hex(CLASS_COLOR[c])}`, title: c }, CLASS_SYMBOL[c]));
@@ -87,6 +99,38 @@ function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean)
 function scrollToEnd(el: HTMLElement): void {
   el.scrollTop = el.scrollHeight;
   el.scrollLeft = el.scrollWidth;
+}
+
+/** Scrolls the highlighted move into view inside its list only (never the page). */
+function scrollToCursor(el: HTMLElement): void {
+  const cur = el.querySelector<HTMLElement>('.move.last');
+  if (!cur) return;
+  const box = el.getBoundingClientRect();
+  const r = cur.getBoundingClientRect();
+  if (r.top < box.top) el.scrollTop -= box.top - r.top + 4;
+  else if (r.bottom > box.bottom) el.scrollTop += r.bottom - box.bottom + 4;
+  if (r.left < box.left) el.scrollLeft -= box.left - r.left + 8;
+  else if (r.right > box.right) el.scrollLeft += r.right - box.right + 8;
+}
+
+/** ⏮ ◀ ▶ ⏭ under a move list. */
+class MoveNav {
+  el: HTMLElement;
+  private btns: Record<NavStep, HTMLButtonElement>;
+
+  constructor(go: (s: NavStep) => void, labels: Record<NavStep, string>) {
+    const b = (step: NavStep) =>
+      h('button', { class: `nav-btn nav-${step}`, 'data-nav': step, onclick: () => go(step), 'aria-label': labels[step], title: labels[step] }, icon(step, 18));
+    this.btns = { first: b('first'), prev: b('prev'), next: b('next'), last: b('last') };
+    this.el = h('div', { class: 'move-nav', role: 'toolbar' }, this.btns.first, this.btns.prev, this.btns.next, this.btns.last);
+  }
+
+  /** `at` = plies shown on the board, `total` = plies played. */
+  set(at: number, total: number): void {
+    this.btns.first.disabled = this.btns.prev.disabled = at <= 0;
+    this.btns.next.disabled = this.btns.last.disabled = at >= total;
+    this.el.classList.toggle('behind', at < total);
+  }
 }
 
 class PlayerCard {
@@ -178,6 +222,10 @@ export class Hud {
   private lastEval = 50;
   private plies: PlyRecord[] = [];
   private showVerdicts = false;
+  /** Plies shown on the board while browsing the history (null = live). */
+  private viewPly: number | null = null;
+  private nav: MoveNav;
+  private sheetNav: MoveNav;
   private lastLayout: Layout | null = null;
   private visible = false;
 
@@ -185,7 +233,14 @@ export class Hud {
     this.evalFill = h('div', { class: 'eval-fill' });
     this.evalLabel = h('div', { class: 'eval-label' }, '0.0');
     this.evalBar = h('div', { class: 'evalbar', title: t('evalLabel') }, this.evalFill, this.evalLabel);
-    this.movesEl = h('div', { class: 'moves', role: 'list', 'data-empty': t('noMoves') });
+    const jump = (e: MouseEvent) => {
+      const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-ply]');
+      if (cell) act.jump(Number(cell.dataset.ply) + 1);
+    };
+    const navLabels: Record<NavStep, string> = { first: t('navFirst'), prev: t('navPrev'), next: t('navNext'), last: t('navLast') };
+    this.nav = new MoveNav((s) => act.nav(s), navLabels);
+    this.sheetNav = new MoveNav((s) => act.nav(s), navLabels);
+    this.movesEl = h('div', { class: 'moves', role: 'list', 'data-empty': t('noMoves'), onclick: jump });
     this.tensionSvg = tensionSvg();
     this.tensionVal = h('span', { class: 'tension-val' }, '0');
     const btn = (name: string, label: string, action: string, fn: () => void, cls = '') =>
@@ -200,6 +255,7 @@ export class Hud {
         btn('draw', t('offerDraw'), 'draw', () => act.draw()),
         btn('flag', t('resign'), 'resign', () => act.resign(), 'act-danger'),
         btn('pause', t('pause'), 'pause', () => act.pause()),
+        btn('review', t('review'), 'review', () => act.review(), 'act-review'),
       ),
       h(
         'div',
@@ -219,14 +275,14 @@ export class Hud {
         'div',
         { class: 'panel-mid' },
         h('div', { class: 'tension' }, h('div', { class: 'tension-head' }, h('span', { class: 'label' }, t('tension')), this.tensionVal), this.tensionSvg),
-        h('div', { class: 'moves-wrap' }, h('div', { class: 'label' }, t('moves')), this.movesEl),
+        h('div', { class: 'moves-wrap' }, h('div', { class: 'label' }, t('moves')), this.movesEl, this.nav.el),
         this.actions,
       ),
       this.cards.w.el,
     );
 
     // Phone sheet: full move list, tension and the secondary actions.
-    this.sheetMoves = h('div', { class: 'moves sheet-moves', role: 'list', 'data-empty': t('noMoves') });
+    this.sheetMoves = h('div', { class: 'moves sheet-moves', role: 'list', 'data-empty': t('noMoves'), onclick: jump });
     this.sheetTension = tensionSvg();
     this.sheetTensionVal = h('span', { class: 'tension-val' }, '0');
     this.sheetEval = h('span', { class: 'sheet-eval' }, '0.0');
@@ -257,6 +313,7 @@ export class Hud {
           h('div', { class: 'label sheet-label' }, t('moves')),
           this.sheetMoves,
         ),
+        this.sheetNav.el,
         h(
           'div',
           { class: 'sheet-actions' },
@@ -343,13 +400,19 @@ export class Hud {
   }
 
   private openSheet(): void {
-    renderMoves(this.sheetMoves, this.plies, this.showVerdicts);
+    renderMoves(this.sheetMoves, this.plies, this.showVerdicts, this.cursor);
+    this.sheetNav.set(this.viewPly ?? this.plies.length, this.plies.length);
     drawTension(this.sheetTension, this.sheetTensionVal, this.plies);
     this.sheetEval.textContent = this.evalLabel.textContent;
     this.sheet.classList.add('open');
     this.root.classList.add('sheet-open');
     window.addEventListener('keydown', this.onSheetKey, true);
-    requestAnimationFrame(() => scrollToEnd(this.sheetMoves));
+    requestAnimationFrame(() => (this.viewPly === null ? scrollToEnd(this.sheetMoves) : scrollToCursor(this.sheetMoves)));
+  }
+
+  /** Index of the highlighted ply in the move list. */
+  private get cursor(): number {
+    return (this.viewPly ?? this.plies.length) - 1;
   }
 
   /** Closes the phone sheet; returns whether it was open (for a back-button handler). */
@@ -409,13 +472,44 @@ export class Hud {
   }
 
   updateMaterial(game: Game): void {
-    const caps = game.captures();
     const m = game.material();
-    const sum = (arr: PieceType[]) => arr.reduce((a, p) => a + VALUE[p], 0);
-    void sum;
-    const diff = m.w - m.b;
+    this.setMaterial(game.captures(), m.w - m.b);
+  }
+
+  /** Captured pieces per side and White's material lead (also for a position in the history). */
+  setMaterial(caps: { w: PieceType[]; b: PieceType[] }, diff: number): void {
     this.cards.w.setCaptures(caps.w, diff);
     this.cards.b.setCaptures(caps.b, -diff);
+  }
+
+  /** The game is over: the game actions make way for a review button. */
+  setOver(on: boolean): void {
+    this.root.classList.toggle('over', on);
+  }
+
+  /**
+   * Which position the board shows: `null` for the live one, otherwise the
+   * number of plies (0 = start). Highlights that move and updates the arrows.
+   */
+  setView(ply: number | null): void {
+    this.viewPly = ply;
+    this.root.classList.toggle('browsing', ply !== null);
+    this.paintCursor(this.movesEl);
+    if (this.sheetOpen) this.paintCursor(this.sheetMoves);
+    this.nav.set(ply ?? this.plies.length, this.plies.length);
+    this.sheetNav.set(ply ?? this.plies.length, this.plies.length);
+  }
+
+  private paintCursor(el: HTMLElement): void {
+    const cur = this.cursor;
+    el.classList.toggle('browsing', cur < this.plies.length - 1);
+    el.querySelectorAll<HTMLElement>('[data-ply]').forEach((c) => {
+      const i = Number(c.dataset.ply);
+      c.classList.toggle('last', i === cur);
+      c.classList.toggle('ahead', i > cur);
+    });
+    if (this.viewPly === null) scrollToEnd(el);
+    else scrollToCursor(el);
   }
 
   private setFill(pct: number | string): void {
@@ -476,15 +570,24 @@ export class Hud {
     // Late verdict badges widen the rail; keep following the latest move unless the player scrolled back.
     const m = this.movesEl;
     const atEnd = m.scrollLeft + m.clientWidth >= m.scrollWidth - 8 && m.scrollTop + m.clientHeight >= m.scrollHeight - 8;
-    renderMoves(m, plies, showVerdicts);
-    if (atEnd) scrollToEnd(m);
+    if (this.viewPly !== null && this.viewPly >= plies.length) this.viewPly = null;
+    const top = m.scrollTop;
+    const left = m.scrollLeft;
+    renderMoves(m, plies, showVerdicts, this.cursor);
+    this.nav.set(this.viewPly ?? plies.length, plies.length);
+    this.sheetNav.set(this.viewPly ?? plies.length, plies.length);
+    if (this.viewPly !== null) {
+      m.scrollTop = top;
+      m.scrollLeft = left;
+      scrollToCursor(m);
+    } else if (atEnd) scrollToEnd(m);
     if (this.sheetOpen) {
-      renderMoves(this.sheetMoves, plies, showVerdicts);
-      scrollToEnd(this.sheetMoves);
+      renderMoves(this.sheetMoves, plies, showVerdicts, this.cursor);
+      if (this.viewPly === null) scrollToEnd(this.sheetMoves);
     }
     if (plies.length !== this.moveCount) {
       this.moveCount = plies.length;
-      scrollToEnd(this.movesEl);
+      if (this.viewPly === null) scrollToEnd(this.movesEl);
     }
   }
 

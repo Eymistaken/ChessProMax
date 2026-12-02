@@ -117,6 +117,7 @@ export function openSettings(onClose?: () => void): void {
         toggle(t('sEvalBar'), () => s().showEvalBar, (v) => settings.update({ showEvalBar: v })),
         toggle(t('sPauseClock'), () => s().pauseClockDuringFx, (v) => settings.update({ pauseClockDuringFx: v })),
         toggle(t('sAutoQueen'), () => s().autoQueen, (v) => settings.update({ autoQueen: v })),
+        toggle(t('sPremove'), () => s().premove, (v) => settings.update({ premove: v }), t('sPremoveDesc')),
         toggle(t('sCoords'), () => s().coordinates, (v) => settings.update({ coordinates: v })),
         toggle(t('sDots'), () => s().legalDots, (v) => settings.update({ legalDots: v })),
       ),

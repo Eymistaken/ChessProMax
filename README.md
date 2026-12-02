@@ -38,6 +38,9 @@ chmod +x ChessProMax-*-x86_64.AppImage
 - **Bilgisayara karşı:** cihazın içinde çalışan Stockfish 19, lichess'teki gibi 8 seviye (yaklaşık 800'den 2700'e). Beyaz, siyah ya da rastgele renk; siyahla oynarken tahta sana göre döner. Geri alma senin önceki hamlene döner, beraberlik teklifini Stockfish konuma bakarak kabul eder ya da reddeder.
 - **Yüz yüze oyun:** telefon ya da tablet iki oyuncunun arasında masada dururken taşlar, yazılar, sinematik çekimler ve 3B tahta çekimleri sırası gelen oyuncuya döner. Dönüş, hamlenin bütün animasyonları ve değerlendirmesi bittikten sonra olur; bu sırada saat işlemez. Siyahın saat şeridi her zaman siyaha dönüktür. Android'de kendiliğinden açıktır, diğer cihazlarda Ayarlar'dan açılır. Yan yana oturulan akıllı tahtada kapalı kalır.
 - **Dokunmatik:** dokun-dokun ya da sürükle-bırak; parmak altında taş biraz yukarı kalkar.
+- **Önceden hamle (premove):** bilgisayara karşı, rakip düşünürken ya da hamlesi daha oynanırken bir sonraki hamleni hazırlarsın; kareleri mavi yanar ve sıra sana geldiği anda oynanır. Rakibin hamlesinden sonra kurala uymuyorsa sessizce düşer. Sağ tık, boş kareye tıklamak ya da geri almak iptal eder; terfide otomatik vezir seçilir. Ayarlar'dan kapatılabilir.
+- **Hamle geçmişinde gezinme:** ◀ ▶ düğmeleri, ← → tuşları, tahta üzerinde fare tekerleği ya da hamle listesinde bir hamleye tıklayarak eski konumlara bakılır. Yalnızca görüntü değişir, maç sürer: taşlar adım adım kayar, alınan taş geri gelir, oyuncu şeritlerindeki alınan taşlar ve hamlenin değerlendirme rozeti o ana göre gösterilir. Tahtaya tıklamak, ⏭ ya da yeni bir hamle canlı konuma döndürür. Maç bitince "Hamleleri incele" ile bütün maç tahtada gezilir.
+- **Ok ve daire çizme (fare):** sağ tıkla bir kareye basıp bırakınca daire, başka kareye sürükleyince ok çizilir; at hamlesi okları L şeklinde kıvrılır. Shift ya da Ctrl kırmızı, Alt mavi, Shift+Alt sarı çizer. Aynı oku tekrar çizmek siler, başka renkle çizmek rengini değiştirir, tahtaya sol tıklamak hepsini temizler.
 - **Hamle yargıcı (Stockfish 19 lite, WASM), ayarlanabilir güç:** Hafif, Dengeli, Güçlü ve Derin arasından seçilir; efektleri ve cümleleri seçen motorun ne kadar düşüneceğini belirler. kitap, muhteşem (!!), harika (!), en iyi, mükemmel, iyi, kusurlu (?!), hata (?), büyük hata (??), kaçırılan, zorunlu. Yanlış "muhteşem" ya da yanlış "büyük hata" vermemek için tutucu eşikler kullanılır.
 - **Motif tespiti:** çatal, kraliyet ve aile çatalı, açmaz, şiş, açarak saldırı, açarak ve çifte şah, fedalar, boğma ve son sıra matı, terfi ve alt terfi, geçer piyon, kral yürüyüşü, ilk kan...
 - **Efekt yönetmeni:** her hamleye 0–100 arası bir "drama" puanı verir. Sessiz hamleler temiz kalır, büyük anlar patlar. Her sahne kamera hareketi, renk derecelendirmesi, yazı stili, parçacık türü, ses ve taşın yok oluş biçimi (parçalanma, toz olma, yanma, fırlatma, kesilme...) havuzlarından rastgele kurulur; aynı motif nadiren iki kez aynı görünür.
@@ -56,6 +59,9 @@ chmod +x ChessProMax-*-x86_64.AppImage
 
 | Tuş | İşlev |
 |---|---|
+| ← / → | Önceki / sonraki hamleye bak (fare tekerleği de olur) |
+| ↑ / Home, ↓ / End | İlk konum, canlı konum |
+| Sağ tık (tahtada) | Daire; sürükleyince ok. Shift/Ctrl kırmızı, Alt mavi, Shift+Alt sarı |
 | F11 | Tam ekran |
 | Boşluk / Esc | Sinematik sahneyi hızlandır (ekrana dokunmak da hızlandırır) |
 | Shift+D (ana menüde) | Demo: Morphy'nin Opera Maçı tüm efektlerle oynanır (kaydedilmez) |
@@ -105,6 +111,8 @@ npm run dist         # Debian 12 konteynerinde AppImage -> release/
 On big moments the game cuts away from the board to full-screen cinematic shots (rim-lit close-ups in darkness, a knight with glowing eyes in a starfield, a silhouette against a blood-red moon, manga speed-line panels with the piece's movement sigil, neon sigils), or leans the whole board back in 3D (a red-lit board with the king toppling, foggy noir, a neon move path). Every piece keeps a biography through the game and gets its own persona, chapter cards, a fighting-game style intro on its first big moment and a signature landing. Cinematic text is in English.
 
 A local Stockfish 19 opponent offers eight levels, from about 800 to 2700. In face-to-face play on a phone or tablet lying between two players, the pieces, captions and cinematics turn to the player to move once the previous move has finished playing out, and the clock waits meanwhile. Thirty signature set pieces (among them a rook that turns red, sees the king and cuts straight through it) and composable one-second flourishes keep the edits varied, and a freshness memory makes sure the same effect never plays twice in a row. Pieces have glowing eyes whose light falls onto their bodies, and highlighted squares light the pieces from below.
+
+Against the computer you can premove: queue your next move while it thinks and it is played the instant your turn comes. The move history can be browsed at any time with the arrow buttons, the arrow keys, the mouse wheel over the board or by clicking a move; only the view changes, so you can see who took what while the game goes on. With a mouse, right-click draws circles and arrows on the board the way lichess does (Shift/Ctrl red, Alt blue, Shift+Alt yellow; knight arrows bend like on chess.com).
 
 Full chess rules, timed and untimed modes, resume after quitting, game review with accuracy and an automatic highlight reel, adjustable effect intensity and frequency, a photosensitive mode, and a Turkish or English interface.
 

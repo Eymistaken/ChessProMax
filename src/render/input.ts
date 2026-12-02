@@ -2,22 +2,34 @@ import type { Stage } from './stage.ts';
 import type { BoardView, PieceView } from './board.ts';
 
 export interface InputDelegate {
-  /** Whether interaction is currently allowed at all. */
+  /** Whether pieces can be picked up at all right now (to move, or to premove). */
   enabled(): boolean;
-  /** Can the piece on this square be picked up by the side to move? */
+  /** Can the piece on this square be picked up? */
   canPick(sq: string): boolean;
-  /** Legal target squares from a square. */
+  /** Target squares from a square (legal moves, or premove squares). */
   targets(sq: string): { to: string; capture: boolean }[];
-  /** Commit a move. Returns true if accepted (board will animate). */
-  commit(from: string, to: string, dragged: boolean): void;
+  /**
+   * Play (or queue as a premove) a move. Returns true when the app took over
+   * the piece (it animates to its square, or a promotion picker opened);
+   * false snaps the piece back to where it came from.
+   */
+  commit(from: string, to: string, dragged: boolean): boolean;
   onPick?(sq: string): void;
   onIllegal?(): void;
+  /**
+   * Any left press, before anything else. `sq` is the square under it, or
+   * null off the board. Returning true swallows the press.
+   */
+  onPress?(sq: string | null): boolean;
+  /** A press on the board that neither picked a piece nor made a move (cancels a premove). */
+  onMiss?(): void;
   /** Tap while input is disabled (used for skip). */
   onBlockedTap?(): void;
 }
 
 /**
- * Pointer/touch handling: tap-tap and drag-and-drop, single active pointer.
+ * Pointer/touch handling: tap-tap and drag-and-drop, single active pointer,
+ * left mouse button only (the right one draws arrows, see shapes.ts).
  */
 export class BoardInput {
   private selected: string | null = null;
@@ -43,11 +55,55 @@ export class BoardInput {
     return this.stage.screenToWorld(c.x, c.y);
   }
 
+  get selection(): string | null {
+    return this.selected;
+  }
+
   clearSelection(): void {
     this.selected = null;
     this.targets = [];
     this.board.setSelection(null);
     this.board.setHover(null);
+  }
+
+  /** Drops a drag in progress (the piece goes home). Returns whether there was one. */
+  cancelDrag(): boolean {
+    const v = this.dragging;
+    const from = this.dragOrigin;
+    if (!v || !from) return false;
+    this.dragging = null;
+    this.dragOrigin = null;
+    this.pointerId = null;
+    this.downSq = null;
+    this.release(v, from);
+    this.board.setHover(null);
+    return true;
+  }
+
+  /** Forget everything in hand: drag, selection, hover (new position on the board). */
+  reset(): void {
+    this.cancelDrag();
+    this.pointerId = null;
+    this.downSq = null;
+    this.clearSelection();
+  }
+
+  /**
+   * The rules changed under a selection (the opponent moved, a premove became
+   * a real move): recompute its targets, or drop it when the piece can no
+   * longer be picked.
+   */
+  refresh(): void {
+    const sq = this.selected;
+    if (!sq) return;
+    const v = this.board.pieceAt(sq);
+    if (!this.d.enabled() || !this.d.canPick(sq) || !v || (this.dragging && this.dragging !== v)) {
+      this.cancelDrag();
+      this.clearSelection();
+      return;
+    }
+    this.targets = this.d.targets(sq);
+    this.board.setSelection(sq, this.targets);
   }
 
   private select(sq: string): void {
@@ -61,14 +117,26 @@ export class BoardInput {
     return !!sq && this.targets.some((t) => t.to === sq);
   }
 
+  /** Puts a lifted piece back on its square (if it still exists). */
+  private release(v: PieceView, home: string): void {
+    if (this.board.held === v) this.board.held = null;
+    if (v.destroyed) return;
+    const p = this.stage.squareCenter(v.square || home);
+    v.position.set(p.x, p.y);
+    v.setLift(0);
+    v.zIndex = 10;
+  }
+
   private down(e: PointerEvent): void {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (this.pointerId !== null) return;
+    const p = this.world(e);
+    const sq = this.stage.squareAt(p.x, p.y);
+    if (this.d.onPress?.(sq)) return;
     if (!this.d.enabled()) {
       this.d.onBlockedTap?.();
       return;
     }
-    const p = this.world(e);
-    const sq = this.stage.squareAt(p.x, p.y);
     if (!sq) {
       this.clearSelection();
       return;
@@ -82,6 +150,7 @@ export class BoardInput {
       const from = this.selected;
       this.clearSelection();
       this.pointerId = null;
+      this.downSq = null;
       this.d.commit(from, sq, false);
       return;
     }
@@ -91,6 +160,8 @@ export class BoardInput {
       if (this.selected) this.d.onIllegal?.();
       this.clearSelection();
       this.pointerId = null;
+      this.downSq = null;
+      this.d.onMiss?.();
     }
   }
 
@@ -101,11 +172,18 @@ export class BoardInput {
       if (dist < Math.max(6, this.stage.layout.sq * 0.12)) return;
       if (!this.selected || this.selected !== this.downSq) return;
       const v = this.board.pieceAt(this.downSq);
-      if (!v) return;
+      if (!v || v.destroyed) return;
       this.dragging = v;
       this.dragOrigin = this.downSq;
+      this.board.held = v;
       v.zIndex = 100;
       v.setLift(1);
+    }
+    if (this.dragging.destroyed) {
+      // Captured while in hand (the opponent moved during a premove drag).
+      this.cancelDrag();
+      this.clearSelection();
+      return;
     }
     const p = this.world(e);
     // Lift the piece slightly above the finger on touch screens.
@@ -125,19 +203,22 @@ export class BoardInput {
       const from = this.dragOrigin;
       this.dragging = null;
       this.dragOrigin = null;
+      this.downSq = null;
       this.board.setHover(null);
+      if (v.destroyed) {
+        if (this.board.held === v) this.board.held = null;
+        this.clearSelection();
+        return;
+      }
       if (sq && sq !== from && this.isTarget(sq) && this.d.enabled()) {
         this.clearSelection();
-        this.d.commit(from, sq, true);
+        // The app owns the piece now unless it refused the move.
+        if (this.board.held === v) this.board.held = null;
+        if (!this.d.commit(from, sq, true)) this.release(v, from);
       } else {
-        // Snap back.
         if (sq && sq !== from) this.d.onIllegal?.();
-        const home = this.stage.squareCenter(from);
-        v.position.set(home.x, home.y);
-        v.setLift(0);
-        v.zIndex = 10;
+        this.release(v, from);
       }
-      this.downSq = null;
       return;
     }
     // Tap on an already selected square deselects it.
@@ -147,15 +228,8 @@ export class BoardInput {
 
   private cancel(e: PointerEvent): void {
     if (e.pointerId !== this.pointerId) return;
+    this.cancelDrag();
     this.pointerId = null;
-    if (this.dragging && this.dragOrigin) {
-      const home = this.stage.squareCenter(this.dragOrigin);
-      this.dragging.position.set(home.x, home.y);
-      this.dragging.setLift(0);
-      this.dragging.zIndex = 10;
-    }
-    this.dragging = null;
-    this.dragOrigin = null;
     this.downSq = null;
     this.board.setHover(null);
   }

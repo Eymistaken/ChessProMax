@@ -24,6 +24,17 @@ export interface ShapesDelegate {
   onStart(): boolean;
 }
 
+/** An arrow (or circle) the app draws itself, e.g. the engine's best moves in the analysis. */
+export interface AutoShape {
+  orig: string;
+  dest: string;
+  color: number;
+  /** 0..1, default 1. */
+  alpha?: number;
+  /** A slimmer arrow (second choices). */
+  thin?: boolean;
+}
+
 type Pt = { x: number; y: number };
 
 function brushFor(e: MouseEvent): Brush {
@@ -41,6 +52,8 @@ function brushFor(e: MouseEvent): Brush {
  */
 export class BoardShapes {
   shapes: Shape[] = [];
+  /** Arrows from the app (engine lines), drawn under the player's own. */
+  private auto: AutoShape[] = [];
   private cur: { orig: string; dest: string | null; brush: Brush } | null = null;
   private layer = new Container();
   private g = new Graphics();
@@ -78,6 +91,17 @@ export class BoardShapes {
     if (!this.shapes.length && !this.cur) return;
     this.shapes = [];
     this.cur = null;
+    this.redraw();
+  }
+
+  /** Replaces the app's own arrows (the player's drawings stay). */
+  setAuto(list: AutoShape[]): void {
+    const same = list.length === this.auto.length && list.every((a, i) => {
+      const b = this.auto[i];
+      return a.orig === b.orig && a.dest === b.dest && a.color === b.color && a.alpha === b.alpha && a.thin === b.thin;
+    });
+    if (same) return;
+    this.auto = list;
     this.redraw();
   }
 
@@ -153,12 +177,22 @@ export class BoardShapes {
     g.clear();
     const list: (Shape & { current?: boolean })[] = [...this.shapes];
     if (this.cur?.dest) list.push({ orig: this.cur.orig, dest: this.cur.dest, brush: this.cur.brush, current: true });
-    this.layer.visible = !this.hidden && list.length > 0;
+    this.layer.visible = !this.hidden && list.length + this.auto.length > 0;
     if (!this.layer.visible) return;
     const sq = this.stage.layout.sq;
     // Arrows that end on the same square stop short so their heads do not overlap.
     const ends = new Map<string, number>();
-    for (const s of list) if (s.orig !== s.dest) ends.set(s.dest, (ends.get(s.dest) ?? 0) + 1);
+    for (const s of [...this.auto, ...list]) if (s.orig !== s.dest) ends.set(s.dest, (ends.get(s.dest) ?? 0) + 1);
+    for (const s of this.auto) {
+      const a = this.stage.squareCenter(s.orig);
+      const alpha = s.alpha ?? 1;
+      if (s.orig === s.dest) {
+        g.circle(a.x, a.y, sq / 2 - (sq * 4) / 64 / 2).stroke({ color: s.color, alpha, width: (sq * 4) / 64 });
+        continue;
+      }
+      const b = this.stage.squareCenter(s.dest);
+      g.poly(arrowOutline(a, b, sq, (ends.get(s.dest) ?? 0) > 1, !!s.thin)).fill({ color: s.color, alpha });
+    }
     for (const s of list) {
       const color = COLOR[s.brush];
       const alpha = s.current ? 0.9 : 1;

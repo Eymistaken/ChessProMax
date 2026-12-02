@@ -66,6 +66,10 @@ export interface Settings {
   aiLevel: number;
   /** The human's color against the computer. */
   aiSide: 'w' | 'b' | 'random';
+  /** Last championship position picked. */
+  lastChampion: string;
+  /** Clock for championship positions ('untimed' or an id like '5+3'). */
+  champTc: string;
 }
 
 export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
@@ -149,6 +153,8 @@ export function defaultSettings(): Settings {
     opponent: 'human',
     aiLevel: 3,
     aiSide: 'w',
+    lastChampion: '',
+    champTc: 'untimed',
   };
 }
 

@@ -197,6 +197,14 @@ export class Director {
 
   private badgeInfo: { sq: string; cls: MoveVerdict['classification'] } | null = null;
 
+  /** Pins a verdict badge without any fanfare (browsing the move history). */
+  pinBadge(sq: string, cls: MoveVerdict['classification']): void {
+    if (this.badgeInfo?.sq === sq && this.badgeInfo.cls === cls && this.badgeRemover) return;
+    this.clearBadge();
+    this.badgeRemover = this.fx.badge(sq, cls);
+    this.badgeInfo = { sq, cls };
+  }
+
   /** Re-pin the current badge (after the board orientation changed). */
   refreshBadge(): void {
     const b = this.badgeInfo;
@@ -275,8 +283,8 @@ export class Director {
     };
     const blocking = level >= 2 || facts.isMate || !!facts.promotion;
     if (blocking) this.setBusy(true, level >= 3 || facts.isMate);
-    board.setSelection(null);
-    board.setHover(null);
+    // The board selection belongs to the input layer: while the computer's move
+    // plays, the player may already be picking a premove.
     try {
       if (p.intro && level >= 3 && !p.replay && fx.I > 0.25 && !facts.isMate && chance(0.85)) {
         await introCard(fx, view, p.intro, SCHEMES[this.sides[facts.color]][0]);

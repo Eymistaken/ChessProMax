@@ -8,6 +8,8 @@ import { toast } from './overlays.ts';
 
 export interface ReviewHandlers {
   highlights(): void;
+  /** Close the review and look through the moves on the board. */
+  browse(): void;
   rematch(): void;
   home(): void;
 }
@@ -127,6 +129,7 @@ export class Review {
           { class: 'rv-actions' },
           h('button', { class: 'btn primary', onclick: () => this.hnd.highlights() }, icon('film', 18), t('highlights')),
           h('button', { class: 'btn', onclick: () => this.hnd.rematch() }, icon('rematch', 18), t('rematch')),
+          h('button', { class: 'btn ghost', 'data-action': 'browse', onclick: () => this.hnd.browse() }, icon('board', 18), t('browseBoard')),
           h('button', { class: 'btn ghost', onclick: pgn }, icon('copy', 18), t('copyPgn')),
           h('button', { class: 'btn ghost', onclick: () => this.hnd.home() }, icon('home', 18), t('home')),
         ),

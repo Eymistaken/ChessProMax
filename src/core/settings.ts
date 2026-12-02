@@ -46,6 +46,8 @@ export interface Settings {
   coordinates: boolean;
   legalDots: boolean;
   autoQueen: boolean;
+  /** Queue a move while the computer thinks (played at once when the turn comes). */
+  premove: boolean;
   quality: Quality;
   names: { w: string; b: string };
   lastTimeControl: string;
@@ -137,6 +139,7 @@ export function defaultSettings(): Settings {
     coordinates: true,
     legalDots: true,
     autoQueen: false,
+    premove: true,
     quality: 'auto',
     names: { w: '', b: '' },
     lastTimeControl: '5+3',

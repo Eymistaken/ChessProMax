@@ -353,6 +353,8 @@ export class Stage {
   hlLayer = new Container();
   underFx = new Container();
   pieceLayer = new Container();
+  /** Arrows and circles the player draws (right mouse button), above the pieces. */
+  drawLayer = new Container();
   overFx = new Container();
   /** Screen-space effects (unaffected by camera), still inside `scene`. */
   screenFx = new Container();
@@ -403,7 +405,7 @@ export class Stage {
 
     this.app.stage.addChild(this.scene, this.top);
     this.scene.addChild(this.bg, this.world, this.screenFx);
-    this.world.addChild(this.boardLayer, this.hlLayer, this.underFx, this.pieceLayer, this.overFx);
+    this.world.addChild(this.boardLayer, this.hlLayer, this.underFx, this.pieceLayer, this.drawLayer, this.overFx);
     this.pieceLayer.sortableChildren = true;
 
     this.backdrop = new Sprite(backdropTexture());

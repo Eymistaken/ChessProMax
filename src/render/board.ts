@@ -13,16 +13,18 @@ export interface BoardTheme {
   lastMoveAlpha: number;
   select: number;
   dot: number;
+  /** Squares of a queued premove. */
+  premove: number;
 }
 
 export const BOARD_THEMES: BoardTheme[] = [
-  { id: 'walnut', name: { tr: 'Ceviz', en: 'Walnut' }, light: 0xf0d9b5, dark: 0xb58863, lastMove: 0xcdd26a, lastMoveAlpha: 0.62, select: 0x829769, dot: 0x3b2a1a },
-  { id: 'tournament', name: { tr: 'Turnuva', en: 'Tournament' }, light: 0xebecd0, dark: 0x739552, lastMove: 0xf5f682, lastMoveAlpha: 0.55, select: 0xbaca44, dot: 0x1e2a12 },
-  { id: 'noir', name: { tr: 'Noir', en: 'Noir' }, light: 0xd6d3cc, dark: 0x4a4744, lastMove: 0xe8c547, lastMoveAlpha: 0.45, select: 0x9e9a8f, dot: 0x111111 },
-  { id: 'ice', name: { tr: 'Buz', en: 'Ice' }, light: 0xdee3e6, dark: 0x8ca2ad, lastMove: 0x9bc0e0, lastMoveAlpha: 0.6, select: 0x6f8fa8, dot: 0x1b2a33 },
-  { id: 'crimson', name: { tr: 'Kızıl', en: 'Crimson' }, light: 0xeadad2, dark: 0x9a3b34, lastMove: 0xf2b45a, lastMoveAlpha: 0.5, select: 0xc7665a, dot: 0x2a0c0a },
-  { id: 'midnight', name: { tr: 'Gece', en: 'Midnight' }, light: 0xa7adbd, dark: 0x464d63, lastMove: 0x7fb3d5, lastMoveAlpha: 0.5, select: 0x6a7aa0, dot: 0x0c0f18 },
-  { id: 'marble', name: { tr: 'Mermer', en: 'Marble' }, light: 0xe8e4dc, dark: 0x9b948a, lastMove: 0xd9c27a, lastMoveAlpha: 0.55, select: 0x8a8272, dot: 0x2b2722 },
+  { id: 'walnut', name: { tr: 'Ceviz', en: 'Walnut' }, light: 0xf0d9b5, dark: 0xb58863, lastMove: 0xcdd26a, lastMoveAlpha: 0.62, select: 0x829769, dot: 0x3b2a1a, premove: 0x3b6fb6 },
+  { id: 'tournament', name: { tr: 'Turnuva', en: 'Tournament' }, light: 0xebecd0, dark: 0x739552, lastMove: 0xf5f682, lastMoveAlpha: 0.55, select: 0xbaca44, dot: 0x1e2a12, premove: 0x3b6fb6 },
+  { id: 'noir', name: { tr: 'Noir', en: 'Noir' }, light: 0xd6d3cc, dark: 0x4a4744, lastMove: 0xe8c547, lastMoveAlpha: 0.45, select: 0x9e9a8f, dot: 0x111111, premove: 0x3b6fb6 },
+  { id: 'ice', name: { tr: 'Buz', en: 'Ice' }, light: 0xdee3e6, dark: 0x8ca2ad, lastMove: 0x9bc0e0, lastMoveAlpha: 0.6, select: 0x6f8fa8, dot: 0x1b2a33, premove: 0xc0504d },
+  { id: 'crimson', name: { tr: 'Kızıl', en: 'Crimson' }, light: 0xeadad2, dark: 0x9a3b34, lastMove: 0xf2b45a, lastMoveAlpha: 0.5, select: 0xc7665a, dot: 0x2a0c0a, premove: 0x3b6fb6 },
+  { id: 'midnight', name: { tr: 'Gece', en: 'Midnight' }, light: 0xa7adbd, dark: 0x464d63, lastMove: 0x7fb3d5, lastMoveAlpha: 0.5, select: 0x6a7aa0, dot: 0x0c0f18, premove: 0xc0504d },
+  { id: 'marble', name: { tr: 'Mermer', en: 'Marble' }, light: 0xe8e4dc, dark: 0x9b948a, lastMove: 0xd9c27a, lastMoveAlpha: 0.55, select: 0x8a8272, dot: 0x2b2722, premove: 0x3b6fb6 },
 ];
 
 export function themeById(id: string): BoardTheme {
@@ -165,6 +167,8 @@ export class BoardView {
   theme: BoardTheme = BOARD_THEMES[0];
   textures: PieceTextures | null = null;
   pieces = new Map<string, PieceView>();
+  /** The piece under the player's finger or mouse: resyncs leave its position alone. */
+  held: PieceView | null = null;
   showCoords = true;
   showDots = true;
 
@@ -173,12 +177,14 @@ export class BoardView {
   private shadow: Sprite;
   private coords = new Container();
   private lastMoveG = new Graphics();
+  private premoveG = new Graphics();
   private selectG = new Graphics();
   private dotsG = new Graphics();
   private hoverG = new Graphics();
   private checkGlow: Sprite;
   private checkSq: string | null = null;
   private lastMove: [string, string] | null = null;
+  private premove: [string, string] | null = null;
   private selected: string | null = null;
   private targets: { to: string; capture: boolean }[] = [];
   private t = 0;
@@ -194,7 +200,7 @@ export class BoardView {
     this.checkGlow.anchor.set(0.5);
     this.checkGlow.tint = 0xff2a1f;
     this.checkGlow.visible = false;
-    stage.hlLayer.addChild(this.lastMoveG, this.selectG, this.checkGlow, this.hoverG, this.dotsG);
+    stage.hlLayer.addChild(this.lastMoveG, this.premoveG, this.selectG, this.checkGlow, this.hoverG, this.dotsG);
     stage.onResize(() => this.relayout());
     stage.onTick((dt) => this.tick(dt));
   }
@@ -256,9 +262,13 @@ export class BoardView {
   private relayout(): void {
     this.drawBoard();
     for (const v of this.pieces.values()) {
+      v.setSize(this.sq);
+      if (v === this.held) {
+        v.setLift(1);
+        continue;
+      }
       const p = this.stage.squareCenter(v.square);
       v.position.set(p.x, p.y);
-      v.setSize(this.sq);
       v.setLift(0);
     }
     this.redrawHighlights();
@@ -316,6 +326,7 @@ export class BoardView {
   setPosition(board: ({ square: string; type: string; color: string } | null)[][]): void {
     for (const v of this.pieces.values()) v.destroy({ children: true });
     this.pieces.clear();
+    this.held = null;
     for (const row of board) {
       for (const p of row) {
         if (!p) continue;
@@ -334,6 +345,7 @@ export class BoardView {
     for (const [sq, v] of [...this.pieces]) {
       const w = want.get(sq);
       if (!w || w.color !== v.color) {
+        if (v === this.held) this.held = null;
         v.destroy({ children: true });
         this.pieces.delete(sq);
       } else if (w.type !== v.type) {
@@ -348,11 +360,16 @@ export class BoardView {
       }
       const c = this.stage.squareCenter(sq);
       v.square = sq;
-      v.position.set(c.x, c.y);
       v.rotation = 0;
       v.alpha = 1;
       v.scale.set(1);
       v.setSize(this.sq);
+      if (v === this.held) {
+        v.setLift(1);
+        v.zIndex = 100;
+        continue;
+      }
+      v.position.set(c.x, c.y);
       v.setLift(0);
       v.zIndex = 10;
     }
@@ -481,6 +498,12 @@ export class BoardView {
     this.redrawHighlights();
   }
 
+  /** Highlights the squares of a queued premove (null clears). */
+  setPremove(m: [string, string] | null): void {
+    this.premove = m;
+    this.redrawHighlights();
+  }
+
   setSelection(sq: string | null, targets: { to: string; capture: boolean }[] = []): void {
     this.selected = sq;
     this.targets = targets;
@@ -515,6 +538,14 @@ export class BoardView {
       for (const s of this.lastMove) {
         const p = this.stage.squareCenter(s);
         lm.rect(p.x - L.sq / 2, p.y - L.sq / 2, L.sq, L.sq).fill({ color: t.lastMove, alpha: t.lastMoveAlpha });
+      }
+    }
+    const pg = this.premoveG;
+    pg.clear();
+    if (this.premove) {
+      for (const s of this.premove) {
+        const p = this.stage.squareCenter(s);
+        pg.rect(p.x - L.sq / 2, p.y - L.sq / 2, L.sq, L.sq).fill({ color: t.premove, alpha: 0.55 });
       }
     }
     const sg = this.selectG;

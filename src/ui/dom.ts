@@ -53,6 +53,12 @@ const ICONS: Record<string, string> = {
   sound: '<path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16.5 8.5a5 5 0 0 1 0 7" />',
   more: '<path d="M4 7h16M4 12h16M4 17h11" />',
   rematch: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9" /><path d="M20 4v5h-5" /><path d="M20 12a8 8 0 0 1-14 5.3L4 15" /><path d="M4 20v-5h5" />',
+  first: '<path d="M6 5v14" /><path d="M18 5 10 12l8 7" />',
+  prev: '<path d="M15 5 8 12l7 7" />',
+  next: '<path d="m9 5 7 7-7 7" />',
+  last: '<path d="M18 5v14" /><path d="m6 5 8 7-8 7" />',
+  board: '<rect x="4" y="4" width="16" height="16" rx="1" /><path d="M4 12h16M12 4v16" /><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" fill-opacity="0.35" stroke="none" />',
+  review: '<path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 14 4-4 3 3 5-6" />',
 };
 
 export function icon(name: keyof typeof ICONS | string, size = 22): SVGSVGElement {

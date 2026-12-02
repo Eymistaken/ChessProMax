@@ -84,6 +84,8 @@ export type OpponentSpec = { kind: 'human' } | { kind: 'ai'; level: number; colo
 export interface SavedGame {
   v: 1;
   opponent?: OpponentSpec;
+  /** Championship position the game started from (see core/championship.ts). */
+  challenge?: string;
   id: string;
   createdAt: number;
   updatedAt: number;
@@ -171,6 +173,8 @@ export class Game {
   clocks = { w: 0, b: 0 };
   result: GameResult | null = null;
   opponent: OpponentSpec = { kind: 'human' };
+  /** Championship position this game started from, if any. */
+  challenge: string | null = null;
 
   /** performance.now() when the running clock last started counting. */
   private runningSince: number | null = null;
@@ -179,9 +183,10 @@ export class Game {
   private paused = true;
   private listeners = new Map<GameEvent, Set<() => void>>();
 
-  constructor(opts: { tc: TimeControl | null; names?: { w: string; b: string }; startFen?: string; id?: string; opponent?: OpponentSpec }) {
+  constructor(opts: { tc: TimeControl | null; names?: { w: string; b: string }; startFen?: string; id?: string; opponent?: OpponentSpec; challenge?: string | null }) {
     this.startFen = opts.startFen ?? START_FEN;
     if (opts.opponent) this.opponent = opts.opponent;
+    this.challenge = opts.challenge ?? null;
     this.chess = new Chess(this.startFen);
     this.tc = opts.tc;
     this.names = opts.names ?? { w: '', b: '' };
@@ -459,11 +464,12 @@ export class Game {
       clocks: this.tc ? { w: this.timeLeft('w', now), b: this.timeLeft('b', now) } : { w: 0, b: 0 },
       result: this.result,
       opponent: this.opponent,
+      ...(this.challenge ? { challenge: this.challenge } : {}),
     };
   }
 
   static restore(saved: SavedGame): Game {
-    const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id, opponent: saved.opponent });
+    const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id, opponent: saved.opponent, challenge: saved.challenge ?? null });
     g.createdAt = saved.createdAt;
     for (const p of saved.plies) {
       try {

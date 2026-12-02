@@ -5,11 +5,26 @@ import { settings } from '../core/settings.ts';
 import { t } from '../core/i18n.ts';
 import { h, clear, icon, fmtClock } from './dom.ts';
 import { CLASS_COLOR, CLASS_SYMBOL, hex } from '../fx/palette.ts';
+import { AnalysisView, type AnalysisState } from './analysisView.ts';
 
 const ORDER: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Below this dock height (px) the stack layout shows a one-line move rail instead of a list. */
 const RAIL_MAX = 96;
+/** Portrait analysis: from this dock height on, the lines sit above a move rail; below it they replace the rail. */
+const ANALYSIS_SPLIT = 120;
+
+/** Where the move list starts: the full-move number and whether Black moves first (games from a position). */
+export interface MoveStart {
+  moveNo: number;
+  blackFirst: boolean;
+}
+
+/** Move numbering of a game that starts from `fen`. */
+export function moveStartOf(fen: string): MoveStart {
+  const parts = fen.trim().split(/\s+/);
+  return { moveNo: Math.max(1, Number(parts[5]) || 1), blackFirst: parts[1] === 'b' };
+}
 
 export type NavStep = 'first' | 'prev' | 'next' | 'last';
 
@@ -69,19 +84,22 @@ function drawTension(svg: SVGSVGElement, valEl: HTMLElement, plies: PlyRecord[])
 
 /**
  * Renders the move list as numbered rows (white move, black move). `cursor` is
- * the index of the ply the board shows (the last one when live).
+ * the index of the ply the board shows (the last one when live). A game from a
+ * position starts at that position's move number, with an empty White cell
+ * when Black moves first.
  */
-function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean, cursor: number): void {
-  const rows = Math.ceil(plies.length / 2);
+function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean, cursor: number, start: MoveStart = { moveNo: 1, blackFirst: false }): void {
+  const shift = start.blackFirst ? 1 : 0;
+  const rows = Math.ceil((plies.length + shift) / 2);
   clear(el);
   el.classList.toggle('browsing', cursor < plies.length - 1);
   for (let r = 0; r < rows; r++) {
-    const row = h('div', { class: 'move-row' }, h('span', { class: 'move-num' }, `${r + 1}.`));
+    const row = h('div', { class: 'move-row' }, h('span', { class: 'move-num' }, `${start.moveNo + r}.`));
     for (let k = 0; k < 2; k++) {
-      const i = r * 2 + k;
-      const p = plies[i];
+      const i = r * 2 + k - shift;
+      const p = i >= 0 ? plies[i] : undefined;
       if (!p) {
-        row.appendChild(h('span', { class: 'move' }));
+        row.appendChild(h('span', { class: 'move' + (i < 0 ? ' move-skip' : '') }, i < 0 ? '…' : ''));
         continue;
       }
       const cell = h('span', { class: 'move' + (i === cursor ? ' last' : '') + (i > cursor ? ' ahead' : ''), 'data-ply': i, role: 'button' }, p.san);
@@ -228,6 +246,11 @@ export class Hud {
   private sheetNav: MoveNav;
   private lastLayout: Layout | null = null;
   private visible = false;
+  /** Stockfish's lines for the shown position of a finished game (panel and phone sheet). */
+  private anPanel = new AnalysisView();
+  private anSheet = new AnalysisView('sheet-analysis');
+  private analysisOn = false;
+  private start: MoveStart = { moveNo: 1, blackFirst: false };
 
   constructor(parent: HTMLElement, private act: HudActions) {
     this.evalFill = h('div', { class: 'eval-fill' });
@@ -275,6 +298,7 @@ export class Hud {
         'div',
         { class: 'panel-mid' },
         h('div', { class: 'tension' }, h('div', { class: 'tension-head' }, h('span', { class: 'label' }, t('tension')), this.tensionVal), this.tensionSvg),
+        this.anPanel.el,
         h('div', { class: 'moves-wrap' }, h('div', { class: 'label' }, t('moves')), this.movesEl, this.nav.el),
         this.actions,
       ),
@@ -310,6 +334,7 @@ export class Hud {
             h('div', { class: 'tension' }, h('div', { class: 'tension-head' }, h('span', { class: 'label' }, t('tension')), this.sheetTensionVal), this.sheetTension),
             h('div', { class: 'sheet-evalbox' }, h('span', { class: 'label' }, t('evalLabel')), this.sheetEval),
           ),
+          this.anSheet.el,
           h('div', { class: 'label sheet-label' }, t('moves')),
           this.sheetMoves,
         ),
@@ -374,7 +399,10 @@ export class Hud {
     cl.toggle('kind-stack', stack);
     cl.toggle('kind-flank', L.kind === 'flank');
     cl.toggle('compact', stack && L.compact);
-    cl.toggle('rail', stack && L.dockH > 0 && L.dockH < RAIL_MAX);
+    // Portrait in analysis: the engine lines take the dock and the moves become a one-line rail.
+    const anRail = this.analysisOn && stack;
+    cl.toggle('rail', stack && L.dockH > 0 && (L.dockH < RAIL_MAX || anRail));
+    cl.toggle('an-split', anRail && L.dockH >= ANALYSIS_SPLIT);
     cl.toggle('nodock', stack && L.dockH <= 0);
     cl.toggle('portrait', L.portrait);
     this.evalBar.classList.toggle('horizontal', stack);
@@ -400,7 +428,7 @@ export class Hud {
   }
 
   private openSheet(): void {
-    renderMoves(this.sheetMoves, this.plies, this.showVerdicts, this.cursor);
+    renderMoves(this.sheetMoves, this.plies, this.showVerdicts, this.cursor, this.start);
     this.sheetNav.set(this.viewPly ?? this.plies.length, this.plies.length);
     drawTension(this.sheetTension, this.sheetTensionVal, this.plies);
     this.sheetEval.textContent = this.evalLabel.textContent;
@@ -432,6 +460,27 @@ export class Hud {
 
   private get sheetOpen(): boolean {
     return this.sheet.classList.contains('open');
+  }
+
+  /** Move numbering for the game on screen (a game from a position starts at its move number). */
+  setStart(fen: string): void {
+    this.start = moveStartOf(fen);
+  }
+
+  /**
+   * Stockfish's lines for the position on the board of a finished game, or
+   * null to hide them. The layout makes room for them while they show.
+   */
+  setAnalysis(state: AnalysisState | null): void {
+    const on = !!state;
+    if (state) {
+      this.anPanel.set(state);
+      this.anSheet.set(state);
+    }
+    if (on === this.analysisOn) return;
+    this.analysisOn = on;
+    this.root.classList.toggle('an-on', on);
+    if (this.lastLayout) this.layout(this.lastLayout);
   }
 
   setNames(names: { w: string; b: string }): void {
@@ -553,6 +602,15 @@ export class Hud {
     }, 900);
   }
 
+  /** Shows a given evaluation (White's win% and a label), e.g. for a position in the analysis. */
+  showEvalAt(whiteWin: number, label: string): void {
+    this.lastEval = whiteWin;
+    this.setFill(Math.max(0, Math.min(100, whiteWin)));
+    this.evalLabel.textContent = label;
+    this.evalBar.classList.toggle('black-ahead', whiteWin < 50);
+    if (this.sheetOpen) this.sheetEval.textContent = label;
+  }
+
   setEvalFinal(winner: Color | null): void {
     this.closeSheet();
     this.setFill(winner === 'w' ? '100%' : winner === 'b' ? '0%' : '50%');
@@ -573,7 +631,7 @@ export class Hud {
     if (this.viewPly !== null && this.viewPly >= plies.length) this.viewPly = null;
     const top = m.scrollTop;
     const left = m.scrollLeft;
-    renderMoves(m, plies, showVerdicts, this.cursor);
+    renderMoves(m, plies, showVerdicts, this.cursor, this.start);
     this.nav.set(this.viewPly ?? plies.length, plies.length);
     this.sheetNav.set(this.viewPly ?? plies.length, plies.length);
     if (this.viewPly !== null) {
@@ -582,7 +640,7 @@ export class Hud {
       scrollToCursor(m);
     } else if (atEnd) scrollToEnd(m);
     if (this.sheetOpen) {
-      renderMoves(this.sheetMoves, plies, showVerdicts, this.cursor);
+      renderMoves(this.sheetMoves, plies, showVerdicts, this.cursor, this.start);
       if (this.viewPly === null) scrollToEnd(this.sheetMoves);
     }
     if (plies.length !== this.moveCount) {

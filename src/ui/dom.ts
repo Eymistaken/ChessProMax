@@ -58,6 +58,7 @@ const ICONS: Record<string, string> = {
   next: '<path d="m9 5 7 7-7 7" />',
   last: '<path d="M18 5v14" /><path d="m6 5 8 7-8 7" />',
   board: '<rect x="4" y="4" width="16" height="16" rx="1" /><path d="M4 12h16M12 4v16" /><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" fill-opacity="0.35" stroke="none" />',
+  lines: '<path d="M3 6h7M3 11h5M3 16h8" /><circle cx="15.5" cy="10.5" r="4.5" /><path d="m18.8 13.8 3 3" />',
   review: '<path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 14 4-4 3 3 5-6" />',
 };
 

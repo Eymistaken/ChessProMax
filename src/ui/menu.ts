@@ -4,10 +4,14 @@ import { t } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
 import { TIME_CONTROLS, makeTimeControl, type TimeControl, type SavedGame, type OpponentSpec } from '../core/game.ts';
 import { h, icon } from './dom.ts';
+import { renderChampionPicker, type ChampionPick } from './champions.ts';
+import { CHAMPIONSHIP_POSITIONS, loadProgress } from '../core/championship.ts';
 
 export interface MenuHandlers {
   resume(): void;
   start(opts: { tc: TimeControl | null; names: { w: string; b: string }; opponent: OpponentSpec }): void;
+  /** Play a World Championship position against Stockfish. */
+  champion(pick: ChampionPick): void;
   settings(): void;
   credits(): void;
   quit(): void;
@@ -16,6 +20,13 @@ export interface MenuHandlers {
 function tcLabel(tc: TimeControl | null): string {
   if (!tc) return t('untimed');
   return `${tc.initialMs / 60000}+${tc.incrementMs / 1000}`;
+}
+
+/** Move number of a saved game's latest move (games from a position start at its number). */
+export function savedMoveNo(saved: SavedGame): number {
+  const last = saved.plies[saved.plies.length - 1];
+  const fen = last ? last.fenBefore : saved.startFen;
+  return Math.max(1, Number(fen?.split(' ')[5]) || Math.ceil(saved.plies.length / 2));
 }
 
 /** Title screen with an editorial numbered menu and the new-game composer. */
@@ -73,12 +84,13 @@ export class Menu {
   private renderList(saved: SavedGame | null): void {
     const items: { action: string; label: string; meta?: string; fn: () => void; primary?: boolean }[] = [];
     if (saved && !saved.result && saved.plies.length > 0) {
-      const n = Math.ceil(saved.plies.length / 2);
+      const n = savedMoveNo(saved);
       const who = saved.names.w || t('white');
       const who2 = saved.names.b || t('black');
       items.push({ action: 'resume', label: t('continue'), meta: `${tcLabel(saved.tc)} · ${t('moveN', { n })} · ${who} ${t('vs')} ${who2}`, fn: () => this.hnd.resume(), primary: true });
     }
     items.push({ action: 'new', label: t('newGame'), fn: () => this.openComposer() });
+    items.push({ action: 'champions', label: t('champMode'), meta: t('champMenuMeta'), fn: () => this.openChampions() });
     items.push({ action: 'settings', label: t('settings'), fn: () => this.hnd.settings() });
     items.push({ action: 'credits', label: t('credits'), fn: () => this.hnd.credits() });
     items.push({ action: 'quit', label: t('quit'), fn: () => this.hnd.quit() });
@@ -103,6 +115,22 @@ export class Menu {
         ),
       ),
     );
+    // Progress on the championship positions, once it is loaded.
+    void loadProgress().then((p) => {
+      const meta = this.list.querySelector<HTMLElement>('[data-action="champions"] .mi-meta');
+      const done = CHAMPIONSHIP_POSITIONS.filter((x) => p.solved[x.id]).length;
+      if (meta && done > 0) meta.textContent = `${t('champMenuMeta')} · ${done}/${CHAMPIONSHIP_POSITIONS.length}`;
+    });
+  }
+
+  /** World Championship positions: pick one, a Stockfish level and a clock. */
+  private openChampions(): void {
+    renderChampionPicker(
+      this.composer,
+      () => this.composer.classList.remove('open'),
+      (pick) => this.hnd.champion(pick),
+    );
+    requestAnimationFrame(() => this.composer.classList.add('open'));
   }
 
   private openComposer(): void {
@@ -257,7 +285,7 @@ export function openCredits(): void {
         { class: 'drawer-body' },
         h('p', { class: 'credits-intro' }, t('creditsIntro')),
         h('section', { class: 'set-section' }, h('h3', {}, 'Engine'), h('p', { class: 'credit' }, h('b', {}, 'Stockfish 19 (lite NNUE, WASM)'), ' — The Stockfish developers, GPL-3.0. stockfish.js by Nathan Rugg.')),
-        h('section', { class: 'set-section' }, h('h3', {}, 'Libraries'), h('p', { class: 'credit' }, 'chess.js (BSD-2-Clause), PixiJS & pixi-filters (MIT), Tauri (MIT/Apache-2.0), Fontsource fonts: Anton, Bebas Neue, Cinzel, Oswald, Inter Tight, JetBrains Mono (SIL OFL 1.1). Opening names: lichess-org/chess-openings (CC0).')),
+        h('section', { class: 'set-section' }, h('h3', {}, 'Libraries'), h('p', { class: 'credit' }, 'chess.js (BSD-2-Clause), PixiJS & pixi-filters (MIT), Tauri (MIT/Apache-2.0), Fontsource fonts: Anton, Bebas Neue, Cinzel, Oswald, Inter Tight, JetBrains Mono (SIL OFL 1.1). Opening names: lichess-org/chess-openings (CC0). Champions positions: public game scores of World Championship games.')),
         h('section', { class: 'set-section' }, h('h3', {}, t('sPieces')), (m.pieces ?? []).map((p) => h('p', { class: 'credit' }, h('b', {}, p.name), ` — ${p.author ?? ''} · ${p.license ?? ''}`))),
         Object.entries(groups).map(([k, list]) =>
           h('section', { class: 'set-section' }, h('h3', {}, k), list.map((c) => h('p', { class: 'credit' }, h('b', {}, c.what), ` — ${c.author} · ${c.license}`, c.source ? h('small', {}, c.source) : null))),

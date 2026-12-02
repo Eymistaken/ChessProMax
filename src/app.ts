@@ -2,6 +2,8 @@ import { Chess } from 'chess.js';
 import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
 import { createAnalyzer, scoreToString, JUDGE_LEVELS } from './analysis/index.ts';
 import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
+import { Analyst, terminalState } from './analysis/lines.ts';
+import { winPercent } from './analysis/score.ts';
 import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
@@ -20,7 +22,9 @@ import { verdictIsBig } from './fx/sequences.ts';
 import { clock } from './fx/tween.ts';
 import { C } from './fx/palette.ts';
 import { Hud, type NavStep } from './ui/hud.ts';
-import { Menu, openCredits } from './ui/menu.ts';
+import { Menu, openCredits, savedMoveNo } from './ui/menu.ts';
+import type { ChampionPick } from './ui/champions.ts';
+import { CHAMPIONSHIP_POSITIONS, championById, championOf, markSolved, positionTitle } from './core/championship.ts';
 import { Review } from './ui/gameover.ts';
 import { openSettings } from './ui/settingsPanel.ts';
 import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
@@ -92,6 +96,11 @@ export class App {
   private endScene = false;
   private wheelAcc = 0;
   private wheelAt = 0;
+  /** Post-game analysis: Stockfish's two best lines for the shown position (own engine worker). */
+  private analyst = new Analyst();
+  private analysisOn = false;
+  private analysisFen = '';
+  private analysisTimer = 0;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -122,8 +131,9 @@ export class App {
     this.fx.onShot = (on) => this.hud.cut(on);
     this.review = new Review({
       highlights: () => void this.playHighlights(),
-      browse: () => this.browseFinishedGame(),
+      analyze: () => this.openAnalysis(),
       rematch: () => this.rematch(),
+      next: () => this.nextChampionship(),
       home: () => this.showMenu(),
     });
     this.skipPill = new SkipPill(() => this.director.skip());
@@ -131,6 +141,7 @@ export class App {
     this.menu = new Menu(document.getElementById('screens')!, {
       resume: () => void this.resumeSaved(),
       start: (o) => void this.startGame(o.tc, o.names, o.opponent),
+      champion: (pick) => void this.startChampionship(pick),
       settings: () => openSettings(),
       credits: () => openCredits(),
       quit: () => void this.quit(),
@@ -530,13 +541,15 @@ export class App {
     const cls = last?.classification;
     if (last && cls && showVerdicts && BADGED.has(cls)) this.director.pinBadge(last.to, cls);
     else this.director.clearBadge();
+    if (this.analysisOn) this.updateAnalysis();
   }
 
   /** A left press on the board: clears drawn arrows; while browsing, comes back to the live position. */
   private onBoardPress(sq: string | null): boolean {
     if (this.mode !== 'game') return false;
     if (sq) this.shapes.clear();
-    if (this.viewPly !== null && sq && !this.modal && !this.review.isOpen) {
+    // In the analysis of a finished game a tap on the board stays on the shown move.
+    if (this.viewPly !== null && sq && !this.modal && !this.review.isOpen && !this.game?.isOver) {
       this.leaveHistory();
       return true;
     }
@@ -564,13 +577,80 @@ export class App {
     this.nav(forward ? 'next' : 'prev');
   }
 
-  /** Game over: close the review and look through the game on the board. */
-  private browseFinishedGame(): void {
+  // ------------------------------------------------------------------
+  // Post-game analysis: the finished game on the board, browsed with the
+  // usual history controls, with Stockfish's two best lines (and arrows for
+  // their first moves) for whatever position is shown.
+  // ------------------------------------------------------------------
+
+  /** Game over: close the review and analyse the game on the board. */
+  private openAnalysis(): void {
     const g = this.game;
     this.review.close();
-    if (!g) return;
+    if (!g || !g.isOver || this.mode !== 'game') return;
     this.hud.setOver(true);
     this.hud.show(true);
+    this.analysisOn = true;
+    this.analysisFen = '';
+    this.updateAnalysis();
+  }
+
+  private closeAnalysis(): void {
+    if (!this.analysisOn && !this.analysisFen) return;
+    this.analysisOn = false;
+    this.analysisFen = '';
+    window.clearTimeout(this.analysisTimer);
+    this.analyst.stop();
+    this.hud.setAnalysis(null);
+    this.shapes.setAuto([]);
+  }
+
+  /** Starts the engine on the position the board shows (called after every history render). */
+  private updateAnalysis(): void {
+    const g = this.game;
+    if (!g || !this.analysisOn || this.mode !== 'game') return;
+    const ply = Math.min(this.viewPly ?? g.plies.length, g.plies.length);
+    const fen = ply <= 0 ? g.startFen : g.plies[ply - 1].fenAfter;
+    if (fen === this.analysisFen) return;
+    this.analysisFen = fen;
+    const next = g.plies[ply];
+    const played = next
+      ? {
+          label: `${fen.split(' ')[5] ?? '1'}${next.color === 'w' ? '.' : '…'} ${next.san}`,
+          uci: next.uci,
+          cls: settings.get().verdicts === 'off' ? undefined : next.classification,
+        }
+      : undefined;
+    const terminal = terminalState(fen);
+    this.hud.setAnalysis({ fen, ev: null, played, terminal, failed: this.analyst.failed });
+    this.shapes.setAuto([]);
+    if (terminal) {
+      const c = new Chess(fen);
+      const whiteWin = terminal === 'checkmate' ? (c.turn() === 'w' ? 0 : 100) : 50;
+      this.hud.showEvalAt(whiteWin, terminal === 'checkmate' ? (whiteWin > 50 ? '1-0' : '0-1') : '½');
+    }
+    window.clearTimeout(this.analysisTimer);
+    this.analyst.stop();
+    if (terminal) return;
+    // Stepping quickly through the moves only analyses where the player stops.
+    this.analysisTimer = window.setTimeout(() => {
+      if (!this.analysisOn || this.analysisFen !== fen) return;
+      this.analyst.analyze(fen, (ev) => {
+        if (!this.analysisOn || this.analysisFen !== fen || this.game !== g) return;
+        this.hud.setAnalysis({ fen, ev, played, terminal: null });
+        const best = ev.lines[0];
+        if (best) this.hud.showEvalAt(winPercent(best.score), scoreToString(best.score));
+        this.shapes.setAuto(
+          ev.lines.slice(0, 2).map((l, i) => ({
+            orig: l.uci.slice(0, 2),
+            dest: l.uci.slice(2, 4),
+            color: 0x003088,
+            alpha: i === 0 ? 0.95 : 0.45,
+            thin: i > 0,
+          })),
+        );
+      });
+    }, 140);
   }
 
   private syncHudOrientation(): void {
@@ -653,11 +733,17 @@ export class App {
       this.refreshHud();
       this.hud.setView(this.viewPly);
     }
+    // A new HUD (language change) starts without the analysis: show it again.
+    if (this.analysisOn) {
+      this.analysisFen = '';
+      this.updateAnalysis();
+    }
   }
 
   private reopenReview(): void {
     const g = this.game;
     if (!g || !g.isOver || this.mode !== 'game' || this.review.isOpen || this.endScene) return;
+    this.closeAnalysis();
     this.leaveHistory();
     this.review.open(g, settings.get().lang, 0);
   }
@@ -769,6 +855,9 @@ export class App {
 
   showMenu(): void {
     this.replayToken++;
+    this.closeAnalysis();
+    // The analysis engine is only needed after a game: free its worker.
+    this.analyst.dispose();
     this.bot.cancel();
     this.botThink = null;
     this.review.close();
@@ -818,10 +907,16 @@ export class App {
     this.hud?.setView(null);
   }
 
-  async startGame(tc: TimeControl | null, names: { w: string; b: string }, opponent: OpponentSpec = { kind: 'human' }): Promise<void> {
+  async startGame(
+    tc: TimeControl | null,
+    names: { w: string; b: string },
+    opponent: OpponentSpec = { kind: 'human' },
+    from: { startFen: string; challenge: string; intro: string } | null = null,
+  ): Promise<void> {
     this.menu.hide();
     await this.stopAttract();
     this.review.close();
+    this.closeAnalysis();
     this.fx.reset();
     this.bot.cancel();
     this.botThink = null;
@@ -830,7 +925,7 @@ export class App {
       const bot = `STOCKFISH ${opponent.level}`;
       names = opponent.color === 'w' ? { w: bot, b: names.b || names.w || t('you') } : { w: names.w || t('you'), b: bot };
     }
-    const g = new Game({ tc, names, opponent });
+    const g = new Game({ tc, names, opponent, startFen: from?.startFen, challenge: from?.challenge });
     this.game = g;
     this.mode = 'game';
     this.applyView();
@@ -847,7 +942,8 @@ export class App {
     this.refreshHud();
     this.hud.show(true);
     this.persist();
-    const sub = tc ? `${tc.initialMs / 60000}+${tc.incrementMs / 1000}` : t('untimed');
+    const clockLabel = tc ? `${tc.initialMs / 60000}+${tc.incrementMs / 1000}` : t('untimed');
+    const sub = from ? from.intro : clockLabel;
     this.moveBusy++;
     try {
       await this.director.playIntro({ w: (names.w || t('white')).toUpperCase(), b: (names.b || t('black')).toUpperCase() }, sub.toUpperCase());
@@ -859,6 +955,31 @@ export class App {
     if (g.aiColor === g.turn) void this.playBot(g);
   }
 
+  /** A World Championship position: the player takes the winner's side against Stockfish. */
+  private async startChampionship(pick: ChampionPick): Promise<void> {
+    const p = pick.position;
+    const me = settings.get().names.w.trim();
+    // The champion's name is uppercased here so Turkish casing does not turn Steinitz into STEİNİTZ.
+    const champ = championOf(p).toUpperCase();
+    const name = me ? `${me} · ${champ}` : t('youAs', { name: champ });
+    await this.startGame(pick.tc, { w: name, b: name }, { kind: 'ai', level: pick.level, color: p.winner === 'w' ? 'b' : 'w' }, {
+      startFen: p.fen,
+      challenge: p.id,
+      intro: `${positionTitle(p)} · ${p.year}`,
+    });
+  }
+
+  /** From the review of a championship game: the next position, same level and clock. */
+  private nextChampionship(): void {
+    const g = this.game;
+    const cur = championById(g?.challenge);
+    if (!g || !cur) return;
+    const i = CHAMPIONSHIP_POSITIONS.indexOf(cur);
+    const next = CHAMPIONSHIP_POSITIONS[(i + 1) % CHAMPIONSHIP_POSITIONS.length];
+    settings.update({ lastChampion: next.id });
+    void this.startChampionship({ position: next, level: this.aiLevel(g), tc: g.tc });
+  }
+
   async resumeSaved(saved?: SavedGame | null): Promise<void> {
     await this.stopAttract();
     const data = saved ?? (await loadJSON<SavedGame>(SAVE_KEY));
@@ -867,6 +988,7 @@ export class App {
       return;
     }
     this.menu.hide();
+    this.closeAnalysis();
     this.fx.reset();
     const g = Game.restore(data);
     this.bot.cancel();
@@ -893,7 +1015,7 @@ export class App {
     }
     this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
     this.modal = true;
-    await curtain(t('resumeTitle'), `${g.names.w || t('white')} ${t('vs')} ${g.names.b || t('black')} · ${t('moveN', { n: Math.ceil(g.plies.length / 2) })} — ${t('resumeHint')}`, {
+    await curtain(t('resumeTitle'), `${g.names.w || t('white')} ${t('vs')} ${g.names.b || t('black')} · ${t('moveN', { n: savedMoveNo(g.serialize()) })} — ${t('resumeHint')}`, {
       label: t('home'),
       onClick: () => {
         this.modal = false;
@@ -910,6 +1032,7 @@ export class App {
   private refreshHud(): void {
     const g = this.game;
     if (!g) return;
+    this.hud.setStart(g.startFen);
     this.hud.setNames(g.names);
     this.hud.updateClocks(g);
     // While browsing, the cards show the captures of the position on the board.
@@ -1213,6 +1336,7 @@ export class App {
     const g = this.game;
     if (!g || !g.result || (g as any)._ended) return;
     (g as any)._ended = true;
+    this.closeAnalysis();
     this.analyzer.stop();
     this.cancelPremove();
     this.input.reset();
@@ -1231,6 +1355,9 @@ export class App {
     }
     if (this.game !== g) return;
     this.refreshHud();
+    // A championship position won against the computer counts as solved at that level.
+    const human = this.humanColor(g);
+    if (g.challenge && human && g.result.winner === human && g.opponent.kind === 'ai') void markSolved(g.challenge, g.opponent.level);
     const missing = g.plies.filter((p) => !p.verdict).length;
     this.review.open(g, settings.get().lang, this.analyzer.failed ? 0 : missing);
     if (missing && !this.analyzer.failed) {
@@ -1412,6 +1539,12 @@ export class App {
   private rematch(): void {
     const g = this.game;
     if (!g) return;
+    // A championship position: the same position again, same level and clock.
+    const champ = championById(g.challenge);
+    if (champ) {
+      void this.startChampionship({ position: champ, level: this.aiLevel(g), tc: g.tc });
+      return;
+    }
     // Swap colors for the rematch.
     if (g.opponent.kind === 'ai') {
       const ai = g.opponent.color;
@@ -1575,6 +1708,7 @@ export class App {
     if (!g) return;
     const token = ++this.replayToken;
     this.review.close();
+    this.closeAnalysis();
     this.resetBoardState();
     this.mode = 'replay';
     this.hud.show(false);
@@ -1598,7 +1732,7 @@ export class App {
         this.board.setLastMove(null);
         this.board.setCheck(tmp.chess.inCheck() ? tmp.kingSquare(tmp.turn) : null);
         this.director.clearBadge();
-        await this.fx.caption(`${Math.floor(pk.i / 2) + 1}${p.color === 'w' ? '.' : '...'} ${p.san}`, 'subtitle', { color: C.bone, accent: C.gold, hold: 650, size: 1.5, sub: (p.color === 'w' ? g.names.w || t('white') : g.names.b || t('black')).toUpperCase() });
+        await this.fx.caption(`${p.fenBefore.split(' ')[5] ?? Math.floor(pk.i / 2) + 1}${p.color === 'w' ? '.' : '...'} ${p.san}`, 'subtitle', { color: C.bone, accent: C.gold, hold: 650, size: 1.5, sub: (p.color === 'w' ? g.names.w || t('white') : g.names.b || t('black')).toUpperCase() });
         if (token !== this.replayToken) break;
         const applied = tmp.move({ from: p.from, to: p.to, promotion: p.promotion });
         if (!applied) continue;

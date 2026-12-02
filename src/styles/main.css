@@ -3842,3 +3842,10 @@ body.facing-b .toast.on {
 .move.move-skip {
   color: var(--muted);
 }
+
+/* Promotion picker: dimmed until it accepts taps (see pickPromotion). */
+.promo-wrap:not(.ready) .promo-btn,
+.promo-wrap:not(.ready) .promo-cancel {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}

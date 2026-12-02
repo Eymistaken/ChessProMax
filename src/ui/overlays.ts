@@ -50,7 +50,12 @@ export function pickPromotion(color: Color, screenX: number, screenY: number, sq
   return new Promise((resolve) => {
     const set = settings.get().pieceSet;
     const base = import.meta.env.BASE_URL || './';
+    // The picker opens a moment after the pawn lands and ignores taps for a
+    // moment after that, so the finger that dropped the pawn cannot pick a
+    // piece by accident.
+    let ready = false;
     const choose = (p: PieceType | null) => {
+      if (!ready) return;
       el.remove();
       resolve(p);
     };
@@ -76,13 +81,19 @@ export function pickPromotion(color: Color, screenX: number, screenY: number, sq
       h('button', { class: 'promo-cancel', onclick: () => choose(null), 'aria-label': t('cancel') }, icon('close', 20)),
     );
     const el = h('div', { class: 'promo-wrap', onclick: (e: MouseEvent) => e.target === el && choose(null) }, box);
-    layer().appendChild(el);
     const w = size * 4 + 60;
     const left = Math.min(window.innerWidth - w - 12, Math.max(12, screenX - w / 2));
     const top = Math.min(window.innerHeight - size - 90, Math.max(12, screenY - size / 2 - 40));
     box.style.left = `${left}px`;
     box.style.top = `${top}px`;
-    audio.ui('ui-open');
+    window.setTimeout(() => {
+      layer().appendChild(el);
+      audio.ui('ui-open');
+      window.setTimeout(() => {
+        ready = true;
+        el.classList.add('ready');
+      }, 450);
+    }, 350);
   });
 }
 

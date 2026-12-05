@@ -16,7 +16,8 @@ import {
 } from '../analysis/engines.ts';
 
 /** Downloads keep running (and keep their progress) while the drawer is closed. */
-const downloads = new Map<EngineId, { loaded: number; total: number; ctrl: AbortController; error?: string }>();
+type DownloadState = { loaded: number; total: number; ctrl: AbortController; saving?: boolean; error?: string };
+const downloads = new Map<EngineId, DownloadState>();
 const dlListeners = new Set<() => void>();
 const notifyDl = () => dlListeners.forEach((f) => f());
 
@@ -33,15 +34,17 @@ function startDownload(id: EngineId, then?: () => void): void {
   if (downloads.get(id) && !downloads.get(id)!.error) return;
   const ctrl = new AbortController();
   const m = engineModel(id);
-  const st = { loaded: 0, total: m.bytes, ctrl } as { loaded: number; total: number; ctrl: AbortController; error?: string };
+  const st: DownloadState = { loaded: 0, total: m.bytes, ctrl };
   downloads.set(id, st);
   notifyDl();
   let last = 0;
   downloadEngine(id, (p) => {
     st.loaded = p.loaded;
     st.total = p.total;
+    const phaseChanged = !!p.saving !== !!st.saving;
+    st.saving = p.saving;
     const now = performance.now();
-    if (now - last > 120) {
+    if (phaseChanged || now - last > 120) {
       last = now;
       notifyDl();
     }
@@ -102,8 +105,9 @@ function engineSection(): HTMLElement {
       action = h(
         'div',
         { class: 'eng-dl' },
-        h('div', { class: 'eng-bar' }, h('i', { style: `width:${pct}%` })),
-        h('span', { class: 'eng-pct' }, `${pct}%`),
+        // While saving, the label takes the bar's place so the row stays as wide as before.
+        dl.saving ? null : h('div', { class: 'eng-bar' }, h('i', { style: `width:${pct}%` })),
+        h('span', { class: 'eng-pct' }, dl.saving ? `${t('sEngSaving')} ${pct}%` : `${pct}%`),
         h('button', { class: 'btn ghost small', onclick: () => dl.ctrl.abort() }, t('sEngCancel')),
       );
     } else if (have.has(m.id)) {

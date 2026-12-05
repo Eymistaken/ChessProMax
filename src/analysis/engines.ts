@@ -9,7 +9,9 @@
  * every file's size and SHA-256 before it is stored or run.
  *
  * Storage: in the apps (Tauri desktop and Android) the files go to the app's
- * data directory through Rust commands; on the website they go to IndexedDB.
+ * data directory through Rust commands, sent in base64 pieces of a few MB
+ * (Android's WebView cannot pass raw bytes to the app, and one JSON array of a
+ * 100 MB file runs a phone out of memory); on the website they go to IndexedDB.
  *
  * Running a downloaded build: the worker is started from a blob: copy of the
  * engine script with a small prelude that answers the script's own fetch of
@@ -104,7 +106,8 @@ export function isEngineId(id: unknown): id is EngineId {
 // ---------------------------------------------------------------------------
 
 interface FileStore {
-  put(name: string, bytes: Uint8Array): Promise<void>;
+  /** Stores a file; `onSaved` is told how many bytes went in so far. */
+  put(name: string, bytes: Uint8Array, onSaved?: (n: number) => void, signal?: AbortSignal): Promise<void>;
   get(name: string): Promise<ArrayBuffer | null>;
   list(): Promise<Map<string, number>>;
   remove(name: string): Promise<void>;
@@ -114,12 +117,34 @@ type Invoke = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string,
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+/** Size of one piece sent to the app (2 MB of bytes, about 2.7 MB of base64 text). */
+const STORE_CHUNK = 2 * 1024 * 1024;
+
+async function toBase64(bytes: Uint8Array): Promise<string> {
+  const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  if (typeof native === 'function') return native.call(bytes);
+  const url = await new Promise<string>((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(r.error ?? new Error('could not encode the engine file'));
+    r.readAsDataURL(new Blob([bytes as BlobPart]));
+  });
+  return url.slice(url.indexOf(',') + 1);
+}
+
 function tauriStore(): FileStore {
   let inv: Promise<Invoke> | null = null;
   const invoke = (): Promise<Invoke> => (inv ??= import('@tauri-apps/api/core').then((m) => m.invoke as unknown as Invoke));
   return {
-    async put(name, bytes) {
-      await (await invoke())('engine_store', bytes, { headers: { 'x-engine-file': name } });
+    async put(name, bytes, onSaved, signal) {
+      const call = await invoke();
+      for (let offset = 0; offset < bytes.length; offset += STORE_CHUNK) {
+        if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+        const piece = bytes.subarray(offset, Math.min(bytes.length, offset + STORE_CHUNK));
+        await call('engine_store_chunk', { name, offset, data: await toBase64(piece) });
+        onSaved?.(offset + piece.length);
+      }
+      await call('engine_store_finish', { name, size: bytes.length });
     },
     async get(name) {
       try {
@@ -168,8 +193,9 @@ function idbStore(): FileStore {
     });
   };
   return {
-    async put(name, bytes) {
+    async put(name, bytes, onSaved) {
       await tx('readwrite', (s) => s.put(new Blob([bytes as BlobPart]), name));
+      onSaved?.(bytes.length);
     },
     async get(name) {
       const v = await tx<unknown>('readonly', (s) => s.get(name)).catch(() => null);
@@ -239,6 +265,8 @@ export async function deleteEngine(id: EngineId): Promise<void> {
 export interface DownloadProgress {
   loaded: number;
   total: number;
+  /** The files are downloaded and being written to the device; loaded/total count that step. */
+  saving?: boolean;
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
@@ -306,9 +334,10 @@ export function downloadEngine(id: EngineId, onProgress?: (p: DownloadProgress) 
   const p = (async () => {
     const jsBytes = await fetchFile(js, tick, signal);
     const wasmBytes = await fetchFile(wasm, tick, signal);
+    const saved = (base: number) => (n: number) => onProgress?.({ loaded: Math.min(total, base + n), total, saving: true });
     // WASM first: a model counts as installed once both files are there.
-    await store().put(wasm.name, wasmBytes);
-    await store().put(js.name, jsBytes);
+    await store().put(wasm.name, wasmBytes, saved(0), signal);
+    await store().put(js.name, jsBytes, saved(wasm.size), signal);
   })().finally(() => downloads.delete(id));
   downloads.set(id, p);
   return p;

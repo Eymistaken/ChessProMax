@@ -89,7 +89,9 @@ fn set_fullscreen(_window: WebviewWindow, _on: bool) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // Downloaded Stockfish builds (engine script + WASM), kept in <data>/engines.
 // The page downloads and verifies the files; these commands only store them.
-// Bytes travel as raw IPC bodies (no JSON arrays), which matters for 100 MB.
+// Files arrive in base64 pieces of a few MB: Android's WebView cannot hand a
+// raw request body to the app, so Tauri would turn the bytes into a JSON
+// number array, which for a 100 MB network exhausts the phone's memory.
 // ---------------------------------------------------------------------------
 
 fn valid_engine_file(name: &str) -> bool {
@@ -107,32 +109,48 @@ fn engines_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn engine_file_from_headers(request: &tauri::ipc::Request<'_>) -> Result<String, String> {
-    let name = request
-        .headers()
-        .get("x-engine-file")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    if valid_engine_file(&name) {
-        Ok(name)
-    } else {
-        Err("invalid engine file name".into())
+/// Writes one piece of an engine file into `<name>.tmp`. Pieces come in
+/// order; offset 0 starts the file over, any other offset must be the
+/// current end of the file.
+#[tauri::command]
+fn engine_store_chunk(app: AppHandle, name: String, offset: u64, data: String) -> Result<(), String> {
+    use base64::Engine as _;
+    use std::io::Write as _;
+    if !valid_engine_file(&name) {
+        return Err("invalid engine file name".into());
     }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let tmp = engines_dir(&app)?.join(format!("{name}.tmp"));
+    let mut file = if offset == 0 {
+        fs::File::create(&tmp)
+    } else {
+        fs::OpenOptions::new().append(true).open(&tmp)
+    }
+    .map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if len != offset {
+        return Err(format!("engine file piece out of order ({offset}, file has {len})"));
+    }
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
-/// Stores one engine file (raw body, name in the `x-engine-file` header), atomically.
+/// Moves a fully written `<name>.tmp` into place once its size is right.
 #[tauri::command]
-fn engine_store(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let name = engine_file_from_headers(&request)?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected raw bytes".into());
-    };
+fn engine_store_finish(app: AppHandle, name: String, size: u64) -> Result<(), String> {
+    if !valid_engine_file(&name) {
+        return Err("invalid engine file name".into());
+    }
     let dir = engines_dir(&app)?;
     let tmp = dir.join(format!("{name}.tmp"));
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dir.join(&name)).map_err(|e| e.to_string())?;
-    Ok(())
+    let len = fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+    if len != size {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("stored {len} of {size} bytes"));
+    }
+    fs::rename(&tmp, dir.join(&name)).map_err(|e| e.to_string())
 }
 
 /// Reads one engine file back as raw bytes.
@@ -231,7 +249,8 @@ pub fn run() {
             set_fullscreen,
             debug_snapshot,
             quit_app,
-            engine_store,
+            engine_store_chunk,
+            engine_store_finish,
             engine_read,
             engine_list,
             engine_delete

@@ -10,7 +10,7 @@ import { miniBoard } from './champions.ts';
 
 export interface ReviewHandlers {
   highlights(): void;
-  /** Close the review and analyse the game on the board with Stockfish's lines. */
+  /** Close the review and analyze the game on the board with Stockfish's lines. */
   analyze(): void;
   rematch(): void;
   /** Championship games: the next position. */

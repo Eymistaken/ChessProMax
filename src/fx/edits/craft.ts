@@ -3,11 +3,67 @@
  * clouds, flowers), lightning, sliced sprites, board snapshots, beat timing.
  */
 import { Container, Graphics, RenderTexture, Sprite, Texture } from 'pixi.js';
-import type { Fx, Pt } from '../kit.ts';
+import type { CardStyle, CardText, Fx, Pt } from '../kit.ts';
 import { clock, E, rand } from '../tween.ts';
 import { radialTexture } from '../../render/textures.ts';
 
 export { cutRoot, fullRect, heroSprite, cut, jitter, cardPos, showCard, pieceSetOf } from '../shots.ts';
+
+/** True on portrait screens (a phone held upright): lay subjects out vertically. */
+export function isPortrait(fx: Fx): boolean {
+  return fx.H > fx.W * 1.05;
+}
+
+/**
+ * Size unit for cutaway subjects. On landscape screens it is the screen
+ * height (what the set pieces were designed with); on a portrait phone it is
+ * bounded by the width, so a subject sized by it never spills off a 393 px
+ * wide screen or ends up off-center.
+ */
+export function heroUnit(fx: Fx): number {
+  return Math.min(fx.H, fx.W * 1.15);
+}
+
+/**
+ * Camera target (world point and zoom) that keeps every point of `pts` in
+ * view with `pad` squares of margin, zoomed in at most to `maxZoom`. Leaves
+ * room for the letterbox bars. Pass the result to `fx.focus(p, zoom, dur,
+ * ease, { frac: 1 })`.
+ */
+export function frameOn(fx: Fx, pts: Pt[], maxZoom: number, pad = 0.8): { p: Pt; zoom: number } {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  const m = fx.sq * pad;
+  const w = x1 - x0 + m * 2;
+  const h = y1 - y0 + m * 2;
+  const bar = fx.letterboxBar();
+  const zoom = Math.max(1, Math.min(maxZoom, fx.W / w, (fx.H - bar * 2) / h));
+  return { p: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }, zoom };
+}
+
+/**
+ * A story card made to fit a narrow screen: a long title is broken onto two
+ * lines at the space nearest its middle (storyCard shrinks a title to fit the
+ * width, so one long line on a 393 px phone would end up tiny). storyCard now
+ * measures its text itself, so `size` is always 1; it stays for the callers
+ * that pass it on. Use as `fx.storyCard(f.card, style, { ..., size: f.size })`.
+ */
+export function fitCard(fx: Fx, card: CardText, _style?: CardStyle, _align?: 'left' | 'right' | 'center'): { card: CardText; size: number } {
+  const title = card.title;
+  if (!(fx.W < 600 || isPortrait(fx)) || title.includes('\n') || title.length <= 14) return { card, size: 1 };
+  const mid = title.length / 2;
+  let best = -1;
+  for (let i = 0; i < title.length; i++) if (title[i] === ' ' && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  return { card: best > 0 ? { ...card, title: `${title.slice(0, best)}\n${title.slice(best + 1)}` } : card, size: 1 };
+}
 
 const texCache = new Map<string, Texture>();
 

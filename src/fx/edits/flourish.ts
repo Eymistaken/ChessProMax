@@ -16,18 +16,43 @@ import { novelty } from './novelty.ts';
 
 type Part = (c: EditCtx) => Promise<void> | void;
 
+/**
+ * Roll for a shot on `sq`: smaller when the square sits near the board's edge,
+ * so the hero can't roll out of the frame (or under a cinematic bar).
+ */
+function roll(c: EditCtx, sq: string, rot: number): number {
+  const L = c.fx.stage.layout;
+  const p = c.fx.center(sq);
+  const off = Math.max(Math.abs(p.x - (L.boardX + L.boardSize / 2)), Math.abs(p.y - (L.boardY + L.boardSize / 2))) / (L.boardSize / 2);
+  return rot * Math.min(1, Math.max(0.3, 1.15 - off));
+}
+
+/**
+ * Tilt around the hero. The tilt works on the rendered screen, so its pivot is
+ * the hero's screen point (the camera may already be zoomed in on the landing),
+ * and its zoom tops the camera's up to about `total`, not on top of it.
+ */
+function tiltOnHero(c: EditCtx, pose: { rx: number; rz: number }, total: number, dur: number, ease = E.outCubic): Promise<void> {
+  const { fx } = c;
+  const zoom = Math.max(1.05, total / Math.max(1, fx.stage.camera.zoom));
+  return fx.tiltIn({ ...pose, zoom, focus: fx.toScreen(fx.center(c.to)) }, dur, ease);
+}
+
 const CAMERA: Record<string, Part> = {
   crashZoom: async ({ fx, to }) => {
     const p = fx.center(to);
-    await fx.focus(p, 1.65, 110, E.outExpo, { rot: rand(-0.06, 0.06) });
+    await fx.focus(p, 1.65, 110, E.outExpo, { rot: rand(-0.05, 0.05) });
     void fx.focus(p, 1.25, 500, E.outCubic);
   },
-  dutchSnap: async ({ fx, to }) => {
-    void fx.focus(fx.center(to), 1.3, 220, E.outExpo);
-    await fx.dutch(pick([-1, 1]) * rand(0.1, 0.16), 220, E.outExpo);
+  dutchSnap: async (c) => {
+    const { fx, to } = c;
+    // The roll rides on the push-in: a separate Fx.dutch tween would fight the
+    // focus (which also writes the roll) for the camera.
+    await fx.focus(fx.center(to), 1.3, 220, E.outExpo, { rot: roll(c, to, pick([-1, 1]) * rand(0.08, 0.13)) });
   },
   beatPump: async ({ fx, to }) => {
-    void fx.focus(fx.center(to), 1.2, 260, E.outExpo);
+    // The pumps start once the push-in has landed, so each one reads as a beat.
+    await fx.focus(fx.center(to), 1.2, 240, E.outExpo);
     for (let i = 0; i < 3; i++) {
       void fx.bump(0.045, 160);
       fx.sfx('kick', { gain: 0.35 });
@@ -37,22 +62,23 @@ const CAMERA: Record<string, Part> = {
   whipIn: async ({ fx, from, to }) => {
     const a = fx.center(from);
     const b = fx.center(to);
-    await fx.whip((b.x - a.x) * 0.15, (b.y - a.y) * 0.15, 160);
-    void fx.focus(b, 1.35, 240, E.outExpo);
+    void fx.whip((b.x - a.x) * 0.15, (b.y - a.y) * 0.15, 160);
+    await fx.focus(b, 1.35, 240, E.outExpo);
   },
-  microTilt: async ({ fx, to }) => {
-    await fx.tiltIn({ rx: rand(0.3, 0.5), rz: rand(-0.25, 0.25), zoom: 1.3, focus: fx.center(to) }, 320, E.outCubic);
+  microTilt: async (c) => {
+    await tiltOnHero(c, { rx: rand(0.3, 0.45), rz: rand(-0.15, 0.15) }, 1.4, 320);
   },
-  orbitLite: async ({ fx, to }) => {
-    await fx.tiltIn({ rx: 0.55, rz: -0.3, zoom: 1.35, focus: fx.center(to) }, 300, E.outCubic);
-    void fx.tiltIn({ rx: 0.55, rz: 0.3, zoom: 1.4, focus: fx.center(to) }, 900, E.inOutSine);
+  orbitLite: async (c) => {
+    await tiltOnHero(c, { rx: 0.5, rz: -0.2 }, 1.4, 300);
+    await tiltOnHero(c, { rx: 0.5, rz: 0.2 }, 1.45, 700, E.inOutSine);
   },
   pullBack: async ({ fx, to }) => {
     await fx.focus(fx.center(to), 1.7, 0);
-    void fx.focus(fx.center(to), 1.15, 700, E.outCubic);
+    void fx.focus(fx.center(to), 1.15, 500, E.outCubic);
   },
-  spinSnap: async ({ fx, to }) => {
-    void fx.focus(fx.center(to), 1.25, 250, E.outExpo, { rot: pick([-1, 1]) * rand(0.18, 0.28) });
+  spinSnap: async (c) => {
+    const { fx, to } = c;
+    void fx.focus(fx.center(to), 1.25, 250, E.outExpo, { rot: roll(c, to, pick([-1, 1]) * rand(0.12, 0.18)) });
     await fx.wait(120);
   },
   hold: async ({ fx, to }) => {
@@ -111,7 +137,7 @@ const TRANSITIONS: Record<string, Part> = {
   dipBlack: async ({ fx }) => {
     await fx.flash(0x000000, 0.85, 150, E.inQuad);
   },
-  shockwave: ({ fx, to }) => void fx.shockwave(fx.center(to), { amplitude: 22, wavelength: 140, dur: 520 }),
+  shockwave: ({ fx, to }) => void fx.shockwave(fx.center(to), { amplitude: fx.sq * 0.26, wavelength: fx.sq * 1.65, dur: 520 }),
   none: () => {},
 };
 
@@ -158,6 +184,18 @@ function wordFor(c: EditCtx): string {
   return lang === 'tr' ? pair[1] : lang === 'en' ? pair[0] : pick(pair);
 }
 
+/**
+ * Caption height away from the hero. Every camera part ends with the hero
+ * framed near the middle (a tilt pivots it to the very center), so the words
+ * go to the upper or lower third, whichever side of the hero has more room.
+ */
+function captionY(c: EditCtx): number {
+  const { fx } = c;
+  const H = fx.H;
+  const y = fx.tilted ? H / 2 : fx.toScreen(fx.center(c.to)).y;
+  return y < H * 0.46 ? H * 0.72 : y > H * 0.54 ? H * 0.28 : H * 0.74;
+}
+
 /** Plays one flourish for the moment (about a second). */
 export async function playFlourish(c: EditCtx): Promise<void> {
   const { fx } = c;
@@ -176,7 +214,7 @@ export async function playFlourish(c: EditCtx): Promise<void> {
     await fx.wait(140);
     fx.sfx(kit[1], { gain: 0.55 });
     const text = c.card?.title && Math.random() < 0.35 ? c.card.title : wordFor(c);
-    await fx.caption(text, style, { color: C.bone, accent: c.accent, hold: 520, size: 0.85 });
+    await fx.caption(text, style, { color: C.bone, accent: c.accent, hold: 520, size: 0.85, y: captionY(c) });
     await camP;
   } finally {
     stopLight();

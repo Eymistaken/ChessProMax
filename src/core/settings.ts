@@ -1,5 +1,7 @@
 import { loadJSON, saveJSONSoon } from './storage.ts';
 
+import type { EngineId } from '../analysis/engines.ts';
+
 export type Lang = 'tr' | 'en';
 export type FxPreset = 'clean' | 'cinematic' | 'chaos' | 'custom';
 export type Quality = 'auto' | 'low' | 'medium' | 'high';
@@ -64,6 +66,12 @@ export interface Settings {
   opponent: Opponent;
   /** Stockfish level 1-8 when playing the computer. */
   aiLevel: number;
+  /** Stockfish model the computer opponent plays with. */
+  engineOpponent: EngineId;
+  /** Stockfish model behind the move judge, the eval bar and the analysis board. */
+  engineAnalysis: EngineId;
+  /** Opponent search depth; 0 = the level's own depth. */
+  botDepth: number;
   /** The human's color against the computer. */
   aiSide: 'w' | 'b' | 'random';
   /** Last championship position picked. */
@@ -152,6 +160,9 @@ export function defaultSettings(): Settings {
     judge: 'balanced',
     opponent: 'human',
     aiLevel: 3,
+    engineOpponent: 'sf19-lite',
+    engineAnalysis: 'sf19-lite',
+    botDepth: 0,
     aiSide: 'w',
     lastChampion: '',
     champTc: 'untimed',

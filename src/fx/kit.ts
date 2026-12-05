@@ -190,9 +190,11 @@ export class Fx {
     this.vignette = new Sprite(vignetteTexture());
     this.vignette.alpha = 0;
     stage.scene.addChildAt(this.cutLayer, stage.scene.getChildIndex(stage.screenFx));
-    stage.screenFx.addChild(this.vignette, this.captionLayer);
+    stage.screenFx.addChild(this.vignette);
     this.sp = new Particles(stage.screenFx);
-    stage.top.addChild(this.letterTop, this.letterBot, this.flashG);
+    // Captions sit above the post-processing (a color grade turned a title blue,
+    // a blur smeared it), under the letterbox bars and the flash.
+    stage.top.addChild(this.captionLayer, this.letterTop, this.letterBot, this.flashG);
     stage.onResize(() => this.layoutScreen());
     this.layoutScreen();
   }
@@ -269,9 +271,40 @@ export class Fx {
       opts = { ...opts, rot: 0, frac: 0.15 };
     }
     const z = 1 + (zoom - 1) * (0.35 + 0.65 * this.I);
-    const frac = opts.frac ?? Math.min(1, 0.55 + (z - 1) * 0.6);
+    const frac = opts.frac ?? Math.min(1, 0.75 + (z - 1) * 0.8);
     const f = this.frame(lerp(rest.cx, p.x, frac), lerp(rest.cy, p.y, frac), z);
-    return clock.tween(cam, { cx: f.cx, cy: f.cy, zoom: z, rot: (opts.rot ?? 0) * this.I }, dur, ease);
+    // Find the action fast: a slow drift toward it means the moment is over
+    // before the camera gets there.
+    dur = Math.min(dur, 520);
+    return this.camMove({ cx: f.cx, cy: f.cy, zoom: z, rot: (opts.rot ?? 0) * this.I }, dur, ease);
+  }
+
+  /** Group of the running camera move (0: none). */
+  private camGroup = 0;
+
+  /**
+   * Starts a camera move that replaces any move still running. Two moves at
+   * once both write the camera every frame; when the newer one ended first,
+   * the older one pulled the camera back toward its own, stale target.
+   */
+  private camMove(target: Record<string, number>, dur: number, ease: Ease): Promise<void> {
+    return clock.tween(this.stage.camera, target, dur, ease, { group: this.takeCamera() });
+  }
+
+  /** Cancels the running camera move (it resolves) and returns the group for the next one. */
+  private takeCamera(): number {
+    if (this.camGroup) clock.cancelGroup(this.camGroup);
+    this.camGroup = clock.newGroup();
+    return this.camGroup;
+  }
+
+  /**
+   * A hand-written camera move (fn writes stage.camera every frame). Like
+   * focus/camTo/camReset it replaces any camera move still running, and the
+   * next one replaces it.
+   */
+  camAnim(dur: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear): Promise<void> {
+    return clock.anim(dur, fn, ease, { group: this.takeCamera() });
   }
 
   /** Keep a zoomed view on the board (no empty margins), like a cropped edit. */
@@ -279,16 +312,18 @@ export class Fx {
     if (z <= 1.001) return { cx, cy };
     const L = this.stage.layout;
     const m = L.sq * 0.45;
+    // The bars may come in during a shot: leave room so an edge rank can still
+    // sit inside the visible band instead of under a bar.
+    const my = m + this.letterboxBar() / z;
     const axis = (c: number, view: number, a0: number, a1: number) =>
       a1 - a0 <= view ? (a0 + a1) / 2 : Math.max(a0 + view / 2, Math.min(a1 - view / 2, c));
     return {
       cx: axis(cx, L.w / z, L.boardX - m, L.boardX + L.boardSize + m),
-      cy: axis(cy, L.h / z, L.boardY - m, L.boardY + L.boardSize + m),
+      cy: axis(cy, L.h / z, L.boardY - my, L.boardY + L.boardSize + my),
     };
   }
 
   camTo(t: { cx?: number; cy?: number; zoom?: number; rot?: number }, dur: number, ease: Ease = E.inOutCubic): Promise<void> {
-    const cam = this.stage.camera;
     const target: Record<string, number> = {};
     if (t.zoom !== undefined && t.zoom > 1 && t.cx !== undefined && t.cy !== undefined) {
       const f = this.frame(t.cx, t.cy, t.zoom);
@@ -298,25 +333,23 @@ export class Fx {
     if (t.cy !== undefined) target.cy = t.cy;
     if (t.zoom !== undefined) target.zoom = this.on.camera ? t.zoom : 1;
     if (t.rot !== undefined) target.rot = this.on.camera ? t.rot : 0;
-    return clock.tween(cam, target, dur, ease);
+    return this.camMove(target, dur, ease);
   }
 
   camReset(dur = 420, ease: Ease = E.inOutCubic): Promise<void> {
-    const cam = this.stage.camera;
-    const r = cam.rest(this.stage.layout);
-    return clock.tween(cam, { cx: r.cx, cy: r.cy, zoom: 1, rot: 0, offX: 0, offY: 0 }, dur, ease);
+    const r = this.stage.camera.rest(this.stage.layout);
+    return this.camMove({ cx: r.cx, cy: r.cy, zoom: 1, rot: 0, offX: 0, offY: 0 }, dur, ease);
   }
 
   /** Quick zoom pulse (beat bump). */
   bump(amount = 0.05, dur = 220): Promise<void> {
     if (!this.on.camera) return Promise.resolve();
     const cam = this.stage.camera;
-    const base = cam.zoom;
     const a = this.m(amount);
     return clock.anim(dur, (k, raw) => {
-      cam.zoom = base + a * Math.sin(Math.PI * raw) * (1 - raw * 0.3);
+      cam.pulse = 1 + a * Math.sin(Math.PI * raw) * (1 - raw * 0.3);
     }, E.linear).then(() => {
-      cam.zoom = base;
+      cam.pulse = 1;
     });
   }
 
@@ -415,9 +448,23 @@ export class Fx {
     }, E.inOutCubic, { scaled: false });
   }
 
+  /**
+   * Height of one cinematic bar when fully in. Bars frame the shot; they must
+   * never hide the action. Landscape screens get a thin 2.39:1 hint (at most
+   * 7% of the height); portrait phones only cover the space above and below
+   * the board (HUD rows), never the board itself, so the edit stays full size.
+   */
+  letterboxBar(): number {
+    const L = this.stage.layout;
+    if (L.w >= L.h) return Math.max(0, Math.min((L.h - L.w / 2.39) / 2, L.h * 0.07));
+    const above = L.boardY;
+    const below = L.h - (L.boardY + L.boardSize);
+    return Math.max(0, Math.min(L.h * 0.07, above * 0.85, below * 0.85));
+  }
+
   private drawLetterbox(): void {
     const L = this.stage.layout;
-    const barH = this.letterAmt * Math.max(0, (L.h - L.w / 2.39) / 2, L.h * 0.09);
+    const barH = this.letterAmt * this.letterboxBar();
     this.letterTop.clear();
     this.letterBot.clear();
     if (barH < 0.5) return;
@@ -447,8 +494,7 @@ export class Fx {
     const s = this.spot;
     s.visible = true;
     s.position.set(p.x, p.y);
-    const size = (this.sq * radiusSq) / 0.16;
-    s.width = s.height = size;
+    this.sizeSpot(radiusSq);
     await clock.tween(s, { alpha: this.m(darkness, 0.5) }, Math.min(240, dur * 0.3), E.outCubic);
     await clock.wait(dur * 0.45);
     await clock.tween(s, { alpha: 0 }, Math.min(320, dur * 0.3), E.inOutCubic);
@@ -460,8 +506,20 @@ export class Fx {
     const s = this.spot;
     s.visible = true;
     s.position.set(p.x, p.y);
-    s.width = s.height = (this.sq * radiusSq) / 0.16;
+    this.sizeSpot(radiusSq);
     return clock.tween(s, { alpha: this.m(darkness, 0.5) }, dur, E.outCubic);
+  }
+
+  /**
+   * Sizes the spotlight's dark sprite: lit out to half a radius, fully dark
+   * from about two radii, and large enough (32 squares) that its edge never
+   * shows on screen, even with the light in a corner of a zoomed or tilted board.
+   */
+  private sizeSpot(radiusSq: number): void {
+    const N = 32;
+    const r = Math.max(0.2, radiusSq);
+    this.spot.texture = holeTexture(512, +(r / N).toFixed(3), +((3.125 * r) / N).toFixed(3));
+    this.spot.width = this.spot.height = this.sq * N;
   }
 
   spotlightOff(dur = 300): Promise<void> {
@@ -477,11 +535,13 @@ export class Fx {
   private hold<T extends Filter>(name: FilterName, fn: (f: T) => Promise<void>): Promise<void> {
     const f = this.bank.acquire<T>(name);
     if (!f) return Promise.resolve();
+    const gen = this.bank.generation(name);
     let released = false;
     const release = () => {
       if (!released) {
         released = true;
-        this.bank.release(name);
+        // Dropped meanwhile (reset, endDistortions): a newer hold is not ours to end.
+        if (this.bank.generation(name) === gen) this.bank.release(name);
       }
     };
     this.cleanups.add(release);
@@ -489,6 +549,11 @@ export class Fx {
       release();
       this.cleanups.delete(release);
     });
+  }
+
+  /** Ends the board distortions still running (ripple, bulge, twist), e.g. before a cutaway. */
+  endDistortions(): void {
+    for (const n of ['shockwave', 'bulge', 'twist'] as const) this.bank.drop(n);
   }
 
   rgbSplit(amount = 10, dur = 300): Promise<void> {
@@ -535,50 +600,55 @@ export class Fx {
     );
   }
 
+  // The distortions follow their point on screen while the camera moves
+  // (read once, they drifted off the hit when the camera moved during it).
   zoomBlur(p: Pt, strength = 0.25, dur = 320): Promise<void> {
-    const s = this.toScreen(p);
     return this.hold<ZoomBlurFilter>('zoomBlur', (f) => {
-      f.center = { x: s.x, y: s.y };
       f.innerRadius = this.sq * 0.6;
       return clock.anim(dur, (k) => {
+        const s = this.toScreen(p);
+        f.center = { x: s.x, y: s.y };
         f.strength = this.m(strength) * (1 - k);
       }, E.outQuad);
     });
   }
 
   shockwave(p: Pt, opts: { amplitude?: number; wavelength?: number; speed?: number; dur?: number; brightness?: number } = {}): Promise<void> {
-    const s = this.toScreen(p);
     const dur = opts.dur ?? 700;
     return this.hold<ShockwaveFilter>('shockwave', (f) => {
-      f.center = { x: s.x, y: s.y };
-      f.amplitude = this.m(opts.amplitude ?? 28);
+      const s0 = this.toScreen(p);
+      f.center = { x: s0.x, y: s0.y };
+      // Sized to the board (a fixed 28 px crushed a phone's small squares).
+      f.amplitude = this.m(opts.amplitude ?? this.sq * 0.33);
       f.wavelength = opts.wavelength ?? this.sq * 2.2;
       f.speed = opts.speed ?? this.sq * 14;
       f.brightness = opts.brightness ?? 1.15;
       f.radius = -1;
       return clock.anim(dur, (k) => {
+        const s = this.toScreen(p);
+        f.center = { x: s.x, y: s.y };
         f.time = (k * dur) / 1000;
       }, E.linear);
     });
   }
 
   bulge(p: Pt, strength = 0.35, dur = 300, radiusSq = 2.4): Promise<void> {
-    const s = this.toScreen(p);
     return this.hold<BulgePinchFilter>('bulge', (f) => {
-      f.center = { x: s.x / this.W, y: s.y / this.H };
       f.radius = this.sq * radiusSq;
       return clock.anim(dur, (k, raw) => {
+        const s = this.toScreen(p);
+        f.center = { x: s.x / this.W, y: s.y / this.H };
         f.strength = this.m(strength) * Math.sin(Math.PI * raw);
       }, E.linear);
     });
   }
 
   twist(p: Pt, angle = 2, dur = 500, radiusSq = 3): Promise<void> {
-    const s = this.toScreen(p);
     return this.hold<TwistFilter>('twist', (f) => {
-      f.offset = { x: s.x, y: s.y };
       f.radius = this.sq * radiusSq;
       return clock.anim(dur, (k, raw) => {
+        const s = this.toScreen(p);
+        f.offset = { x: s.x, y: s.y };
         f.angle = this.m(angle) * Math.sin(Math.PI * raw);
       }, E.linear);
     });
@@ -1275,6 +1345,14 @@ export class Fx {
    * The piece's eyes ignite on the board: glints in its eye sockets and the
    * same colored light falling on its body. Returns a stopper (fades out).
    */
+  /** Finishers of the eye lights still on. */
+  private eyeRigs = new Set<() => void>();
+
+  /** Switches every eye light off at once (a set piece must not inherit a reveal's tint). */
+  endEyeGlows(): void {
+    for (const f of [...this.eyeRigs]) f();
+  }
+
   eyeGlow(view: PieceView, color: number, opts: { intensity?: number; rampMs?: number; holdMs?: number } = {}): () => void {
     if (view.destroyed || !this.on.lights) return () => {};
     const rig = new EyeRig(this.worldTop, view.sprite, this.board.textures?.set ?? 'cburnett', view.type, color, this.sq * 0.085, { first: true, radius: 1.15 });
@@ -1298,8 +1376,10 @@ export class Fx {
       off();
       rig.destroy();
       this.cleanups.delete(finish);
+      this.eyeRigs.delete(finish);
     };
     this.cleanups.add(finish);
+    this.eyeRigs.add(finish);
     const stop = () => {
       target = 0;
     };
@@ -1471,6 +1551,16 @@ export class Fx {
     } as any);
   }
 
+  /** Scales a text's font (and letter spacing) down until it is at most maxW wide; returns the factor. */
+  private shrinkToFit(t: Text, maxW: number): number {
+    const w = t.width;
+    if (!(w > maxW) || w <= 0) return 1;
+    const k = maxW / w;
+    t.style.fontSize = Number(t.style.fontSize) * k;
+    t.style.letterSpacing = t.style.letterSpacing * k;
+    return k;
+  }
+
   /** Fit text width to a fraction of the screen. */
   private fitSize(text: string, base: number, maxW: number, ratio = 0.56): number {
     const longest = Math.max(...text.split('\n').map((l) => l.length), 1);
@@ -1487,6 +1577,8 @@ export class Fx {
     const S = Math.min(L.w, L.h);
     const sizeMul = o.size ?? 1;
     const hold = o.hold ?? 700;
+    // Widest a caption may be at its widest moment: inside the screen around x.
+    const room = Math.max(L.w * 0.3, Math.min(L.w * 0.92, 2 * Math.min(x, L.w - x) * 0.96));
     const layer = new Container();
     layer.position.set(x, y);
     layer.rotation = o.rotation ?? 0;
@@ -1502,11 +1594,12 @@ export class Fx {
           const fs = this.fitSize(text, S * 0.2 * sizeMul, L.w * 0.86);
           const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.08, join: 'round' }, dropShadow: { color: 0x000000, alpha: 0.7, blur: fs * 0.12, distance: 0, angle: 0 }, letterSpacing: fs * 0.02 }) });
           t.anchor.set(0.5);
+          const k = this.shrinkToFit(t, room / 1.06);
           layer.addChild(t);
           if (style === 'impact') {
-            const back = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, accent) });
+            const back = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs * k, accent) });
             back.anchor.set(0.5);
-            back.position.set(fs * 0.06, fs * 0.06);
+            back.position.set(fs * k * 0.06, fs * k * 0.06);
             layer.addChildAt(back, 0);
           }
           layer.scale.set(2.8);
@@ -1529,6 +1622,7 @@ export class Fx {
           const fs = this.fitSize(text, S * 0.11 * sizeMul, L.w * 0.8);
           const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.1, join: 'round' } }) });
           t.anchor.set(0.5);
+          this.shrinkToFit(t, room);
           layer.addChild(t);
           layer.scale.set(0);
           await clock.tween(layer, { 'scale.x': 1, 'scale.y': 1 }, 260, E.outBack);
@@ -1537,10 +1631,19 @@ export class Fx {
           break;
         }
         case 'trailer': {
-          const fs = this.fitSize(text, S * 0.09 * sizeMul, L.w * 0.9, 0.85);
-          const t = new Text({ text, style: this.textStyle('cinzel', fs, color, { letterSpacing: fs * 0.5 }) });
+          let fs = this.fitSize(text, S * 0.09 * sizeMul, L.w * 0.9, 0.85);
+          // Outlined and shadowed: thin Cinzel did not read over a light board.
+          const t = new Text({ text, style: this.textStyle('cinzel', fs, color, { letterSpacing: fs * 0.31, stroke: { color: 0x000000, width: fs * 0.05, join: 'round' }, dropShadow: { color: 0x000000, alpha: 0.8, blur: fs * 0.15, distance: 0, angle: 0 } } as any) });
           t.anchor.set(0.5);
-          const glow = new Text({ text, style: this.textStyle('cinzel', fs, accent, { letterSpacing: fs * 0.5 }) });
+          // Measured with the spacing it has once fully faded in.
+          fs *= this.shrinkToFit(t, room);
+          // The tracking-in starts wide, but not wider than the screen.
+          t.style.letterSpacing = 0;
+          const bare = t.width;
+          const glyphs = Math.max(1, [...text].length);
+          const from = Math.max(0.12, Math.min(0.5, (room - bare) / (glyphs * fs)));
+          t.style.letterSpacing = fs * from;
+          const glow = new Text({ text, style: this.textStyle('cinzel', fs, accent, { letterSpacing: fs * from }) });
           glow.anchor.set(0.5);
           glow.blendMode = 'add';
           glow.alpha = 0;
@@ -1557,7 +1660,8 @@ export class Fx {
           const total = hold + 900;
           if (o.sfx !== false) this.sfx(chance(0.5) ? 'braam' : 'boom', { gain: 0.7 });
           await clock.anim(total, (k, raw) => {
-            const ls = fs * (0.5 - 0.38 * E.outCubic(raw));
+            if (layer.destroyed) return;
+            const ls = fs * (from - (from - 0.12) * E.outCubic(raw));
             t.style.letterSpacing = ls;
             glow.style.letterSpacing = ls;
             const a = raw < 0.2 ? raw / 0.2 : raw > 0.82 ? 1 - (raw - 0.82) / 0.18 : 1;
@@ -1584,10 +1688,13 @@ export class Fx {
             (t as any)._i = i;
             copies.push(t);
           }
+          const solidCopy = copies.find((t) => (t as any)._i === 0)!;
+          const fit = this.shrinkToFit(solidCopy, room);
+          if (fit < 1) for (const t of copies) if (t !== solidCopy) t.style.fontSize = solidCopy.style.fontSize;
           copies.sort((a, b) => Math.abs((b as any)._i) - Math.abs((a as any)._i)).forEach((t) => layer.addChild(t));
           if (o.sfx !== false) this.sfx('swoosh', { gain: 0.7 });
           await clock.anim(hold + 500, (k, raw) => {
-            const spread = E.outExpo(Math.min(1, raw / 0.3)) * fs * 0.82;
+            const spread = E.outExpo(Math.min(1, raw / 0.3)) * fs * fit * 0.82;
             for (const t of copies) {
               const i = (t as any)._i as number;
               t.y = i * spread;
@@ -1607,6 +1714,7 @@ export class Fx {
           const r = mk(0xff2a4d);
           const b = mk(0x2ae8ff);
           const m = mk(color);
+          if (this.shrinkToFit(m, room) < 1) r.style.fontSize = b.style.fontSize = m.style.fontSize;
           r.blendMode = b.blendMode = 'add';
           layer.addChild(r, b, m);
           if (o.sfx !== false) this.sfx('glitch', { gain: 0.8 });
@@ -1623,8 +1731,11 @@ export class Fx {
         }
         case 'type': {
           const fs = this.fitSize(text, S * 0.065 * sizeMul, L.w * 0.86, 0.62);
-          const t = new Text({ text: '', style: this.textStyle('mono', fs, color, { fontWeight: '700' }) });
+          // Outlined: plain light text vanished on light squares.
+          const t = new Text({ text: text + '▌', style: this.textStyle('mono', fs, color, { fontWeight: '700', stroke: { color: 0x000000, width: fs * 0.14, join: 'round' }, dropShadow: { color: 0x000000, alpha: 0.7, blur: fs * 0.18, distance: 0, angle: 0 } } as any) });
           t.anchor.set(0.5);
+          this.shrinkToFit(t, room);
+          t.text = '';
           layer.addChild(t);
           const chars = [...text];
           for (let i = 1; i <= chars.length; i++) {
@@ -1640,9 +1751,10 @@ export class Fx {
           const fs = this.fitSize(text, S * 0.13 * sizeMul, L.w * 0.7);
           const t = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, accent, { letterSpacing: fs * 0.04 }) });
           t.anchor.set(0.5);
+          const fit = this.shrinkToFit(t, room * 0.8);
           const box = new Graphics();
-          const pad = fs * 0.22;
-          box.roundRect(-t.width / 2 - pad, -t.height / 2 - pad * 0.6, t.width + pad * 2, t.height + pad * 1.2, fs * 0.08).stroke({ color: accent, width: fs * 0.07 });
+          const pad = fs * fit * 0.22;
+          box.roundRect(-t.width / 2 - pad, -t.height / 2 - pad * 0.6, t.width + pad * 2, t.height + pad * 1.2, fs * fit * 0.08).stroke({ color: accent, width: fs * fit * 0.07 });
           layer.addChild(box, t);
           layer.rotation = o.rotation ?? rand(-0.22, -0.08);
           layer.scale.set(1.9);
@@ -1658,7 +1770,10 @@ export class Fx {
           break;
         }
         case 'split': {
-          const fs = this.fitSize(text, S * 0.17 * sizeMul, L.w * 0.86);
+          let fs = this.fitSize(text, S * 0.17 * sizeMul, L.w * 0.86);
+          const probe = new Text({ text, style: this.textStyle(o.font ?? 'anton', fs, color) });
+          if (probe.width > room) fs *= room / probe.width;
+          probe.destroy();
           const st = this.textStyle(o.font ?? 'anton', fs, color, { stroke: { color: 0x000000, width: fs * 0.07, join: 'round' } });
           const letters: Text[] = [];
           let total = 0;
@@ -1704,7 +1819,9 @@ export class Fx {
             sub = new Text({ text: o.sub, style: this.textStyle('oswald', fs * 0.62, accent, { letterSpacing: fs * 0.3 }) });
             sub.anchor.set(0.5);
             sub.y = -fs * 1.0;
+            this.shrinkToFit(sub, room - fs * 2.4);
           }
+          this.shrinkToFit(t, room - fs * 2.4);
           const bar = new Graphics();
           const w = Math.max(t.width, sub?.width ?? 0) + fs * 2.4;
           bar.rect(-w / 2, -fs * (sub ? 1.6 : 0.85), w, fs * (sub ? 2.5 : 1.7)).fill({ color: 0x000000, alpha: 0.62 });
@@ -1760,12 +1877,14 @@ export class Fx {
           break;
         }
         case 'whisper': {
-          const fs = Math.max(14, S * 0.04 * sizeMul);
-          const t = new Text({ text, style: this.textStyle('oswald', fs, color, { letterSpacing: fs * 0.45, fontWeight: '300' } as any) });
+          let fs = Math.max(14, S * 0.04 * sizeMul);
+          const t = new Text({ text, style: this.textStyle('oswald', fs, color, { letterSpacing: fs * 0.45, fontWeight: '300', dropShadow: { color: 0x000000, alpha: 0.9, blur: fs * 0.3, distance: 0, angle: 0 } } as any) });
           t.anchor.set(0.5);
+          fs *= this.shrinkToFit(t, room);
           layer.addChild(t);
           layer.alpha = 0;
           await clock.anim(hold + 700, (k, raw) => {
+            if (layer.destroyed) return;
             layer.alpha = raw < 0.25 ? raw / 0.25 : raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1;
             t.style.letterSpacing = fs * (0.45 - 0.2 * raw);
           }, E.linear);
@@ -2095,19 +2214,21 @@ export class Fx {
     if (!this.on.captions || !card.title) return;
     const L = this.stage.layout;
     const S = Math.min(L.w, L.h) * (o.size ?? 1);
-    const align = o.align ?? 'center';
+    // A portrait phone has no room for a card on one side: it is centered.
+    const portrait = L.h > L.w * 1.05;
+    const align = portrait ? 'center' : (o.align ?? 'center');
     const color = o.color ?? (style === 'manga' ? 0x0a0908 : C.bone);
     const accent = o.accent ?? (style === 'neon' ? C.cyan : style === 'manga' ? C.red : C.gold);
     const layer = new Container();
-    layer.position.set(o.x ?? L.w / 2, o.y ?? L.h / 2);
+    layer.position.set(portrait || o.x === undefined ? L.w / 2 : o.x, o.y ?? L.h / 2);
     this.captionLayer.addChild(layer);
     const kill = () => !layer.destroyed && layer.destroy({ children: true });
     this.cleanups.add(kill);
     const anchorX = align === 'center' ? 0.5 : align === 'left' ? 0 : 1;
-    const maxW = L.w * (align === 'center' ? 0.88 : 0.5);
+    const maxW = L.w * (align === 'center' ? (portrait ? 0.9 : 0.88) : 0.5);
     const titleFont: CaptionOpts['font'] = style === 'trailer' || style === 'noir' ? 'cinzel' : style === 'neon' ? 'bebas' : 'anton';
     const ratio = titleFont === 'cinzel' ? 0.78 : 0.56;
-    const titleSize = this.fitSize(card.title, S * (style === 'trailer' || style === 'noir' ? 0.1 : 0.15), maxW, ratio);
+    let titleSize = this.fitSize(card.title, S * (style === 'trailer' || style === 'noir' ? 0.1 : 0.15), maxW, ratio);
     const strokeCol = style === 'manga' ? 0xffffff : 0x000000;
     const title = new Text({
       text: card.title,
@@ -2119,6 +2240,16 @@ export class Fx {
       } as any),
     });
     title.anchor.set(anchorX, 0.5);
+    // The estimate above ignores letter spacing (wide in the Cinzel styles):
+    // measure the title as it settles and shrink it to fit.
+    if (style !== 'slam' && style !== 'manga') title.style.letterSpacing = titleSize * 0.12;
+    titleSize *= this.shrinkToFit(title, maxW);
+    // The tracking-in starts wide; not so wide that the title leaves the screen.
+    const glyphs = Math.max(1, card.title.length);
+    title.style.letterSpacing = 0;
+    const bare = title.width;
+    const trackFrom = Math.max(0.12, Math.min(0.45, (L.w * 0.98 - bare) / (glyphs * titleSize)));
+    title.style.letterSpacing = titleSize * (style === 'trailer' ? 0.12 : 0.03);
     layer.addChild(title);
     let chapter: Text | null = null;
     if (card.chapter) {
@@ -2132,6 +2263,7 @@ export class Fx {
       const ls = this.fitSize(card.line, Math.max(14, S * 0.036), maxW, 0.5);
       line = new Text({ text: card.line, style: this.textStyle('oswald', ls, color, { letterSpacing: ls * 0.18, fontWeight: '500' } as any) });
       line.anchor.set(anchorX, 0);
+      this.shrinkToFit(line, maxW);
       line.y = title.height * 0.56;
       layer.addChild(line);
     }
@@ -2139,6 +2271,7 @@ export class Fx {
     if (card.sub) {
       sub = new Text({ text: card.sub, style: this.textStyle('oswald', Math.max(12, S * 0.024), style === 'manga' ? 0x333333 : C.bone, { letterSpacing: S * 0.004, fontWeight: '300' } as any) });
       sub.anchor.set(anchorX, 0);
+      this.shrinkToFit(sub, maxW);
       sub.y = title.height * 0.56 + (line ? line.height * 1.35 : 0);
       sub.alpha = 0.8;
       layer.addChild(sub);
@@ -2160,7 +2293,7 @@ export class Fx {
         await clock.anim(420, (k) => {
           if (layer.destroyed) return;
           title.alpha = k;
-          title.style.letterSpacing = titleSize * (0.45 - 0.33 * E.outCubic(k));
+          title.style.letterSpacing = titleSize * (trackFrom - (trackFrom - 0.12) * E.outCubic(k));
         }, E.linear, { delay: chapter ? 140 : 0 });
       }
       if (line) void clock.anim(300, (k) => { if (!line!.destroyed) { line!.alpha = k; line!.x = (1 - k) * -S * 0.02; } }, E.outCubic);

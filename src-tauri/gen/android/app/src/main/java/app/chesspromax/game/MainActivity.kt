@@ -1,5 +1,6 @@
 package app.chesspromax.game
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -22,6 +23,12 @@ import androidx.core.view.WindowInsetsControllerCompat
  * - The back button never closes the app: every press is delivered to the page
  *   as a `cpm:back` CustomEvent on `window` (see src/core/android.ts), and the
  *   game decides whether to pause, go back or quit (quit_app command).
+ * - Phones stay in portrait whatever the sensor says (the layout and the
+ *   cinematics are composed for it); tablets follow the system rotation
+ *   setting, so a locked rotation is always respected.
+ * - Leaving the app (home, app switcher, screen off) sends `cpm:background`,
+ *   coming back sends `cpm:foreground`: the page silences its music and sound
+ *   while it is not on screen. A WebView keeps playing audio on its own.
  */
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
@@ -37,6 +44,9 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.decorView.setBackgroundColor(BACKGROUND)
+    requestedOrientation =
+      if (resources.configuration.smallestScreenWidthDp < 600) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      else ActivityInfo.SCREEN_ORIENTATION_USER
 
     // Keep the page out of display cutouts (notches, punch holes): the
     // cutout area stays background colored instead of covering the HUD.
@@ -71,6 +81,12 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     hideSystemBars()
+    webView?.evaluateJavascript(FOREGROUND_EVENT_SCRIPT, null)
+  }
+
+  override fun onPause() {
+    webView?.evaluateJavascript(BACKGROUND_EVENT_SCRIPT, null)
+    super.onPause()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -89,5 +105,7 @@ class MainActivity : TauriActivity() {
   private companion object {
     val BACKGROUND = 0xFF0A0908.toInt()
     const val BACK_EVENT_SCRIPT = "window.dispatchEvent(new CustomEvent('cpm:back'));"
+    const val BACKGROUND_EVENT_SCRIPT = "window.dispatchEvent(new CustomEvent('cpm:background'));"
+    const val FOREGROUND_EVENT_SCRIPT = "window.dispatchEvent(new CustomEvent('cpm:foreground'));"
   }
 }

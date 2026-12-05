@@ -89,20 +89,46 @@ function toMove(uci: string): BotMove {
   };
 }
 
+/**
+ * Limits for a level with an explicit search depth: the level keeps its
+ * skill and its way of picking moves, but searches this deep. The time cap
+ * grows with the depth so the depth can actually be reached.
+ */
+export function withDepth(cfg: BotLevel, depth: number): BotLevel {
+  if (!(depth > 0)) return cfg;
+  const d = Math.max(1, Math.min(40, Math.round(depth)));
+  return { ...cfg, depth: d, timeMs: Math.max(cfg.timeMs, Math.min(20000, 250 + d * d * 14)) };
+}
+
 export class Bot {
   private engine: UciEngine | null = null;
   private token = 0;
+  /** Search depth override (0 = each level's own depth). */
+  depth = 0;
+  /** Upper bound on one think (ms), e.g. from the clock; 0 = none. */
+  maxTimeMs = 0;
 
   private transportFactory: () => EngineTransport;
+  private initTimeoutMs: number | undefined;
 
-  constructor(transportFactory: () => EngineTransport = () => createWorkerTransport()) {
+  constructor(transportFactory: () => EngineTransport = () => createWorkerTransport(), initTimeoutMs?: number) {
     this.transportFactory = transportFactory;
+    this.initTimeoutMs = initTimeoutMs;
+  }
+
+  /** Switches to another engine build; the running one is stopped and dropped. */
+  setTransport(transportFactory: () => EngineTransport, initTimeoutMs?: number): void {
+    this.cancel();
+    this.engine?.dispose();
+    this.engine = null;
+    this.transportFactory = transportFactory;
+    this.initTimeoutMs = initTimeoutMs;
   }
 
   private ensure(): UciEngine | null {
     if (this.engine && !this.engine.failed) return this.engine;
     try {
-      this.engine = new UciEngine(this.transportFactory(), { multiPv: 1, hashMb: 16 });
+      this.engine = new UciEngine(this.transportFactory(), { multiPv: 1, hashMb: 16, initTimeoutMs: this.initTimeoutMs });
     } catch (err) {
       console.warn('[bot] engine unavailable', err);
       this.engine = null;
@@ -132,7 +158,8 @@ export class Bot {
    */
   async think(fen: string, level: number, rng: () => number = Math.random): Promise<BotMove | null> {
     const token = ++this.token;
-    const cfg = botLevel(level);
+    const cfg = { ...withDepth(botLevel(level), this.depth) };
+    if (this.maxTimeMs > 0) cfg.timeMs = Math.max(60, Math.min(cfg.timeMs, this.maxTimeMs));
     const chess = new Chess(fen);
     const legal = chess.moves({ verbose: true });
     if (legal.length === 0) return null;

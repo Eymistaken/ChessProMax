@@ -256,6 +256,8 @@ export class Camera {
   cx = 0;
   cy = 0;
   zoom = 1;
+  /** Short zoom pulse on top of `zoom` (beat bumps), so it never fights a camera move. */
+  pulse = 1;
   rot = 0;
   /** Extra offset in screen px (for whip pans). */
   offX = 0;
@@ -315,7 +317,7 @@ export class Camera {
 
     world.pivot.set(this.cx, this.cy);
     world.position.set(layout.w / 2 + sx + this.kickX + this.offX, layout.h / 2 + sy + this.kickY + this.offY);
-    world.scale.set(this.zoom);
+    world.scale.set(this.zoom * this.pulse);
     world.rotation = this.rot + sr;
   }
 
@@ -324,6 +326,7 @@ export class Camera {
     this.cx = r.cx;
     this.cy = r.cy;
     this.zoom = 1;
+    this.pulse = 1;
     this.rot = 0;
     this.offX = 0;
     this.offY = 0;
@@ -335,6 +338,7 @@ export class Camera {
       Math.abs(this.cx - r.cx) < 0.5 &&
       Math.abs(this.cy - r.cy) < 0.5 &&
       Math.abs(this.zoom - 1) < 0.002 &&
+      Math.abs(this.pulse - 1) < 0.002 &&
       Math.abs(this.rot) < 0.001 &&
       this.trauma < 0.01
     );

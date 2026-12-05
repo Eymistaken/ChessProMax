@@ -130,6 +130,9 @@ export function pickSignature(c: EditCtx): Signature | null {
 export async function playSignature(sig: Signature, c: EditCtx): Promise<void> {
   const fx = c.fx;
   fx.onShot?.(true);
+  // The impact's ripple is still running: it would bend the set piece's frames.
+  fx.endDistortions();
+  fx.endEyeGlows();
   try {
     await sig.run(c);
   } catch (err) {

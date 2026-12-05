@@ -10,7 +10,7 @@ import type { AppliedMove } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
 import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions.ts';
-import { clock, E, chance, pick, rand, weighted, type Ease } from './tween.ts';
+import { clock, clamp, E, chance, lerp, pick, rand, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
 import { blackCut, reticle, ribbons } from './shots.ts';
 
@@ -40,9 +40,22 @@ export interface MoveScene {
   mover: Color;
   /** True while replaying highlights (no clocks, always cinematic). */
   replay: boolean;
+  /** Set by preRoll(): the pre-roll variant that played. */
+  pre?: PreRollKind;
+  /** Set by preRoll(): the cinematic bars are in for this move. */
+  bars?: boolean;
+  /** Set by approach(): the tracking camera, handed over at the end of impact(). */
+  cam?: CamTrack;
+  /**
+   * Set by the director when a character intro card played right before this
+   * move. The card was the build-up: preRoll() skips and the approach is a
+   * quick one, so the move (and any set piece after it) follows the card at once.
+   */
+  introPlayed?: boolean;
 }
 
 export type Approach = 'slide' | 'glide' | 'velocity' | 'hop' | 'snap' | 'dash' | 'blink' | 'float';
+export type PreRollKind = 'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3';
 export type Destroy = 'fade' | 'shatter' | 'disintegrate' | 'knockout' | 'crush' | 'burn' | 'explode' | 'vaporize' | 'slice';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -85,12 +98,232 @@ function captionColor(s: MoveScene): { color: number; accent: number } {
   return { color: chance(0.6) ? C.bone : c[0], accent: c[0] === C.bone ? C.red : c[0] };
 }
 
-/** Screen position of a world point, nudged so captions don't cover the hero piece. */
-function captionPos(s: MoveScene, p: Pt): { x: number; y: number } {
-  const sp = s.fx.toScreen(p);
-  const L = s.fx.stage.layout;
-  const y = sp.y > L.h * 0.5 ? L.h * 0.28 : L.h * 0.72;
-  return { x: L.w / 2, y };
+/**
+ * Caption height for a world point: the half of the screen away from it, so
+ * the words never sit on the hero. With `shot`, the point is placed where
+ * that camera move will put it (the camera may still be on its way).
+ */
+function captionY(fx: Fx, p: Pt, shot?: Shot): number {
+  const L = fx.stage.layout;
+  const sy = shot ? (p.y - shot.cy) * shot.zoom + L.h / 2 : fx.toScreen(p).y;
+  return sy > L.h * 0.5 ? L.h * 0.28 : L.h * 0.72;
+}
+
+function captionPos(s: MoveScene, p: Pt, shot?: Shot): { x: number; y: number } {
+  return { x: s.fx.stage.layout.w / 2, y: captionY(s.fx, p, shot) };
+}
+
+/** World points of the board's corners (a frame of the whole board). */
+function boardCorners(fx: Fx): Pt[] {
+  const L = fx.stage.layout;
+  const h = L.sq * 0.5;
+  return [
+    { x: L.boardX + h, y: L.boardY + h },
+    { x: L.boardX + L.boardSize - h, y: L.boardY + L.boardSize - h },
+  ];
+}
+
+// ---------------------------------------------------------------------
+// Framing: the camera finds the action at once and keeps all of it in view
+// ---------------------------------------------------------------------
+
+/** A camera pose (world center, zoom, roll). */
+export interface Shot {
+  cx: number;
+  cy: number;
+  zoom: number;
+  rot: number;
+}
+
+function restShot(fx: Fx): Shot {
+  const r = fx.stage.camera.rest(fx.stage.layout);
+  return { cx: r.cx, cy: r.cy, zoom: 1, rot: 0 };
+}
+
+/**
+ * Camera center for a zoom that shows `box` (world): kept on the board (no
+ * empty margins) with room for an edge rank inside the band between the bars.
+ * Close to zoom 1 it leans toward the resting frame (a full-size board that
+ * slides sideways reads as a glitch, not as a camera move), but never so far
+ * that part of the box leaves the screen or slips under a bar.
+ */
+function placeView(fx: Fx, box: { x0: number; x1: number; y0: number; y1: number }, z: number, bar: number): { cx: number; cy: number } {
+  const L = fx.stage.layout;
+  const rest = fx.stage.camera.rest(L);
+  const m = L.sq * 0.45;
+  const vw = L.w / z;
+  const vh = L.h / z;
+  const axis = (c: number, view: number, a0: number, a1: number) =>
+    a1 - a0 <= view ? (a0 + a1) / 2 : clamp(c, a0 + view / 2, a1 - view / 2);
+  const keep = (c: number, b0: number, b1: number, half: number) =>
+    b1 - b0 <= 2 * half ? clamp(c, b1 - half, b0 + half) : (b0 + b1) / 2;
+  const t = clamp((z - 1) / 0.2, 0, 1);
+  const cx = lerp(rest.cx, axis((box.x0 + box.x1) / 2, vw, L.boardX - m, L.boardX + L.boardSize + m), t);
+  const cy = lerp(rest.cy, axis((box.y0 + box.y1) / 2, vh, L.boardY - m - bar / z, L.boardY + L.boardSize + m + bar / z), t);
+  return { cx: keep(cx, box.x0, box.x1, vw / 2), cy: keep(cy, box.y0, box.y1, vh / 2 - bar / z) };
+}
+
+/**
+ * The tightest camera (up to `maxZoom`, scaled by intensity like Fx.focus)
+ * that keeps every point of `pts` (world) on screen with `pad` squares of
+ * room around it.
+ *
+ * - The zoom follows the screen shape: a portrait phone has room above and
+ *   below its narrow board, so a vertical move is framed much tighter than
+ *   on a landscape screen, while a move across the board stays wide.
+ * - With `bars` the frame keeps clear of the cinematic bars. A landscape
+ *   board fills the height, so a move from rank 1 to rank 8 pulls back a
+ *   little (zoom below 1) instead of landing under a bar.
+ * - A dutch angle (`rot`) widens the frame so the corners stay in.
+ */
+function fitShot(fx: Fx, pts: readonly Pt[], maxZoom: number, o: { pad?: number; bars?: boolean; rot?: number } = {}): Shot {
+  if (!fx.on.camera || pts.length === 0) return restShot(fx);
+  const L = fx.stage.layout;
+  const pad = L.sq * (o.pad ?? 0.75);
+  const edge = L.sq * 0.1;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  // Room past the board's edge shows nothing: don't pay zoom for it (a lifted
+  // piece above the edge still counts).
+  x0 = Math.min(x0, Math.max(x0 - pad, L.boardX - edge));
+  x1 = Math.max(x1, Math.min(x1 + pad, L.boardX + L.boardSize + edge));
+  y0 = Math.min(y0, Math.max(y0 - pad, L.boardY - edge));
+  y1 = Math.max(y1, Math.min(y1 + pad, L.boardY + L.boardSize + edge));
+  const rot = (o.rot ?? 0) * fx.I;
+  const sin = Math.abs(Math.sin(rot));
+  const cos = Math.cos(rot);
+  const bw = Math.max(1, x1 - x0);
+  const bh = Math.max(1, y1 - y0);
+  const bar = o.bars ? fx.letterboxBar() : 0;
+  const fit = Math.min(L.w / (bw * cos + bh * sin), (L.h - 2 * bar) / (bh * cos + bw * sin));
+  const zMax = 1 + (maxZoom - 1) * (0.35 + 0.65 * fx.I);
+  const zoom = Math.max(bar > 0 ? 0.8 : 1, Math.min(zMax, fit));
+  const c = placeView(fx, { x0, x1, y0, y1 }, zoom, bar);
+  return { cx: c.cx, cy: c.cy, zoom, rot: zoom > 1.05 ? rot : 0 };
+}
+
+/**
+ * Move the camera to a shot. Capped like Fx.focus: the action never waits for
+ * the camera. It runs in the camera group (Fx.camAnim), so it replaces any
+ * camera move still running, and the next focus/camReset replaces it.
+ */
+function shoot(fx: Fx, shot: Shot, dur: number, ease: Ease = E.outExpo, cap = 520): Promise<void> {
+  if (!fx.on.camera) return Promise.resolve();
+  const cam = fx.stage.camera;
+  let a: Shot | null = null;
+  return fx.camAnim(Math.min(dur, cap), (k) => {
+    a ??= { cx: cam.cx, cy: cam.cy, zoom: cam.zoom, rot: cam.rot };
+    cam.cx = lerp(a.cx, shot.cx, k);
+    cam.cy = lerp(a.cy, shot.cy, k);
+    cam.zoom = lerp(a.zoom, shot.zoom, k);
+    cam.rot = lerp(a.rot, shot.rot, k);
+  }, ease);
+}
+
+/** Hard cut to a shot. Takes the camera: a move still running would pull it off the cut. */
+function cutTo(fx: Fx, shot: Shot): void {
+  if (!fx.on.camera) return;
+  const cam = fx.stage.camera;
+  const set = () => {
+    cam.cx = shot.cx;
+    cam.cy = shot.cy;
+    cam.zoom = shot.zoom;
+    cam.rot = shot.rot;
+  };
+  set();
+  void fx.camAnim(1, set);
+}
+
+/** The parts of a move the viewer must see: the mover, where it lands, what it takes. */
+function movePoints(s: MoveScene): Pt[] {
+  const pts: Pt[] = [s.from, s.to];
+  if (s.captured && !s.captured.destroyed) pts.push({ x: s.captured.x, y: s.captured.y });
+  return pts;
+}
+
+/** A running tracking shot. */
+export interface CamTrack {
+  /** Hand the camera over, easing onto the final frame. */
+  stop(): void;
+}
+
+let liveTrack: CamTrack | null = null;
+
+/** Longest a tracking shot may run (it normally ends at the end of impact()). */
+const TRACK_MAX_MS = 4000;
+
+/**
+ * Tracking shot for the piece's travel. Every frame the camera frames the
+ * moving piece together with its destination (and the piece it takes, and the
+ * castling rook), so it leads the piece instead of trailing it, the landing
+ * square is in frame from the first frame, and the shot tightens onto the
+ * landing as the gap closes. A frame far from where the camera stands (after
+ * punch-ins on the mover, after a black card) is a cut, not a drift.
+ *
+ * It runs in the camera group (Fx.camAnim): a focus, camReset or shot started
+ * meanwhile takes the camera over and ends the track.
+ */
+function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boolean } = {}): CamTrack {
+  liveTrack?.stop();
+  const { fx, view } = s;
+  if (!fx.on.camera) return { stop: () => {} };
+  const cam = fx.stage.camera;
+  const rookTo = s.applied.rookMove ? fx.center(s.applied.rookMove.to) : null;
+  const goal = (): Shot => {
+    const pts: Pt[] = [s.to];
+    if (!view.destroyed) pts.push({ x: view.x, y: view.y + view.sprite.y });
+    if (s.captured && !s.captured.destroyed) pts.push({ x: s.captured.x, y: s.captured.y });
+    if (s.rook && !s.rook.destroyed) pts.push({ x: s.rook.x, y: s.rook.y });
+    if (rookTo) pts.push(rookTo);
+    return fitShot(fx, pts, maxZoom, { rot: o.rot, bars: s.bars });
+  };
+  const first = goal();
+  if (o.cut || Math.abs(Math.log(first.zoom / Math.max(0.1, cam.zoom))) > 0.3) cutTo(fx, first);
+  let live = true;
+  void fx.camAnim(TRACK_MAX_MS, () => {
+    if (!live) return;
+    const g = goal();
+    const k = 1 - Math.exp(-clock.lastScaledDt / 65);
+    cam.cx += (g.cx - cam.cx) * k;
+    cam.cy += (g.cy - cam.cy) * k;
+    cam.rot += (g.rot - cam.rot) * k;
+    // In log space: zooming from 1 to 1.5 and back reads at the same speed.
+    cam.zoom *= Math.pow(g.zoom / Math.max(0.1, cam.zoom), k);
+  }).then(() => {
+    live = false;
+  });
+  // A hard reset (skip, new game, error) snaps the camera to rest: stop writing it.
+  const untrack = fx.track(() => {
+    live = false;
+  });
+  const t: CamTrack = {
+    stop() {
+      if (liveTrack === t) liveTrack = null;
+      untrack();
+      if (!live) return;
+      live = false;
+      // Takes the camera from the track's own move.
+      void shoot(fx, goal(), 140, E.outCubic);
+    },
+  };
+  liveTrack = t;
+  return t;
+}
+
+/** Roll for a shot centered on `p`: smaller when `p` sits near a screen edge, so it can't roll out. */
+function rollFor(fx: Fx, p: Pt, rot: number): number {
+  const L = fx.stage.layout;
+  const c = { x: L.boardX + L.boardSize / 2, y: L.boardY + L.boardSize / 2 };
+  const off = Math.max(Math.abs(p.x - c.x), Math.abs(p.y - c.y)) / (L.boardSize / 2);
+  return rot * clamp(1.15 - off, 0.3, 1);
 }
 
 // ---------------------------------------------------------------------
@@ -100,17 +333,24 @@ function captionPos(s: MoveScene, p: Pt): { x: number; y: number } {
 export function chooseApproach(s: MoveScene): Approach {
   const lv = s.level;
   const knight = s.facts.piece === 'n';
+  // Right after a hard cut (black card, punch-ins) the move itself must read:
+  // no 130 ms dash, no teleport.
+  const afterCut = s.pre === 'black' || s.pre === 'crash3';
+  // After an intro card: no slow-motion or hanging approach on top of it.
+  const quick = !!s.introPlayed;
   if (lv <= 0) return 'slide';
   if (lv === 1) return fresh<Approach>('approach', [['slide', 6], ['velocity', 2], ['hop', knight ? 3 : 0.5]]);
   if (lv === 2) return fresh<Approach>('approach', [['velocity', 4], ['hop', knight ? 4 : 1], ['snap', 2], ['dash', 2], ['slide', 1]]);
   return fresh<Approach>('approach', [
-    ['glide', 3],
-    ['velocity', 3],
+    ['glide', quick ? 0 : 3],
+    // Velocity covers 80% of the way in its first 140 ms: right after a cut (and
+    // under the black card's closing flash) the eye has not found the board yet.
+    ['velocity', afterCut ? 0 : 3],
     ['snap', 3],
     ['hop', knight ? 4 : 1],
-    ['dash', 2],
-    ['blink', lv >= 4 ? 1.5 : 0.5],
-    ['float', lv >= 4 ? 2 : 0.5],
+    ['dash', afterCut ? 0 : 2],
+    ['blink', afterCut ? 0 : lv >= 4 ? 1.5 : 0.5],
+    ['float', quick ? 0 : lv >= 4 ? 2 : 0.5],
   ]);
 }
 
@@ -119,11 +359,34 @@ async function moveRook(s: MoveScene, dur: number): Promise<void> {
   await s.board.moveView(s.rook, s.applied.rookMove.to, { dur, ease: E.inOutCubic, lift: 0.4, arc: 0.15 });
 }
 
+/** How tight each approach's tracking shot may get on the landing. */
+const TRACK_ZOOM: Record<Approach, number> = {
+  slide: 1.2,
+  velocity: 1.4,
+  hop: 1.35,
+  glide: 1.5,
+  snap: 1.35,
+  dash: 1.4,
+  blink: 1.45,
+  float: 1.35,
+};
+
 export async function approach(s: MoveScene, style: Approach): Promise<void> {
   const { fx, board, view } = s;
   const to = s.applied.ply.to;
   const cols = colors(s);
+  const lv = s.level;
   const dist = Math.hypot(s.to.x - view.x, s.to.y - view.y) / fx.sq;
+  const cam = fx.stage.camera;
+  const rest = cam.rest(fx.stage.layout);
+  const moved = Math.abs(cam.zoom - 1) > 0.002 || Math.abs(cam.rot) > 0.001 || Math.hypot(cam.cx - rest.cx, cam.cy - rest.cy) > 0.5;
+  // Big moments (and any move that starts with the camera away from rest)
+  // track the piece: the landing square is in frame before the piece leaves.
+  if (lv >= 3 || moved || (lv === 2 && style === 'snap')) {
+    const zoom = lv >= 3 ? TRACK_ZOOM[style] + (style === 'glide' ? lv * 0.03 : 0) : 1.2;
+    const rot = style === 'glide' || style === 'float' ? rand(-0.04, 0.04) : 0;
+    s.cam = trackShot(s, zoom, { rot, cut: s.pre === 'black' || s.pre === 'crash3' || style === 'dash' });
+  }
   const rookP = moveRook(s, style === 'slide' ? 220 : 360);
   switch (style) {
     case 'slide':
@@ -132,23 +395,35 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
     case 'velocity': {
       const stop = fx.trail(view, cols[0], 22, 220, 0.4);
       fx.sfx('swoosh', { gain: 0.6 });
-      await board.moveView(view, to, { dur: 420, ease: E.velocity, lift: 0.5 });
+      await board.moveView(view, to, { dur: 400, ease: E.velocity, lift: 0.5 });
       stop();
       break;
     }
     case 'hop': {
       fx.burst(s.from, 'dust', [], 0.6);
       fx.sfx('whoosh', { gain: 0.45, rate: 1.2 });
-      await board.moveView(view, to, { dur: 420 + dist * 20, ease: E.inOutCubic, arc: 0.9 + dist * 0.1, lift: 1 });
+      await board.moveView(view, to, { dur: Math.min(560, 400 + dist * 20), ease: E.inOutCubic, arc: 0.9 + dist * 0.1, lift: 1 });
       break;
     }
     case 'glide': {
-      void fx.slowmo(0.35, 160);
+      // Speed ramp: the piece crosses the board at full speed and the last
+      // stretch into the landing plays in slow motion, with the camera already on it.
       fx.audio.lowpass(700, 300);
       fx.sfxScaled('riser', { gain: 0.5 });
-      const stop = fx.trail(view, cols[1] ?? cols[0], 30, 420, 0.35);
-      void fx.focus(s.to, 1.35 + s.level * 0.05, 650, E.inOutCubic, { rot: rand(-0.05, 0.05) });
-      await board.moveView(view, to, { dur: 520, ease: E.inOutSine, lift: 0.9, arc: 0.25 });
+      const stop = fx.trail(view, cols[1] ?? cols[0], 30, 380, 0.35);
+      let ramped = false;
+      await board.moveView(view, to, {
+        dur: 420,
+        ease: E.inOutSine,
+        lift: 0.9,
+        arc: 0.25,
+        onFrame: (_x, _y, k) => {
+          if (!ramped && k > 0.55) {
+            ramped = true;
+            void fx.slowmo(0.45, 90);
+          }
+        },
+      });
       stop();
       fx.audio.openFilter(120);
       void fx.speed(1, 90);
@@ -156,8 +431,8 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
     }
     case 'snap': {
       fx.sfx('reverse', { gain: 0.6 });
-      void fx.focus(s.to, 1.25, 600, E.inCubic);
-      await board.moveView(view, to, { dur: 560, ease: E.snap, lift: 0.8 });
+      // A short creep (E.snap holds the piece for 70% of the time), then the snap.
+      await board.moveView(view, to, { dur: 420, ease: (t) => (t < 0.5 ? 0.12 * E.inOutSine(t / 0.5) : 0.12 + 0.88 * E.outExpo((t - 0.5) / 0.5)), lift: 0.8 });
       fx.hitStop(70);
       break;
     }
@@ -167,34 +442,45 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
       void fx.whip(-dx * 0.15, -dy * 0.15, 240);
       fx.sfx('swoosh', { gain: 0.8, rate: 1.15 });
       if (fx.on.particles) fx.wp.emit({ shape: 'streak', x: view.x, y: view.y, toX: s.to.x, toY: s.to.y, count: 18, speed: [10, 60], life: [200, 380], size: [0.6, 1.1], colors: [...cols], align: true, angle: Math.atan2(dy, dx), cone: 0.1 });
-      await board.moveView(view, to, { dur: 130, ease: E.outExpo, lift: 0.3 });
+      await board.moveView(view, to, { dur: 150, ease: E.outExpo, lift: 0.3 });
       break;
     }
     case 'blink': {
       fx.burst({ x: view.x, y: view.y }, 'glow', cols, 1);
       fx.sfx('zap', { gain: 0.6 });
-      await clock.anim(120, (k) => (view.alpha = 1 - k), E.inQuad);
+      await clock.anim(120, (k) => {
+        if (!view.destroyed) view.alpha = 1 - k;
+      }, E.inQuad);
       await board.moveView(view, to, { dur: 1 });
       fx.burst(s.to, 'electric', cols, 1);
       void fx.ring(s.to, cols[0], 2.2, 380);
-      await clock.anim(110, (k) => (view.alpha = k), E.outQuad);
+      await clock.anim(110, (k) => {
+        if (!view.destroyed) view.alpha = k;
+      }, E.outQuad);
       break;
     }
     case 'float': {
       fx.sfx('reverse', { gain: 0.55 });
-      void fx.focus(s.to, 1.3, 700, E.inOutCubic);
       const start = { x: view.x, y: view.y };
+      const rise = fx.sq * 0.5;
       view.zIndex = 60;
-      await clock.anim(360, (k) => {
-        view.setLift(k * 1.4);
-        view.y = start.y - k * fx.sq * 0.6;
+      await clock.anim(240, (k) => {
+        if (view.destroyed) return;
+        view.setLift(k * 1.3);
+        view.y = start.y - k * rise;
       }, E.outCubic);
-      const mid = { x: s.to.x, y: s.to.y - fx.sq * 0.6 };
       await clock.anim(300, (k) => {
-        view.position.set(start.x + (mid.x - start.x) * k, start.y - fx.sq * 0.6 + (mid.y - (start.y - fx.sq * 0.6)) * k);
+        if (view.destroyed) return;
+        view.position.set(start.x + (s.to.x - start.x) * k, start.y - rise + (s.to.y - start.y) * k);
       }, E.inOutCubic);
-      await clock.wait(90);
-      await board.moveView(view, to, { dur: 130, ease: E.inQuad, lift: 1 });
+      await clock.wait(60);
+      // Drop from the hover (the lift eases out with the fall instead of popping).
+      await clock.anim(120, (k) => {
+        if (view.destroyed) return;
+        view.setLift(1.3 * (1 - k));
+        view.position.set(s.to.x, s.to.y - rise * (1 - k));
+      }, E.inQuad);
+      await board.moveView(view, to, { dur: 1 });
       break;
     }
   }
@@ -262,7 +548,7 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       fx.burst(at, 'sparks', [0xffc04d, 0xff7a2a, 0xffffff], 1.4);
       fx.burst(at, 'smoke', [], 1);
       fx.burst(at, 'glow', [0xffb347], 1);
-      void fx.shockwave(at, { amplitude: 34, dur: 650 });
+      void fx.shockwave(at, { amplitude: fx.sq * 0.4, dur: 650 });
       fx.shake(0.55);
       break;
     case 'vaporize':
@@ -344,35 +630,53 @@ export async function impact(s: MoveScene): Promise<void> {
   else fx.sfx('move');
   if (facts.isCheck && !facts.isMate) fx.sfx('check', { gain: 0.8, delay: 30 });
 
-  const destroyP = cap ? destroyCaptured(s, chooseDestroy(s)) : Promise.resolve();
-  if (lv <= 0) {
-    if (cap) fx.burst(s.to, 'dust', [], 0.4);
+  const track = s.cam;
+  try {
+    const destroyP = cap ? destroyCaptured(s, chooseDestroy(s)) : Promise.resolve();
+    if (lv <= 0) {
+      if (cap) fx.burst(s.to, 'dust', [], 0.4);
+      await destroyP;
+      return;
+    }
+    if (!s.view.destroyed) void fx.land(s.view, 0.18 + lv * 0.04);
+    fx.burst(s.to, 'dust', [], 0.5 + lv * 0.15);
+    signatureLanding(s);
+    if (lv >= 2) {
+      fx.kick(0, fx.sq * 0.06 * lv);
+      fx.shake(0.12 + lv * 0.06);
+      void fx.ring(s.to, colors(s)[0], 1.5 + lv * 0.4, 420);
+      if (cap || lv >= 3) fx.sfx(big ? 'boom' : 'impact', { gain: 0.45 + lv * 0.08 });
+    }
+    if (lv >= 3) {
+      fx.hitStop(55 + lv * 15);
+      // A light, short radial blur: the landing and the piece it takes must stay
+      // readable (on a phone a stronger one smears the whole board for two frames).
+      void fx.zoomBlur(s.to, 0.05 + lv * 0.012, 200);
+      // A zoom pulse on top of the camera (Fx.bump never touches the tracking shot's zoom).
+      void fx.bump(0.04 + lv * 0.01, 260);
+      if (chance(0.5)) void fx.rgbSplit(6 + lv * 2, 260);
+      else void fx.bulge(s.to, 0.28, 260);
+      // The pre-roll ducked the music for the build-up: the hit releases it.
+      fx.audio.unduck(350);
+    }
+    if (lv >= 4) {
+      // In proportion to the board: a fixed 40 px wave swallows a phone's 46 px
+      // square, and the piece that just landed shrinks to a dot under it.
+      void fx.shockwave(s.to, { amplitude: fx.sq * (0.28 + lv * 0.05), dur: 700 });
+      // A mate's finale plays its own impact frames: stacking both blanks the board
+      // for about 300 ms right when the mating piece lands.
+      if (facts.isMate) { /* the finale flashes */ }
+      else if (chance(0.45)) void fx.impactFrames(2 + (lv === 5 ? 1 : 0));
+      else void fx.flash(colors(s)[0], 0.35, 220);
+      fx.burst(s.to, chance(0.5) ? 'sparks' : 'rays', colors(s), 1);
+    }
     await destroyP;
-    return;
+    // Let the hit land on screen before the camera moves on.
+    if (track && lv >= 3) await fx.wait(150);
+  } finally {
+    track?.stop();
+    s.cam = undefined;
   }
-  void fx.land(s.view, 0.18 + lv * 0.04);
-  fx.burst(s.to, 'dust', [], 0.5 + lv * 0.15);
-  signatureLanding(s);
-  if (lv >= 2) {
-    fx.kick(0, fx.sq * 0.06 * lv);
-    fx.shake(0.12 + lv * 0.06);
-    void fx.ring(s.to, colors(s)[0], 1.5 + lv * 0.4, 420);
-    if (cap || lv >= 3) fx.sfx(big ? 'boom' : 'impact', { gain: 0.45 + lv * 0.08 });
-  }
-  if (lv >= 3) {
-    fx.hitStop(55 + lv * 15);
-    void fx.zoomBlur(s.to, 0.12 + lv * 0.03, 300);
-    void fx.bump(0.04 + lv * 0.01, 260);
-    if (chance(0.5)) void fx.rgbSplit(6 + lv * 2, 260);
-    else void fx.bulge(s.to, 0.28, 260);
-  }
-  if (lv >= 4) {
-    void fx.shockwave(s.to, { amplitude: 24 + lv * 4, dur: 700 });
-    if (chance(0.45)) void fx.impactFrames(2 + (lv === 5 ? 1 : 0));
-    else void fx.flash(colors(s)[0], 0.35, 220);
-    fx.burst(s.to, chance(0.5) ? 'sparks' : 'rays', colors(s), 1);
-  }
-  await destroyP;
 }
 
 // ---------------------------------------------------------------------
@@ -395,17 +699,23 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
     ['strobe', fx.safe ? 0 : 1.5],
   ]);
   fx.audio.duck(0.55, 160);
-  if (variant === 'spot') void fx.spotlightOn(s.to, 0.85, 1.4 + targets.length * 0.2);
+  // The light must reach every target, or the beams end in the dark.
+  const reach = Math.max(0, ...targets.map((t) => Math.hypot(t.x - s.to.x, t.y - s.to.y) / fx.sq));
+  if (variant === 'spot') void fx.spotlightOn(s.to, 0.85, Math.max(1.4, reach + 0.9));
   if (variant === 'freeze') {
     void fx.grade(royal ? 'redkeep' : gradeFor(s), 1500, 1, 80, 300);
     fx.hitStop(160);
   }
-  void fx.focus(s.to, royal ? 1.55 : 1.35, 260, E.outExpo, { rot: rand(-0.06, 0.06) });
+  // The attacker and every target in frame (the pull-back variant starts tight on the attacker).
+  const all = [s.to, ...targets];
+  const rot = rollFor(fx, s.to, rand(-0.05, 0.05));
+  const wide = fitShot(fx, all, royal ? 1.55 : 1.4, { rot, bars: s.bars });
+  void shoot(fx, variant === 'pullback' ? fitShot(fx, [s.to], royal ? 1.8 : 1.6, { rot, bars: s.bars }) : wide, 260, E.outExpo);
   fx.sfx('impact', { gain: 0.8 });
   fx.shake(0.4);
-  const eyesOff = s.view.destroyed ? () => {} : fx.eyeGlow(s.view, royal ? 0xff2a2a : cols[0], { intensity: 1.1, holdMs: 1800 });
-  void eyesOff;
+  const eyesOff = s.view.destroyed ? () => {} : fx.eyeGlow(s.view, royal ? 0xff2a2a : cols[0], { intensity: 1.1 });
   await fx.wait(180);
+  if (variant === 'pullback') void shoot(fx, fitShot(fx, all, 1.25, { bars: s.bars }), 380, E.inOutCubic);
   // Beams (or a coach's marker) to every target, one by one.
   const markers = chance(0.35);
   for (let i = 0; i < targets.length; i++) {
@@ -422,21 +732,18 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
     if (variant === 'strobe') void fx.flash(i % 2 ? C.white : cols[0], 0.35, 90);
     await fx.wait(170);
   }
-  if (variant === 'pullback') {
-    const all = [s.to, ...targets];
-    const cx = all.reduce((a, p) => a + p.x, 0) / all.length;
-    const cy = all.reduce((a, p) => a + p.y, 0) / all.length;
-    void fx.camTo({ cx, cy, zoom: 1.18, rot: 0 }, 420, E.inOutCubic);
-  }
   const { color, accent } = captionColor(s);
   const style = royal ? freshStyle(['trailer', 'impact', 'stack', 'split'] as CaptionStyle[]) : freshStyle(AGGRESSIVE);
-  const pos = captionPos(s, s.to);
+  const pos = captionPos(s, s.to, wide);
   if (royal) {
     fx.sfx('braam', { gain: 0.75 });
     void fx.godrays(s.to, 1500, 0.5);
     void fx.caption(cap(s, kind), 'outline', { accent: cols[0], hold: 900 });
   }
   await fx.caption(cap(s, kind), style, { color, accent, hold: royal ? 700 : 500, y: style === 'trailer' ? undefined : pos.y });
+  // The eye light colors the piece: it goes with the reveal, or a set piece
+  // that snapshots the hero next shows it tinted (Fx.reset removes it on a skip).
+  eyesOff();
   fx.audio.unduck(400);
   if (variant === 'spot') void fx.spotlightOff(300);
 }
@@ -445,10 +752,12 @@ async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise
   const { fx } = s;
   const cols = colors(s);
   fx.sfx('metal', { gain: 0.7 });
-  void fx.focus(s.to, 1.25, 300, E.outExpo);
+  const lines = (hit.lines.length ? hit.lines : [[hit.focus[0] ?? s.applied.ply.to, hit.targets[0]] as [string, string]]).filter(([a, b]) => !!a && !!b);
+  // The whole line in frame: the slider, the piece in front and the one behind.
+  const shot = fitShot(fx, [s.to, ...lines.flat().map((q) => fx.center(q)), ...hit.targets.map((t) => fx.center(t))], 1.3, { bars: s.bars });
+  void shoot(fx, shot, 300, E.outExpo);
   const markers = chance(0.4);
-  for (const [a, b] of hit.lines.length ? hit.lines : [[hit.focus[0] ?? s.applied.ply.to, hit.targets[0]] as [string, string]]) {
-    if (!a || !b) continue;
+  for (const [a, b] of lines) {
     if (markers) void fx.markerArrow(a, b, 0x3a8dff, 1400);
     else void fx.beam(fx.center(a), fx.center(b), cols[0], 1100, 0.14);
   }
@@ -456,7 +765,7 @@ async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise
   for (const t of hit.targets) void fx.squareFlash(t, cols[0], 900, 0.45);
   if (chance(0.5)) void fx.grade(gradeFor(s), 1100, 0.8);
   const { color, accent } = captionColor(s);
-  await fx.caption(cap(s, key), freshStyle(['slam', 'stack', 'glitch', 'split', 'stamp'] as CaptionStyle[]), { color, accent, hold: 450, size: 0.85, y: captionPos(s, s.to).y });
+  await fx.caption(cap(s, key), freshStyle(['slam', 'stack', 'glitch', 'split', 'stamp'] as CaptionStyle[]), { color, accent, hold: 450, size: 0.85, y: captionPos(s, s.to, shot).y });
 }
 
 async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discoveredCheck'): Promise<void> {
@@ -467,13 +776,19 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
   void fx.vignettePulse(0.75, 700, 0x5a0000);
   fx.sfx('heartbeat', { gain: 0.8 });
   if (strong && chance(0.45)) void reticle(fx, kp, kind === 'doubleCheck' ? 'DOUBLE LOCK: KING' : 'TARGET LOCKED: KING', 1400);
-  if (strong && !s.view.destroyed) fx.eyeGlow(s.view, 0xff2a2a, { intensity: 1, holdMs: 1400 });
+  const eyesOff = strong && !s.view.destroyed ? fx.eyeGlow(s.view, 0xff2a2a, { intensity: 1 }) : () => {};
+  // Lasers only from the pieces that really give check: a discovered check's
+  // focus also lists the piece that moved away, which does not attack the king.
+  const hit = motif(s, 'double-check', 'discovered-check', 'check');
+  const rays = (hit?.lines ?? []).filter(([, b]) => b === kingSq);
+  let shot: Shot | undefined;
   if (strong) {
     fx.sfx(kind === 'doubleCheck' ? 'braam' : 'metal', { gain: 0.7 });
-    void fx.focus(kp, 1.4, 300, E.outExpo, { rot: rand(-0.08, 0.08) });
+    // The king and whoever checks it, both in frame (a beam from off screen means nothing).
+    shot = fitShot(fx, [kp, ...rays.map(([a]) => fx.center(a))], 1.4, { rot: rollFor(fx, kp, rand(-0.06, 0.06)), bars: s.bars });
+    void shoot(fx, shot, 300, E.outExpo);
     void fx.grade(chance(0.5) ? 'redkeep' : 'blood', 900, 0.9);
-    const attackers = motif(s, 'double-check', 'discovered-check', 'check');
-    if (attackers) for (const f of attackers.focus) void fx.beam(fx.center(f), kp, C.red, 900, 0.16);
+    for (const [a] of rays) void fx.beam(fx.center(a), kp, C.red, 900, 0.16);
     if (kind === 'doubleCheck') void fx.strobe(C.red, 2, 90);
   } else {
     void fx.bump(0.035, 240);
@@ -485,10 +800,11 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
   }
   void fx.ring(kp, C.red, 2.4, 520, 0.1);
   if (s.level >= 2 || kind !== 'check') {
-    await fx.caption(cap(s, kind), pick(strong ? ALARM : ['pop', 'slam'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: strong ? 450 : 300, size: strong ? 0.9 : 0.7, y: captionPos(s, kp).y });
+    await fx.caption(cap(s, kind), pick(strong ? ALARM : ['pop', 'slam'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: strong ? 450 : 300, size: strong ? 0.9 : 0.7, y: captionPos(s, kp, shot).y });
   } else {
     await fx.wait(250);
   }
+  eyesOff();
 }
 
 function kingSquareOf(s: MoveScene, color: Color): string | null {
@@ -502,7 +818,8 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   const cols = under ? SCHEMES.violet : SCHEMES.gold;
   fx.sfx(under ? 'glitch' : 'chime', { gain: 0.8 });
   void fx.pillar(s.to, cols[0], 1200, 1.3);
-  void fx.focus(s.to, 1.5, 420, E.outExpo);
+  const shot = fitShot(fx, [s.to], 1.5, { bars: s.bars });
+  void shoot(fx, shot, 420, E.outExpo);
   fx.burst(s.to, 'magic', cols, 1.2);
   await fx.wait(250);
   if (!s.view.destroyed && s.facts.promotion) {
@@ -512,11 +829,11 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   fx.sfx(under ? 'glitch' : chance(0.6) ? 'choir' : 'gong', { gain: 0.7 });
   fx.burst(s.to, 'stars', cols, 1.2);
   void fx.ring(s.to, cols[0], 3, 600);
-  void fx.bloom(1.3, 900);
   void fx.sweep(cols[0], 700, 0.45);
   const stopAura = fx.aura(s.view, cols[0], 3, true);
-  await fx.caption(cap(s, under ? 'underpromotion' : 'promotion'), under ? freshStyle(PLAYFUL) : freshStyle(['trailer', 'slam', 'split'] as CaptionStyle[]), { color: under ? C.bone : C.gold, accent: cols[0], hold: 600 });
-  setTimeout(stopAura, 1800);
+  await fx.caption(cap(s, under ? 'underpromotion' : 'promotion'), under ? freshStyle(PLAYFUL) : freshStyle(['trailer', 'slam', 'split'] as CaptionStyle[]), { color: under ? C.bone : C.gold, accent: cols[0], hold: 600, y: captionPos(s, s.to, shot).y });
+  // Off with the reveal: a set piece that snapshots the piece next would show the glow.
+  stopAura();
 }
 
 async function castleReveal(s: MoveScene): Promise<void> {
@@ -537,31 +854,46 @@ async function enPassantReveal(s: MoveScene): Promise<void> {
   await fx.caption(cap(s, 'enPassant'), freshStyle(['type', 'pop', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 600 });
 }
 
-async function sacrificeReveal(s: MoveScene): Promise<void> {
+async function sacrificeReveal(s: MoveScene, hit: MotifHit): Promise<void> {
   const { fx } = s;
-  const queen = s.facts.piece === 'q';
+  // The offered piece is not always the one that moved (a piece can be left
+  // hanging on purpose): light the offer, and show who can take it.
+  const sq = hit.targets[0] ?? s.applied.ply.to;
+  const at = fx.center(sq);
+  const offered = s.board.pieceAt(sq) ?? (s.view.destroyed ? undefined : s.view);
+  const taker = hit.lines.find(([, b]) => b === sq)?.[0];
+  const tp = taker ? fx.center(taker) : null;
+  const queen = (offered?.type ?? s.facts.piece) === 'q';
   fx.audio.lowpass(500, 200);
   fx.sfx('reverse', { gain: 0.7 });
   void fx.grade(chance(0.5) ? 'noir' : 'redkeep', 1400, 1);
-  void fx.focus(s.to, 1.45, 500, E.outCubic, { rot: rand(-0.05, 0.05) });
-  void fx.spotlightOn(s.to, 0.7, 1.6);
-  const stop = fx.aura(s.view, colors(s)[0], 2.5, true);
+  const shot = fitShot(fx, tp ? [at, tp] : [at], 1.45, { rot: rollFor(fx, at, rand(-0.05, 0.05)), bars: s.bars });
+  void shoot(fx, shot, 400, E.outCubic);
+  const reach = tp ? Math.hypot(tp.x - at.x, tp.y - at.y) / fx.sq : 0;
+  void fx.spotlightOn(at, 0.7, clamp(reach + 0.9, 1.6, 4.5));
+  const stop = offered && !offered.destroyed ? fx.aura(offered, colors(s)[0], 2.5, true) : () => {};
+  if (taker) {
+    const tv = s.board.pieceAt(taker);
+    void fx.markerArrow(taker, sq, 0xf03a3a, 1500, tv?.type === 'n');
+    if (tv) void fx.throb(tv, 0.16, 420, 2);
+  }
   await fx.wait(380);
   fx.audio.openFilter(80);
   fx.sfx('boom', { gain: 0.8 });
   fx.shake(0.4);
-  await fx.caption(cap(s, queen ? 'queenSac' : 'sacrifice'), freshStyle(['trailer', 'stack', 'whisper', 'impact'] as CaptionStyle[]), { color: C.bone, accent: colors(s)[0], hold: 600 });
+  await fx.caption(cap(s, queen ? 'queenSac' : 'sacrifice'), freshStyle(['trailer', 'stack', 'whisper', 'impact'] as CaptionStyle[]), { color: C.bone, accent: colors(s)[0], hold: 600, y: captionPos(s, at, shot).y });
   void fx.spotlightOff(300);
-  setTimeout(stop, 1200);
+  stop();
 }
 
 async function queenCaptureReveal(s: MoveScene): Promise<void> {
   const { fx } = s;
   fx.sfx('braam', { gain: 0.7 });
   void fx.grade('mono', 1200, 1);
-  void fx.focus(s.to, 1.45, 300, E.outExpo, { rot: rand(-0.07, 0.07) });
+  const shot = fitShot(fx, [s.to], 1.45, { rot: rollFor(fx, s.to, rand(-0.06, 0.06)), bars: s.bars });
+  void shoot(fx, shot, 300, E.outExpo);
   void fx.godrays(null, 1300, 0.4, rand(15, 40));
-  await fx.caption(cap(s, 'queenCapture'), freshStyle(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650 });
+  await fx.caption(cap(s, 'queenCapture'), freshStyle(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650, y: captionPos(s, s.to, shot).y });
 }
 
 async function smallTag(s: MoveScene, key: CaptionKey, color = C.bone, accent = C.gold): Promise<void> {
@@ -583,7 +915,8 @@ export async function motifReveal(s: MoveScene): Promise<void> {
   if (f('double-check') && lv >= 1) return checkReveal(s, 'doubleCheck');
   if (facts.promotion && lv >= 1) return promotionReveal(s);
   if (fork && lv >= 2) return forkReveal(s, fork, 'fork');
-  if (f('sacrifice') && lv >= 3) return sacrificeReveal(s);
+  const sac = f('sacrifice');
+  if (sac && lv >= 3) return sacrificeReveal(s, sac);
   if (f('queen-capture') && lv >= 2) return queenCaptureReveal(s);
   if (f('discovered-check') && lv >= 1) return checkReveal(s, 'discoveredCheck');
   const skewer = f('skewer');
@@ -626,7 +959,12 @@ export async function preRoll(s: MoveScene): Promise<void> {
   const { fx } = s;
   const lv = s.level;
   if (lv < 3) return;
-  const variant = fresh<'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3'>('preroll', [
+  // An intro card just played the build-up: a second one only delays the move.
+  if (s.introPlayed) {
+    s.pre = 'none';
+    return;
+  }
+  const variant = fresh<PreRollKind>('preroll', [
     ['letterbox', 3],
     ['spot', 2],
     ['zoom', 3],
@@ -636,50 +974,62 @@ export async function preRoll(s: MoveScene): Promise<void> {
     ['predrop', lv >= 4 ? 2.5 : 0.6],
     ['crash3', lv >= 3 ? 2 : 0],
   ]);
+  s.pre = variant;
+  // Every pre-roll frames the whole move (the mover, where it lands, what it
+  // takes): the travel that follows plays in view instead of the camera
+  // climbing after the piece.
+  const moveShot = (zoom: number, rot = 0) => fitShot(fx, movePoints(s), zoom, { rot, bars: s.bars });
   if (variant === 'black') {
-    await blackCut(fx);
+    // The card plays before the piece moves; the cut back lands on the move, already framed.
+    await blackCut(fx, undefined, 460);
+    cutTo(fx, moveShot(1.3));
     return;
   }
   if (variant === 'predrop') {
-    // Hold: slow push, color drains, the music sinks under a riser. Release on the move.
-    fx.audio.lowpass(320, 1100);
+    // Hold: a push onto the move, color drains, the music sinks under a riser. Release on the move.
+    fx.audio.lowpass(320, 500);
     fx.sfx('riser', { gain: 0.55 });
-    void fx.grade('mono', 1500, 0.6, 600, 200);
-    void fx.vignetteTo(0.7, 900);
-    await fx.focus(s.from, 1.25, 1100, E.inQuad, { rot: rand(-0.04, 0.04) });
+    void fx.grade('mono', 900, 0.6, 350, 200);
+    void fx.vignetteTo(0.5, 400);
+    await shoot(fx, moveShot(1.3, rand(-0.04, 0.04)), 420, E.inOutQuad);
     fx.audio.openFilter(15);
-    void fx.flash(0xffffff, 0.55, 110);
+    void fx.flash(0xffffff, 0.45, 110);
     fx.shake(0.45);
     void fx.vignetteTo(0, 200);
     return;
   }
   if (variant === 'crash3') {
-    // Three hard punch-ins: wide, medium, extreme close-up.
+    // Three hard punch-ins on the mover: wide, medium, extreme close-up. The
+    // approach then cuts back out to the whole move.
     for (const [i, z] of [1.35, 1.8, 2.4].entries()) {
-      const f = fx.frame(s.from.x, s.from.y, 1 + (z - 1) * (0.35 + 0.65 * fx.I));
-      const cam = fx.stage.camera;
-      cam.cx = f.cx;
-      cam.cy = f.cy;
-      cam.zoom = 1 + (z - 1) * (0.35 + 0.65 * fx.I);
+      cutTo(fx, fitShot(fx, [s.from], z, { pad: 0.6 }));
       fx.shake(0.25);
       void fx.flash(0xffffff, 0.3, 70);
       fx.sfx('impact', { gain: 0.5 + i * 0.15, rate: 0.9 + i * 0.12 });
-      await fx.wait(190);
+      await fx.wait(150);
     }
     return;
   }
   fx.audio.duck(0.4, 200);
-  if (variant === 'letterbox' || lv >= 4) void fx.letterbox(true, 300);
-  if (variant === 'spot') void fx.spotlightOn(s.from, 0.75, 1.5, 200);
-  if (variant === 'zoom') await fx.focus(s.from, 1.25 + lv * 0.04, 300, E.outExpo, { rot: rand(-0.05, 0.05) });
+  if (variant === 'letterbox' || lv >= 4) {
+    s.bars = true;
+    void fx.letterbox(true, 260);
+  }
+  if (variant === 'spot') await fx.spotlightOn(s.from, 0.75, 1.5, 180);
+  if (variant === 'zoom') await shoot(fx, moveShot(1.25 + lv * 0.04, rollFor(fx, s.from, rand(-0.05, 0.05))), 280, E.outExpo);
   if (variant === 'tension') {
     fx.sfx('heartbeat', { gain: 0.9 });
-    void fx.vignetteTo(0.65, 260);
-    await fx.focus(s.from, 1.35, 420, E.inOutCubic);
+    // A pulse, not a held vignette: the corners (where the piece may land) stay lit.
+    void fx.vignettePulse(0.55, 900);
+    await shoot(fx, moveShot(1.35), 320, E.inOutCubic);
   }
-  if (lv >= 4 && chance(0.5)) void fx.caption(cap(s, 'tension'), 'whisper', { color: C.bone, hold: 300, size: 0.8, y: fx.H * 0.8 });
-  if (variant === 'spot') void fx.spotlightOff(220);
-  await fx.wait(lv >= 4 ? 160 : 60);
+  if ((variant === 'letterbox' || variant === 'none') && s.bars) void shoot(fx, moveShot(1), 260, E.outCubic);
+  // No word here: the move starts at once, and a caption over the board would
+  // sit on the piece as it leaves (captions draw under the bars, so the bar is no place either).
+  // A beat, not a pause: the piece leaves almost at once.
+  await fx.wait(lv >= 4 ? 90 : 40);
+  // The light was on the mover: let it go as the piece leaves, never into the dark.
+  if (variant === 'spot') void fx.spotlightOff(160);
 }
 
 // ---------------------------------------------------------------------
@@ -722,31 +1072,33 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       fx.sfx('sparkle', { gain: 0.9 });
       fx.sfx(chance(0.5) ? 'choir' : 'boom', { gain: 0.8, delay: 80 });
       void fx.letterbox(true, 260);
-      void fx.focus(v.at, 1.5, 380, E.outExpo, { rot: rand(-0.06, 0.06) });
+      void shoot(fx, fitShot(fx, [v.at], 1.5, { rot: rollFor(fx, v.at, rand(-0.06, 0.06)), bars: true }), 380, E.outExpo);
       void fx.grade('tealkeep', 1900, 1);
       void fx.godrays(v.at, 1900, 0.6);
-      void fx.bloom(1.4, 1600);
       fx.burst(v.at, 'magic', SCHEMES.teal, 1.6);
       fx.burst(v.at, 'stars', SCHEMES.teal, 1.2);
       void fx.ring(v.at, col, 3.5, 700);
       void fx.pillar(v.at, col, 1500, 1.4);
       void fx.sweep(col, 900, 0.55);
       const stop = v.view && !v.view.destroyed ? fx.aura(v.view, col, 3.5) : () => {};
-      if (v.view && !v.view.destroyed) fx.eyeGlow(v.view, 0x2ef2d8, { intensity: 1.2, holdMs: 2600 });
+      const eyesOff = v.view && !v.view.destroyed ? fx.eyeGlow(v.view, 0x2ef2d8, { intensity: 1.2 }) : () => {};
       await fx.bigBadge('brilliant', label(fx, 'brilliant'), 750);
       await fx.caption(cap({ fx }, 'brilliant'), freshStyle(['trailer', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 500 });
       fx.audio.unduck(500);
-      setTimeout(stop, 2500);
+      // Lights off with the reveal: the set piece that may follow snapshots the piece.
+      stop();
+      eyesOff();
       break;
     }
     case 'great': {
       fx.sfx('chime', { gain: 0.8 });
       void fx.flash(col, 0.35, 220);
-      void fx.focus(v.at, 1.3, 320, E.outExpo);
+      void shoot(fx, fitShot(fx, [v.at], 1.3), 320, E.outExpo);
       fx.burst(v.at, 'stars', SCHEMES.ice, 1);
       void fx.ring(v.at, col, 2.6, 550);
-      if (v.view && !v.view.destroyed) fx.eyeGlow(v.view, 0x6fa8ff, { intensity: 1, holdMs: 1700 });
+      const eyesOff = v.view && !v.view.destroyed ? fx.eyeGlow(v.view, 0x6fa8ff, { intensity: 1 }) : () => {};
       await fx.bigBadge('great', label(fx, 'great'), 520);
+      eyesOff();
       break;
     }
     case 'blunder': {
@@ -759,7 +1111,7 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
         fx.audio.duck(1, 120);
       }
       void fx.grade(chance(0.5) ? 'mono' : 'bleach', 1800, 1);
-      void fx.focus(v.at, 1.55, 520, E.outExpo, { rot: rand(-0.1, 0.1) });
+      void shoot(fx, fitShot(fx, [v.at], 1.55, { rot: rollFor(fx, v.at, rand(-0.08, 0.08)) }), 480, E.outExpo);
       if (style === 'freeze') {
         fx.hitStop(260);
         void fx.oldFilm(1400);
@@ -817,6 +1169,15 @@ export function verdictIsBig(v: MoveVerdict): boolean {
 // Game endings
 // ---------------------------------------------------------------------
 
+/**
+ * A toppling piece's contact shadow is its child: it would turn with the piece
+ * and stand up as a thin dark streak beside it. Keep it off while it falls (and
+ * lies there); the board resets it with the piece.
+ */
+function hideShadow(v: PieceView): void {
+  if (!v.shadow.destroyed) v.shadow.alpha = 0;
+}
+
 export async function checkmateFinale(s: MoveScene): Promise<void> {
   const { fx, board } = s;
   const loser: Color = s.mover === 'w' ? 'b' : 'w';
@@ -825,6 +1186,7 @@ export async function checkmateFinale(s: MoveScene): Promise<void> {
   const kv = kSq ? board.pieceAt(kSq) : undefined;
   const smothered = !!motif(s, 'smothered-mate');
   const backRank = !!motif(s, 'back-rank-mate');
+  s.bars = true;
   fx.audio.music.tapeStop(900);
   void fx.letterbox(true, 300);
   fx.hitStop(200);
@@ -833,27 +1195,35 @@ export async function checkmateFinale(s: MoveScene): Promise<void> {
   fx.sfx(chance(0.5) ? 'gong' : 'braam', { gain: 0.9, delay: 60 });
   if (chance(0.45)) void ribbons(fx, 'CHECKMATE', 2600);
   fx.shake(0.8);
-  void fx.shockwave(kp, { amplitude: 40, dur: 900 });
+  void fx.shockwave(kp, { amplitude: fx.sq * 0.47, dur: 900 });
   void fx.grade(pick(['redkeep', 'noir', 'mono', 'goldkeep'] as GradeName[]), 3600, 1, 120, 600);
-  await fx.focus(kp, 1.75, 700, E.outExpo, { rot: rand(-0.12, 0.12) });
+  // On the king, with the mating piece in the shot when it fits a close-up.
+  const rot = rollFor(fx, kp, rand(-0.07, 0.07));
+  const both = fitShot(fx, [kp, s.to], 1.75, { rot, bars: true });
+  const shot = both.zoom >= 1 + 0.4 * (0.35 + 0.65 * fx.I) ? both : fitShot(fx, [kp], 1.75, { rot, bars: true });
+  await shoot(fx, shot, 480, E.outExpo);
   // The king topples.
-  if (kv) {
+  if (kv && !kv.destroyed) {
     fx.sfx('slam', { gain: 0.8, delay: 300 });
     const dir = chance(0.5) ? 1 : -1;
     await clock.anim(650, (k) => {
       if (kv.destroyed) return;
       kv.rotation = dir * (Math.PI / 2) * k;
       kv.y = kp.y + fx.sq * 0.25 * k;
+      hideShadow(kv);
     }, E.outBounce);
-    fx.burst({ x: kv.x, y: kv.y }, 'dust', [], 1.2);
+    if (!kv.destroyed) fx.burst({ x: kv.x, y: kv.y }, 'dust', [], 1.2);
   }
   fx.sfx('thunder', { gain: 0.6 });
   void fx.godrays(s.to, 2500, 0.7);
   const winnerView = s.view;
   const stop = !winnerView.destroyed ? fx.aura(winnerView, C.gold, 4) : () => {};
   const key: CaptionKey = smothered ? 'smothered' : backRank ? 'backRank' : 'checkmate';
-  if (key !== 'checkmate') void fx.caption(cap(s, key), 'subtitle', { color: C.bone, accent: C.gold, hold: 1600 });
-  await fx.caption(cap(s, 'checkmate'), freshStyle(['trailer', 'stack', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 1100, size: 1.15 });
+  // The title in the half away from the fallen king, the kind of mate at that half's outer edge.
+  const y = captionY(fx, kp, shot);
+  const edge = fx.letterboxBar() + fx.H * 0.06;
+  if (key !== 'checkmate') void fx.caption(cap(s, key), 'subtitle', { color: C.bone, accent: C.gold, hold: 1600, y: y > fx.H / 2 ? fx.H - edge : edge });
+  await fx.caption(cap(s, 'checkmate'), freshStyle(['trailer', 'stack', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 1100, size: 1.15, y });
   setTimeout(stop, 2000);
 }
 
@@ -862,7 +1232,8 @@ export async function drawFinale(fx: Fx, reason: string): Promise<void> {
   void fx.letterbox(true, 300);
   void fx.grade('mono', 2600, 1);
   fx.sfx('reverse', { gain: 0.6 });
-  void fx.camTo({ zoom: 1.08 }, 1600, E.inOutSine);
+  // Nothing to chase: the camera eases back until the whole board sits between the bars.
+  void shoot(fx, fitShot(fx, boardCorners(fx), 1, { bars: true }), 900, E.inOutSine, 900);
   const key: CaptionKey = reason === 'stalemate' ? 'stalemate' : 'draw';
   await fx.caption(captionLine(key, fx.captionLang), key === 'stalemate' ? 'glitch' : 'trailer', { color: C.bone, accent: 0x9a958c, hold: 1200 });
 }
@@ -873,16 +1244,18 @@ export async function timeoutFinale(fx: Fx, loserKing: Pt | null): Promise<void>
   fx.sfx('slam', { gain: 0.7 });
   void fx.letterbox(true, 300);
   void fx.grade('blood', 2400, 1);
-  if (loserKing) void fx.focus(loserKing, 1.5, 600, E.outExpo, { rot: rand(-0.08, 0.08) });
+  const shot = loserKing ? fitShot(fx, [loserKing], 1.5, { rot: rollFor(fx, loserKing, rand(-0.07, 0.07)), bars: true }) : undefined;
+  if (shot) void shoot(fx, shot, 480, E.outExpo);
   void fx.vhs(1400, 1);
-  await fx.caption(captionLine('timeout', fx.captionLang), freshStyle(['stamp', 'glitch', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 1100 });
+  await fx.caption(captionLine('timeout', fx.captionLang), freshStyle(['stamp', 'glitch', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 1100, y: loserKing ? captionY(fx, loserKing, shot) : undefined });
 }
 
 export async function resignFinale(fx: Fx, loserKing: Pt | null, loserKingView?: PieceView): Promise<void> {
   fx.audio.music.tapeStop(900);
   void fx.letterbox(true, 300);
   void fx.grade('noir', 2600, 1);
-  if (loserKing) void fx.focus(loserKing, 1.45, 800, E.inOutCubic);
+  const shot = loserKing ? fitShot(fx, [loserKing], 1.45, { bars: true }) : undefined;
+  if (shot) void shoot(fx, shot, 520, E.inOutCubic);
   if (loserKingView && !loserKingView.destroyed) {
     const v = loserKingView;
     const y0 = v.y;
@@ -890,10 +1263,11 @@ export async function resignFinale(fx: Fx, loserKing: Pt | null, loserKingView?:
       if (v.destroyed) return;
       v.rotation = (Math.PI / 2) * k;
       v.y = y0 + fx.sq * 0.25 * k;
+      hideShadow(v);
     }, E.outBounce, { delay: 300 });
   }
   fx.sfx('slam', { gain: 0.6, delay: 700 });
-  await fx.caption(captionLine('resign', fx.captionLang), freshStyle(['trailer', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: 0x9a958c, hold: 1200 });
+  await fx.caption(captionLine('resign', fx.captionLang), freshStyle(['trailer', 'whisper'] as CaptionStyle[]), { color: C.bone, accent: 0x9a958c, hold: 1200, y: loserKing ? captionY(fx, loserKing, shot) : undefined });
 }
 
 /** Victory confetti in screen space (after the finale). */
@@ -914,10 +1288,10 @@ export function celebrate(fx: Fx, color: number): void {
 export async function introSequence(fx: Fx, names: { w: string; b: string }, subtitle: string): Promise<void> {
   const L = fx.stage.layout;
   void fx.letterbox(true, 400);
-  fx.stage.camera.zoom = 1.25;
-  fx.stage.camera.rot = rand(-0.06, 0.06);
+  cutTo(fx, { ...restShot(fx), zoom: 1.25, rot: rand(-0.06, 0.06) });
   fx.sfx('riser', { gain: 0.6 });
-  void fx.camTo({ zoom: 1, rot: 0, cx: L.w / 2, cy: L.h / 2 }, 1700, E.inOutCubic);
+  // Pull out to the whole board, between the bars (no rank under a bar).
+  void shoot(fx, fitShot(fx, boardCorners(fx), 1, { bars: true }), 1500, E.inOutCubic, 1500);
   void fx.godrays(null, 1800, 0.45, 25);
   await fx.wait(400);
   const vs = `${names.w}  ·  ${names.b}`;

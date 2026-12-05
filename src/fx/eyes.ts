@@ -187,6 +187,17 @@ export class EyeRig {
     if (this.hero.destroyed) return;
     const flicker = 1 + Math.sin(timeSec * 23 + this.seed) * 0.06 + Math.sin(timeSec * 7.1 + this.seed * 2) * 0.05;
     const k = Math.max(0, intensity) * flicker;
+    // Sprite height in global pixels (whatever the scale, mirroring or camera zoom).
+    const t = this.hero.texture;
+    const top = this.hero.toGlobal({ x: 0, y: -this.hero.anchor.y * t.height });
+    const bot = this.hero.toGlobal({ x: 0, y: (1 - this.hero.anchor.y) * t.height });
+    const heroPx = Math.hypot(bot.x - top.x, bot.y - top.y);
+    // A glint never outgrows the face it sits in: callers size it from the
+    // screen height, which on a portrait phone is large next to a hero sized
+    // to the narrow width (the eyes turned into headlights).
+    const wt = this.parent.worldTransform;
+    const scale = Math.hypot(wt.a, wt.b) || 1;
+    const fit = Math.min(1, (heroPx * 0.075) / Math.max(1e-3, this.size * scale));
     const lamps: { x: number; y: number }[] = [];
     this.glints.forEach((g, i) => {
       const p = this.eyeGlobal(i);
@@ -194,7 +205,7 @@ export class EyeRig {
       const local = this.parent.toLocal(p);
       g.position.set(local.x, local.y);
       g.alpha = Math.min(1, k);
-      g.scale.set(0.75 + 0.35 * Math.min(1.3, k));
+      g.scale.set((0.75 + 0.35 * Math.min(1.3, k)) * fit);
       const star = g.getChildByLabel('star');
       if (star) star.rotation = Math.sin(timeSec * 0.9 + i) * 0.18;
     });
@@ -206,11 +217,6 @@ export class EyeRig {
       u.uLight2 = new Float32Array([l2.x, l2.y]);
       u.uTwo = lamps.length > 1 ? 1 : 0;
     }
-    // Sprite height in global pixels (whatever the scale, mirroring or camera zoom).
-    const t = this.hero.texture;
-    const top = this.hero.toGlobal({ x: 0, y: -this.hero.anchor.y * t.height });
-    const bot = this.hero.toGlobal({ x: 0, y: (1 - this.hero.anchor.y) * t.height });
-    const heroPx = Math.hypot(bot.x - top.x, bot.y - top.y);
     u.uRadius = Math.max(6, heroPx * 0.17 * ((this as any)._radiusK ?? 1));
     u.uHeight = Math.max(5, heroPx * 0.07);
     u.uBevel = Math.max(2, heroPx * 0.03);

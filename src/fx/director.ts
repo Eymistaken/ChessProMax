@@ -3,7 +3,7 @@ import type { AppliedMove, GameResult } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { Mood } from '../audio/audio.ts';
 import type { Fx, CardText } from './kit.ts';
-import { introCard, pickShot, playShot, ribbons, sacrificeMeme, shotRedDoom, type IntroInfo, type ShotContext } from './shots.ts';
+import { introCard, pickShot, playShot, ribbons, sacrificeMeme, shotRedDoom, type IntroInfo, type ShotContext, type ShotKind } from './shots.ts';
 import { clock, chance, pick } from './tween.ts';
 import { C, SCHEMES, type SchemeName } from './palette.ts';
 import { caption as captionLine } from './captions.ts';
@@ -23,7 +23,7 @@ import {
   introSequence,
   type MoveScene,
 } from './sequences.ts';
-import { eventFor, makeCtx, novelty, pickSignature, playSignature, type EditCtx, type EditEvent } from './edits/index.ts';
+import { allSignatures, eventFor, makeCtx, novelty, pickSignature, playSignature, type EditCtx, type EditEvent, type Signature } from './edits/index.ts';
 import { playFlourish } from './edits/flourish.ts';
 
 /** Events whose on-board reveal (arrows to the targets, the pinned line) carries chess information. */
@@ -46,6 +46,18 @@ export function roman(n: number): string {
   return ROMAN[Math.max(0, Math.min(ROMAN.length - 1, n - 1))];
 }
 const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING' };
+
+/**
+ * Forces the next move's cinematic (debug and the frame-capture harness only):
+ * a set piece by id, a cutaway shot, the sacrifice meme or a flourish.
+ */
+export interface CinemaPreview {
+  sig?: string;
+  shot?: ShotKind;
+  meme?: boolean;
+  flourish?: boolean;
+  event?: EditEvent;
+}
 
 const SIDE_SCHEMES: [SchemeName, SchemeName][] = [
   ['gold', 'violet'],
@@ -74,6 +86,8 @@ export class Director {
   private lastShotPly = -10;
   private lowTimeAnnounced: Record<Color, boolean> = { w: false, b: false };
   musicOn = true;
+  /** Debug: the next move plays this cinematic (consumed by playMove). */
+  preview: CinemaPreview | null = null;
 
   constructor(fx: Fx, board: BoardView) {
     this.fx = fx;
@@ -288,6 +302,8 @@ export class Director {
     try {
       if (p.intro && level >= 3 && !p.replay && fx.I > 0.25 && !facts.isMate && chance(0.85)) {
         await introCard(fx, view, p.intro, SCHEMES[this.sides[facts.color]][0]);
+        // The move follows the card at once (no second pre-roll).
+        scene.introPlayed = true;
       }
       await preRoll(scene);
       await approach(scene, chooseApproach(scene));
@@ -296,9 +312,14 @@ export class Director {
       const motifs = facts.motifs.map((m) => m.type);
       const rookSac = Director.rookSac(facts);
       const sacrifice = (motifs.includes('sacrifice') || rookSac) && level >= 2;
-      const meme = sacrifice && !p.replay && (facts.piece === 'r' ? chance(0.75) : chance(0.18)) && fx.I > 0.2;
-      const event = eventFor(facts);
-      if (facts.isMate) {
+      // "THE ROOOOK!!!" belongs to the rook alone: no other piece gets the meme.
+      const meme = sacrifice && facts.piece === 'r' && !facts.promotion && !p.replay && chance(0.75) && fx.I > 0.2;
+      const event = this.preview?.event ?? eventFor(facts);
+      const forced = this.preview;
+      this.preview = null;
+      if (forced) {
+        await this.playForced(forced, p, scene, event);
+      } else if (facts.isMate) {
         await this.mateFinale(p, scene);
       } else if (meme) {
         await sacrificeMeme(fx, facts.piece as PieceType, scene.to);
@@ -349,6 +370,41 @@ export class Director {
 
   private pendingSig: ReturnType<typeof pickSignature> = null;
 
+  /** Debug: plays exactly the cinematic the preview asks for. */
+  private async playForced(f: CinemaPreview, p: MovePlay, scene: MoveScene, event: EditEvent): Promise<void> {
+    const fx = this.fx;
+    const facts = p.facts;
+    if (f.meme) {
+      await sacrificeMeme(fx, facts.piece as PieceType, scene.to);
+    } else if (f.sig) {
+      const sig = allSignatures().find((s: Signature) => s.id === f.sig);
+      if (!sig) throw new Error(`unknown set piece ${f.sig}`);
+      if (TACTICAL.has(event)) {
+        // As in play: the set piece brings its own words.
+        const capOn = fx.on.captions;
+        fx.on.captions = false;
+        try {
+          await motifReveal(scene);
+        } finally {
+          fx.on.captions = capOn;
+        }
+        await fx.settle(200);
+      }
+      await playSignature(sig, this.editCtx(p, scene, event, 3));
+      if (facts.isMate) await fx.settle(300);
+    } else if (f.shot) {
+      await motifReveal(scene);
+      await fx.settle(260);
+      const ctx = this.shotContext(p, scene, this.cardFor(p, this.shotKeyFor(facts)));
+      ctx.eye = this.eyeFor(facts);
+      await playShot(fx, f.shot, ctx);
+    } else if (f.flourish) {
+      await playFlourish(this.editCtx(p, scene, event, 2));
+    } else {
+      await motifReveal(scene);
+    }
+  }
+
   /**
    * Decides whether a big moment gets one of the new set pieces (about two
    * in three when one fits) rather than a classic cutaway shot.
@@ -375,6 +431,8 @@ export class Director {
         fx.audio.music.tapeStop(700);
         fx.hitStop(160);
         await playSignature(sig, ctx);
+        // Back to the whole board for the end of the game (it stayed zoomed and tilted).
+        await fx.settle(300);
         const winner = scene.view;
         if (!winner.destroyed) {
           const stop = fx.aura(winner, C.gold, 4);

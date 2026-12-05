@@ -151,7 +151,9 @@ void main(){
   d.x *= uAspect;
   float r = length(d);
   float a = atan(d.y, d.x) / 6.2831853 + 0.5;
-  float n = noise1(a * uDensity + floor(uTime * 24.0) * 13.0);
+  // The time term stays small: at medium precision a large argument overflows
+  // (the lines vanished a few minutes after the app started on phones).
+  float n = noise1(a * uDensity + mod(floor(uTime * 24.0), 61.0) * 13.0);
   float line = smoothstep(0.62, 0.9, n);
   float radial = smoothstep(uInner, uInner + 0.35, r);
   float m = line * radial * uAmount;
@@ -166,6 +168,7 @@ void main(){
       uInner: { value: 0.18, type: 'f32' },
       uAspect: { value: 1.6, type: 'f32' },
     },
+    'highp',
   );
 }
 
@@ -217,7 +220,7 @@ void main(){
   col.b = texture(uTexture, toTex(uv - vec2(0.004 * uAmount, 0.0))).b;
   float scan = 0.92 + 0.08 * sin(suv.y * 900.0);
   col *= mix(1.0, scan, uAmount);
-  col += (hash(suv * 500.0 + uTime) - 0.5) * 0.08 * uAmount;
+  col += (hash(floor(suv * 500.0) * 0.013 + fract(uTime * 0.37) * 17.0) - 0.5) * 0.08 * uAmount;
   vec4 c = texture(uTexture, vTextureCoord);
   finalColor = vec4(mix(c.rgb, col, uAmount), c.a);
 }`,
@@ -225,6 +228,7 @@ void main(){
       uAmount: { value: 0, type: 'f32' },
       uTime: { value: 0, type: 'f32' },
     },
+    'highp',
   );
 }
 
@@ -270,7 +274,9 @@ void main(){
   float l = luma(c.rgb);
   l = smoothstep(0.18, 0.82, l);
   l = floor(l * uLevels + 0.5) / uLevels;
-  l += (hash(suv * 900.0 + uTime) - 0.5) * 0.07;
+  // Grain from a small hash argument: suv * 900 overflowed medium precision
+  // and turned the whole frame black.
+  l += (hash(floor(suv * 900.0) * 0.013 + fract(uTime * 0.0137) * 17.0) - 0.5) * 0.07;
   finalColor = vec4(mix(c.rgb, vec3(clamp(l, 0.0, 1.0)) * c.a, uAmount), c.a);
 }`,
     {
@@ -278,6 +284,7 @@ void main(){
       uLevels: { value: 3, type: 'f32' },
       uTime: { value: 0, type: 'f32' },
     },
+    'highp',
   );
 }
 
@@ -476,6 +483,9 @@ const HEAVY: FilterName[] = ['bloom', 'godray', 'zoomBlur', 'motionBlur', 'crt',
 export class FilterBank {
   private made = new Map<FilterName, Filter>();
   private holds = new Map<FilterName, number>();
+  /** Bumped when holds are dropped wholesale, so releases from before are ignored. */
+  private gens = new Map<FilterName, number>();
+  private epoch = 0;
   private stage: Stage;
   private area = new Rectangle();
   allowHeavy = true;
@@ -580,7 +590,21 @@ export class FilterBank {
     return (this.holds.get(name) ?? 0) > 0;
   }
 
+  /** Identifies the current set of holds of a filter (see drop/releaseAll). */
+  generation(name: FilterName): number {
+    return this.epoch * 100000 + (this.gens.get(name) ?? 0);
+  }
+
+  /** Removes a filter now, whoever holds it; their later releases are ignored. */
+  drop(name: FilterName): void {
+    if (!this.holds.has(name)) return;
+    this.gens.set(name, (this.gens.get(name) ?? 0) + 1);
+    this.holds.delete(name);
+    this.apply();
+  }
+
   releaseAll(): void {
+    this.epoch++;
     this.holds.clear();
     this.apply();
   }
@@ -593,9 +617,12 @@ export class FilterBank {
 
   /** Per-frame uniform updates for time-driven filters. */
   update(time: number, dtMs: number): void {
-    if (this.isActive('speedLines')) (this.get('speedLines').resources.fx as any).uniforms.uTime = time;
-    if (this.isActive('vhs')) (this.get('vhs').resources.fx as any).uniforms.uTime = time;
-    if (this.isActive('ink')) (this.get('ink').resources.fx as any).uniforms.uTime = Math.floor(time * 12);
+    // Shaders get a wrapped time: a value that grows for as long as the app is
+    // open loses precision on phone GPUs.
+    const t = time % 600;
+    if (this.isActive('speedLines')) (this.get('speedLines').resources.fx as any).uniforms.uTime = t;
+    if (this.isActive('vhs')) (this.get('vhs').resources.fx as any).uniforms.uTime = t;
+    if (this.isActive('ink')) (this.get('ink').resources.fx as any).uniforms.uTime = Math.floor(t * 12);
     if (this.isActive('godray')) (this.get<GodrayFilter>('godray')).time += dtMs / 1000 * 0.6;
     if (this.isActive('crt')) {
       const crt = this.get<CRTFilter>('crt');

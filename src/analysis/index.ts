@@ -62,6 +62,8 @@ export interface AnalyzerOptions {
   minVerdictDepth?: number;
   /** Engine hash in MB. Default 32. */
   hashMb?: number;
+  /** Max wait for the engine to load and answer (big networks load slowly). Default 15000. */
+  initTimeoutMs?: number;
   /** Opening book: data to install, a URL to fetch, or false to skip. Default: fetch `${BASE_URL}assets/data/openings.json`. */
   openings?: OpeningBookData | string | false;
 }
@@ -277,7 +279,7 @@ class AnalyzerImpl implements Analyzer {
         const transport = typeof opts.transport === 'function'
           ? opts.transport()
           : opts.transport ?? createWorkerTransport(opts.engineUrl);
-        this.engine = new UciEngine(transport, { multiPv: this.multiPv, hashMb: opts.hashMb ?? 32 });
+        this.engine = new UciEngine(transport, { multiPv: this.multiPv, hashMb: opts.hashMb ?? 32, initTimeoutMs: opts.initTimeoutMs });
         this.engine.onFail(() => {
           if (this.pending) this.finalize(this.pending);
           this.active = null;

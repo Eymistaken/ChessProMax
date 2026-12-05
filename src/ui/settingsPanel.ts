@@ -4,6 +4,174 @@ import { audio } from '../audio/audio.ts';
 import { BOARD_THEMES } from '../render/board.ts';
 import { h, icon } from './dom.ts';
 import { toggleFullscreen } from '../core/storage.ts';
+import {
+  ENGINE_MODELS,
+  canDownloadEngines,
+  deleteEngine,
+  downloadEngine,
+  engineModel,
+  installedEngines,
+  type EngineId,
+  type EngineModel,
+} from '../analysis/engines.ts';
+
+/** Downloads keep running (and keep their progress) while the drawer is closed. */
+const downloads = new Map<EngineId, { loaded: number; total: number; ctrl: AbortController; error?: string }>();
+const dlListeners = new Set<() => void>();
+const notifyDl = () => dlListeners.forEach((f) => f());
+
+function mb(bytes: number): string {
+  return bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+/** Short label for the model pickers. */
+function shortName(m: EngineModel): string {
+  return m.name.replace('Stockfish ', '');
+}
+
+function startDownload(id: EngineId, then?: () => void): void {
+  if (downloads.get(id) && !downloads.get(id)!.error) return;
+  const ctrl = new AbortController();
+  const m = engineModel(id);
+  const st = { loaded: 0, total: m.bytes, ctrl } as { loaded: number; total: number; ctrl: AbortController; error?: string };
+  downloads.set(id, st);
+  notifyDl();
+  let last = 0;
+  downloadEngine(id, (p) => {
+    st.loaded = p.loaded;
+    st.total = p.total;
+    const now = performance.now();
+    if (now - last > 120) {
+      last = now;
+      notifyDl();
+    }
+  }, ctrl.signal)
+    .then(() => {
+      downloads.delete(id);
+      notifyDl();
+      then?.();
+    })
+    .catch((err: unknown) => {
+      if ((err as Error)?.name === 'AbortError') downloads.delete(id);
+      else st.error = String((err as Error)?.message ?? err);
+      notifyDl();
+    });
+}
+
+/**
+ * Engine settings: the models (built in, downloadable), and for the opponent
+ * and for analysis each its own model and depth. Picking a model that is not
+ * on the device downloads it first and switches when it is ready.
+ */
+function engineSection(): HTMLElement {
+  const s = () => settings.get();
+  const root = h('div', { class: 'eng' });
+  let have = new Set<EngineId>(['sf19-lite']);
+  const pickModel = (key: 'engineOpponent' | 'engineAnalysis', id: EngineId) => {
+    audio.ui('ui-click');
+    if (have.has(id)) settings.update({ [key]: id } as Partial<Settings>);
+    else if (canDownloadEngines()) startDownload(id, () => settings.update({ [key]: id } as Partial<Settings>));
+    paint();
+  };
+  const modelSeg = (label: string, key: 'engineOpponent' | 'engineAnalysis') => {
+    const btns = ENGINE_MODELS.map((m) => {
+      const on = s()[key] === m.id;
+      const busy = downloads.has(m.id) && !downloads.get(m.id)!.error;
+      return h(
+        'button',
+        { class: 'seg-btn' + (on ? ' on' : '') + (have.has(m.id) ? '' : ' eng-missing') + (busy ? ' eng-busy' : ''), title: m.name, onclick: () => pickModel(key, m.id) },
+        shortName(m),
+      );
+    });
+    return h('div', { class: 'set-row set-seg' }, h('span', { class: 'set-label' }, label), h('div', { class: 'seg' }, btns));
+  };
+  const seg = <T extends string | number>(label: string, options: [T, string][], get: () => T, set: (v: T) => void, desc?: string) =>
+    h(
+      'div',
+      { class: 'set-row set-seg' },
+      h('span', { class: 'set-label' }, label, desc ? h('small', {}, desc) : null),
+      h('div', { class: 'seg' }, options.map(([v, l]) => h('button', { class: 'seg-btn' + (get() === v ? ' on' : ''), onclick: () => { audio.ui('ui-click'); set(v); paint(); } }, l))),
+    );
+  const modelRow = (m: EngineModel) => {
+    const dl = downloads.get(m.id);
+    const used = s().engineOpponent === m.id || s().engineAnalysis === m.id;
+    let action: HTMLElement;
+    if (m.bundled) action = h('span', { class: 'eng-tag' }, t('sEngBuiltIn'));
+    else if (dl && !dl.error) {
+      const pct = dl.total ? Math.floor((dl.loaded / dl.total) * 100) : 0;
+      action = h(
+        'div',
+        { class: 'eng-dl' },
+        h('div', { class: 'eng-bar' }, h('i', { style: `width:${pct}%` })),
+        h('span', { class: 'eng-pct' }, `${pct}%`),
+        h('button', { class: 'btn ghost small', onclick: () => dl.ctrl.abort() }, t('sEngCancel')),
+      );
+    } else if (have.has(m.id)) {
+      action = h(
+        'div',
+        { class: 'eng-dl' },
+        h('span', { class: 'eng-tag ok' }, t('sEngInstalled')),
+        h('button', {
+          class: 'btn ghost small',
+          onclick: () => {
+            audio.ui('ui-click');
+            const patch: Partial<Settings> = {};
+            if (s().engineOpponent === m.id) patch.engineOpponent = 'sf19-lite';
+            if (s().engineAnalysis === m.id) patch.engineAnalysis = 'sf19-lite';
+            if (Object.keys(patch).length) settings.update(patch);
+            void deleteEngine(m.id).then(refresh);
+          },
+        }, t('sEngDelete')),
+      );
+    } else {
+      action = h('button', { class: 'btn small', disabled: !canDownloadEngines(), onclick: () => { audio.ui('ui-click'); startDownload(m.id); } }, `${t('sEngDownload')} · ${mb(m.bytes)}`);
+    }
+    return h(
+      'div',
+      { class: 'eng-row' + (used ? ' used' : '') },
+      h('div', { class: 'eng-name' }, h('b', {}, m.name), used ? h('em', {}, t('sEngInUse')) : null, h('small', {}, m.kind === 'lite' ? t('sEngLite') : t('sEngFull')), dl?.error ? h('small', { class: 'eng-err' }, t('sEngFailed', { e: dl.error })) : null),
+      action,
+    );
+  };
+  const paint = () => {
+    const kids: (HTMLElement | null)[] = [
+      h('p', { class: 'set-note' }, t('sEngineDesc')),
+      h('div', { class: 'eng-list' }, ENGINE_MODELS.map(modelRow)),
+      canDownloadEngines() ? null : h('p', { class: 'set-note' }, t('sEngNoStore')),
+      modelSeg(t('sEngineOpp'), 'engineOpponent'),
+      seg<number>(t('sBotDepth'), [[0, t('sBotDepthAuto')], [8, '8'], [12, '12'], [16, '16'], [20, '20'], [26, '26']], () => s().botDepth, (v) => settings.update({ botDepth: v }), t('sBotDepthDesc')),
+      modelSeg(t('sEngineAn'), 'engineAnalysis'),
+      seg<Settings['judge']>(t('sAnDepth'), [['light', t('sJudgeLight')], ['balanced', t('sJudgeBalanced')], ['strong', t('sJudgeStrong')], ['deep', t('sJudgeDeep')]], () => s().judge, (v) => settings.update({ judge: v }), t('sAnDepthDesc')),
+      h('p', { class: 'set-note eng-src' }, t('sEngSource')),
+    ];
+    root.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
+  };
+  const refresh = () =>
+    void installedEngines()
+      .then((set) => {
+        have = set;
+        paint();
+      })
+      .catch(() => paint());
+  // Repaint on download progress while the section is on screen.
+  let active = '';
+  const onDl = () => {
+    if (!root.isConnected) {
+      dlListeners.delete(onDl);
+      return;
+    }
+    // Progress only repaints; a download that started, ended or failed re-reads what is stored.
+    const now = [...downloads.entries()].map(([id, d]) => id + (d.error ? '!' : '')).join(',');
+    if (now !== active) {
+      active = now;
+      refresh();
+    } else paint();
+  };
+  dlListeners.add(onDl);
+  paint();
+  refresh();
+  return root;
+}
 
 function hex(n: number): string {
   return '#' + n.toString(16).padStart(6, '0');
@@ -112,8 +280,6 @@ export function openSettings(onClose?: () => void): void {
         segmented<Settings['verdicts']>(t('sVerdicts'), [['live', t('sVerdictLive')], ['end', t('sVerdictEnd')], ['off', t('sVerdictOff')]], () => s().verdicts, (v) => settings.update({ verdicts: v })),
         segmented<Settings['faceToFace']>(t('sFaceToFace'), [['auto', t('sAuto')], ['on', t('sOn')], ['off', t('sOff')]], () => s().faceToFace, (v) => settings.update({ faceToFace: v })),
         h('p', { class: 'set-note' }, t('sFaceToFaceDesc')),
-        segmented<Settings['judge']>(t('sJudge'), [['light', t('sJudgeLight')], ['balanced', t('sJudgeBalanced')], ['strong', t('sJudgeStrong')], ['deep', t('sJudgeDeep')]], () => s().judge, (v) => settings.update({ judge: v })),
-        h('p', { class: 'set-note' }, t('sJudgeDesc')),
         toggle(t('sEvalBar'), () => s().showEvalBar, (v) => settings.update({ showEvalBar: v })),
         toggle(t('sPauseClock'), () => s().pauseClockDuringFx, (v) => settings.update({ pauseClockDuringFx: v })),
         toggle(t('sAutoQueen'), () => s().autoQueen, (v) => settings.update({ autoQueen: v })),
@@ -121,6 +287,7 @@ export function openSettings(onClose?: () => void): void {
         toggle(t('sCoords'), () => s().coordinates, (v) => settings.update({ coordinates: v })),
         toggle(t('sDots'), () => s().legalDots, (v) => settings.update({ legalDots: v })),
       ),
+      section(t('sEngine'), engineSection()),
       section(
         t('sLook'),
         h('div', { class: 'set-row set-col' }, h('span', { class: 'set-label' }, t('sBoard')), h(

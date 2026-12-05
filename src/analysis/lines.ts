@@ -89,16 +89,27 @@ export class Analyst {
   private engine: UciEngine | null = null;
   private handle: SearchHandle | null = null;
   private token = 0;
-  private readonly transportFactory: () => EngineTransport;
+  private transportFactory: () => EngineTransport;
+  private initTimeoutMs: number | undefined;
+  /** Default search depth when analyze() gets none. */
+  depth = 22;
 
-  constructor(transportFactory: () => EngineTransport = () => createWorkerTransport()) {
+  constructor(transportFactory: () => EngineTransport = () => createWorkerTransport(), initTimeoutMs?: number) {
     this.transportFactory = transportFactory;
+    this.initTimeoutMs = initTimeoutMs;
+  }
+
+  /** Switches to another engine build; the running analysis is stopped. */
+  setTransport(transportFactory: () => EngineTransport, initTimeoutMs?: number): void {
+    this.dispose();
+    this.transportFactory = transportFactory;
+    this.initTimeoutMs = initTimeoutMs;
   }
 
   private ensure(): UciEngine | null {
     if (this.engine && !this.engine.failed) return this.engine;
     try {
-      this.engine = new UciEngine(this.transportFactory(), { multiPv: 2, hashMb: 32 });
+      this.engine = new UciEngine(this.transportFactory(), { multiPv: 2, hashMb: 32, initTimeoutMs: this.initTimeoutMs });
     } catch (err) {
       console.warn('[analyst] engine unavailable', err);
       this.engine = null;
@@ -112,7 +123,7 @@ export class Analyst {
   }
 
   /**
-   * Analyses `fen` (replacing any running analysis). `onUpdate` gets one
+   * Analyzes `fen` (replacing any running analysis). `onUpdate` gets one
    * snapshot per completed iteration, deepest last; it is never called once
    * another position was asked for or stop() was called.
    */
@@ -133,8 +144,8 @@ export class Analyst {
     if (legal === 0) return;
     const handle = engine.search(fen, {
       multiPv: Math.max(1, Math.min(legal, limits.multiPv ?? 2)),
-      depth: limits.depth ?? 22,
-      timeMs: limits.timeMs ?? 15000,
+      depth: limits.depth ?? this.depth,
+      timeMs: limits.timeMs ?? Math.max(15000, this.depth * this.depth * 40),
       // The engine is ours alone, but say it anyway: full strength.
       options: { 'Skill Level': 20 },
     });

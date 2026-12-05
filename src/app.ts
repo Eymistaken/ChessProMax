@@ -1,12 +1,11 @@
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
 import { createAnalyzer, scoreToString, JUDGE_LEVELS } from './analysis/index.ts';
 import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
 import { Analyst, terminalState } from './analysis/lines.ts';
+import { DEFAULT_ENGINE, engineInitTimeoutMs, engineModel, engineTransport, installedEngines, type EngineId } from './analysis/engines.ts';
 import { winPercent } from './analysis/score.ts';
 import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
-
-type PlyRecordCard = NonNullable<PlyRecord['card']>;
 import { settings, type Settings } from './core/settings.ts';
 import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
 import { t, colorName } from './core/i18n.ts';
@@ -34,6 +33,25 @@ import { deviceTier, isPhone, isTouch, platform } from './core/platform.ts';
 import { onAndroidBack } from './core/android.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
+
+type PlyRecordCard = NonNullable<PlyRecord['card']>;
+
+/** A move of a side line explored on the analysis board of a finished game. */
+interface ExploreMove {
+  uci: string;
+  san: string;
+  from: string;
+  to: string;
+  color: Color;
+  piece: PieceType;
+  captured?: PieceType;
+  promotion?: PieceType;
+  fenBefore: string;
+  fenAfter: string;
+}
+
+/** Depth of the analysis board (finished games) for each analysis depth setting. */
+const ANALYST_DEPTH: Record<Settings['judge'], number> = { light: 16, balanced: 22, strong: 28, deep: 36 };
 
 const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING' };
 
@@ -99,8 +117,13 @@ export class App {
   /** Post-game analysis: Stockfish's two best lines for the shown position (own engine worker). */
   private analyst = new Analyst();
   private analysisOn = false;
+  /** Key of what the analysis box shows (position + side line state). */
   private analysisFen = '';
   private analysisTimer = 0;
+  /** A side line explored from the shown position of a finished game. */
+  private explore: { base: number; moves: ExploreMove[]; cursor: number } | null = null;
+  /** How far along the side line the board is (-1: the board is not on it). */
+  private shownExplore = -1;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -147,10 +170,15 @@ export class App {
       quit: () => void this.quit(),
     });
     this.input = new BoardInput(this.stage, this.board, {
-      enabled: () => this.inputEnabled() || this.premoveMode(),
+      enabled: () => this.inputEnabled() || this.premoveMode() || this.analysisInput(),
       canPick: (sq) => {
         const g = this.game;
         if (!g) return false;
+        if (this.analysisInput()) {
+          const c = new Chess(this.analysisShownFen(g));
+          const p = c.get(sq as Square);
+          return !!p && p.color === c.turn();
+        }
         const p = g.pieceAt(sq);
         if (!p) return false;
         return p.color === (this.inputEnabled() ? g.turn : this.humanColor(g));
@@ -176,14 +204,11 @@ export class App {
       },
     });
     this.stage.app.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
-    this.analyzer = createAnalyzer();
-    this.hud.setStatus(t('engineLoading'));
-    this.analyzer.ready
-      .then(() => this.hud.setStatus(''))
-      .catch(() => this.hud.setStatus(t('engineOff')));
-    setTimeout(() => {
-      if (this.analyzer.failed) this.hud.setStatus(t('engineOff'));
-    }, 8000);
+    await this.checkEngines();
+    const eng = settings.get();
+    this.analyzer = this.makeAnalyzer(eng.engineAnalysis);
+    this.bot.setTransport(() => engineTransport(eng.engineOpponent), engineInitTimeoutMs(eng.engineOpponent));
+    this.analyst.setTransport(() => engineTransport(eng.engineAnalysis), engineInitTimeoutMs(eng.engineAnalysis));
 
     this.applySettings(settings.get(), []);
     settings.onChange((v, changed) => this.applySettings(v, changed));
@@ -197,9 +222,15 @@ export class App {
     window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
     onAndroidBack(() => this.onBack());
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) void this.autoPause();
-    });
+    // Leaving the app silences it (Android sends its own events: the WebView
+    // does not always report itself hidden, and would keep the music playing).
+    const background = (on: boolean) => {
+      audio.setBackground(on);
+      if (on) void this.autoPause();
+    };
+    document.addEventListener('visibilitychange', () => background(document.hidden));
+    window.addEventListener('cpm:background', () => background(true));
+    window.addEventListener('cpm:foreground', () => background(document.hidden));
     window.addEventListener('pagehide', () => this.persistNow());
     window.addEventListener('beforeunload', () => this.persistNow());
 
@@ -292,12 +323,67 @@ export class App {
     if (has('quality')) this.applyQuality(this.pickQuality(s.quality));
     if (!all && has('lang')) this.buildHud();
     if (!all && has('verdicts') && this.game) this.hud.updateMoves(this.game.plies, s.verdicts === 'live');
-    if (has('judge')) this.analyzer?.setStrength(JUDGE_LEVELS[s.judge] ?? JUDGE_LEVELS.balanced);
+    if (has('judge')) {
+      this.analyzer?.setStrength(JUDGE_LEVELS[s.judge] ?? JUDGE_LEVELS.balanced);
+      this.analyst.depth = ANALYST_DEPTH[s.judge] ?? 22;
+    }
+    if (has('botDepth')) this.bot.depth = s.botDepth;
+    if (!all && has('engineOpponent')) this.bot.setTransport(() => engineTransport(s.engineOpponent), engineInitTimeoutMs(s.engineOpponent));
+    if (!all && has('engineAnalysis') && this.analyzer) this.useAnalysisEngine(s.engineAnalysis);
     if (!all && has('faceToFace') && this.mode === 'game' && !this.director.busy && this.moveBusy === 0) this.applyView();
     if (!all && has('premove') && !s.premove) {
       this.cancelPremove();
       this.input.refresh();
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Stockfish models: one for the computer opponent, one for the judge, the
+  // eval bar and the analysis board (Settings > Engine).
+  // ------------------------------------------------------------------
+
+  /** A model that was deleted (or never finished downloading) falls back to the built-in one. */
+  private async checkEngines(): Promise<void> {
+    const have = await installedEngines().catch(() => new Set<EngineId>([DEFAULT_ENGINE]));
+    const s = settings.get();
+    const patch: Partial<Settings> = {};
+    if (!have.has(engineModel(s.engineOpponent).id)) patch.engineOpponent = DEFAULT_ENGINE;
+    if (!have.has(engineModel(s.engineAnalysis).id)) patch.engineAnalysis = DEFAULT_ENGINE;
+    if (Object.keys(patch).length) settings.update(patch);
+  }
+
+  private makeAnalyzer(id: EngineId): Analyzer {
+    const a = createAnalyzer({ transport: () => engineTransport(id), initTimeoutMs: engineInitTimeoutMs(id) });
+    a.setStrength(JUDGE_LEVELS[settings.get().judge] ?? JUDGE_LEVELS.balanced);
+    this.hud.setStatus(t('engineLoading'));
+    const settle = () => {
+      if (this.analyzer === a) this.hud.setStatus(a.failed ? t('engineOff') : '');
+    };
+    a.ready.then(settle, settle);
+    setTimeout(() => {
+      if (this.analyzer === a && a.failed) this.hud.setStatus(t('engineOff'));
+    }, engineInitTimeoutMs(id) + 500);
+    return a;
+  }
+
+  /** Swaps the analysis engine; the live game is watched again and the analysis board restarts. */
+  private useAnalysisEngine(id: EngineId): void {
+    const old = this.analyzer;
+    this.analyzer = this.makeAnalyzer(id);
+    old.dispose();
+    this.analyst.setTransport(() => engineTransport(id), engineInitTimeoutMs(id));
+    const g = this.game;
+    if (g && this.mode === 'game' && !g.isOver) this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    if (this.analysisOn) {
+      this.analysisFen = '';
+      this.updateAnalysis();
+    }
+  }
+
+  /** Think-time cap for the computer on a clock (a deep search must not flag). */
+  private botBudget(g: Game): number {
+    if (!g.isTimed || !g.tc || !g.aiColor) return 0;
+    return Math.max(150, g.timeLeft(g.aiColor) / 30 + g.tc.incrementMs * 0.8);
   }
 
   // ------------------------------------------------------------------
@@ -354,6 +440,9 @@ export class App {
   private targetsFrom(sq: string): { to: string; capture: boolean }[] {
     const g = this.game;
     if (!g) return [];
+    if (this.analysisInput()) {
+      return new Chess(this.analysisShownFen(g)).moves({ square: sq as Square, verbose: true }).map((m) => ({ to: m.to, capture: !!m.captured }));
+    }
     // Once it is the player's turn by the rules (the computer's move still animating), the real moves apply.
     if (this.inputEnabled() || g.turn === this.humanColor(g)) return g.legalMovesFrom(sq).map((m) => ({ to: m.to, capture: !!m.captured }));
     const castling = g.fen.split(' ')[2] ?? '-';
@@ -364,6 +453,10 @@ export class App {
   private onCommit(from: string, to: string): boolean {
     const g = this.game;
     if (!g) return false;
+    if (this.analysisInput()) {
+      void this.exploreCommit(from, to);
+      return true;
+    }
     if (this.inputEnabled()) {
       if (!g.isLegal(from, to)) return false;
       void this.commit(from, to);
@@ -414,6 +507,28 @@ export class App {
   private nav(step: NavStep): void {
     const g = this.game;
     if (!g) return;
+    const ex = this.explore;
+    if (ex) {
+      if (this.modal || this.director.busy) return;
+      if (step === 'next' || step === 'last') {
+        const to = step === 'next' ? Math.min(ex.moves.length, ex.cursor + 1) : ex.moves.length;
+        if (to !== ex.cursor) {
+          ex.cursor = to;
+          this.queueExploreRender();
+        }
+        return;
+      }
+      if (step === 'prev' && ex.cursor > 0) {
+        ex.cursor--;
+        this.queueExploreRender();
+        return;
+      }
+      // Before the side line's first move: back into the game's moves.
+      this.exitExplore();
+      if (step === 'first') this.navTo(0);
+      else this.navTo(ex.base - 1);
+      return;
+    }
     const at = this.viewPly ?? g.plies.length;
     const to = step === 'first' ? 0 : step === 'prev' ? at - 1 : step === 'next' ? at + 1 : g.plies.length;
     this.navTo(to);
@@ -423,6 +538,7 @@ export class App {
   private navTo(ply: number): void {
     const g = this.game;
     if (!g || this.mode !== 'game' || this.modal || this.review.isOpen || this.endScene) return;
+    if (this.explore) this.exitExplore();
     const total = g.plies.length;
     const target = Math.max(0, Math.min(total, Math.round(ply)));
     const next = target >= total ? null : target;
@@ -469,7 +585,7 @@ export class App {
     const want = Math.min(this.viewPly ?? this.settledPly, this.settledPly);
     const from = this.shownPly;
     if (want !== from) {
-      if (Math.abs(want - from) === 1) await this.stepAnimation(g, from, want);
+      if (from >= 0 && Math.abs(want - from) === 1) await this.stepAnimation(g, from, want);
       if (this.game !== g) return;
       this.board.sync(this.positionAt(g, want).board());
       this.shownPly = want;
@@ -482,6 +598,11 @@ export class App {
     const forward = to > from;
     const ply = g.plies[forward ? from : to];
     if (!ply) return;
+    await this.animatePly(ply, forward);
+  }
+
+  /** Slides one move's pieces forward (or takes it back), with its sound. */
+  private async animatePly(ply: Pick<PlyRecord, 'fenBefore' | 'fenAfter' | 'piece' | 'from' | 'to' | 'captured' | 'promotion' | 'color'>, forward: boolean): Promise<void> {
     const before = new Chess(ply.fenBefore);
     const castle = ply.piece === 'k' && Math.abs(ply.from.charCodeAt(0) - ply.to.charCodeAt(0)) === 2;
     const rank = ply.from[1];
@@ -583,7 +704,7 @@ export class App {
   // their first moves) for whatever position is shown.
   // ------------------------------------------------------------------
 
-  /** Game over: close the review and analyse the game on the board. */
+  /** Game over: close the review and analyze the game on the board. */
   private openAnalysis(): void {
     const g = this.game;
     this.review.close();
@@ -596,6 +717,12 @@ export class App {
   }
 
   private closeAnalysis(): void {
+    if (this.explore) {
+      // The board shows a side line: bring the game's position back.
+      this.explore = null;
+      this.shownExplore = -1;
+      if (this.game) this.queueHistoryRender();
+    }
     if (!this.analysisOn && !this.analysisFen) return;
     this.analysisOn = false;
     this.analysisFen = '';
@@ -609,11 +736,13 @@ export class App {
   private updateAnalysis(): void {
     const g = this.game;
     if (!g || !this.analysisOn || this.mode !== 'game') return;
-    const ply = Math.min(this.viewPly ?? g.plies.length, g.plies.length);
-    const fen = ply <= 0 ? g.startFen : g.plies[ply - 1].fenAfter;
-    if (fen === this.analysisFen) return;
-    this.analysisFen = fen;
-    const next = g.plies[ply];
+    const ply = this.analysisPly(g);
+    const fen = this.analysisShownFen(g);
+    const ex = this.explore;
+    const key = ex ? `${fen}|${ex.base}:${ex.cursor}/${ex.moves.map((m) => m.uci).join(' ')}` : fen;
+    if (key === this.analysisFen) return;
+    this.analysisFen = key;
+    const next = ex ? undefined : g.plies[ply];
     const played = next
       ? {
           label: `${fen.split(' ')[5] ?? '1'}${next.color === 'w' ? '.' : '…'} ${next.san}`,
@@ -621,8 +750,18 @@ export class App {
           cls: settings.get().verdicts === 'off' ? undefined : next.classification,
         }
       : undefined;
+    const variation = ex
+      ? {
+          fen: ex.moves[0]?.fenBefore ?? fen,
+          moves: ex.moves.map((m) => m.uci),
+          cursor: ex.cursor,
+          onJump: (i: number) => this.exploreJump(i),
+          onBack: () => this.exitExplore(),
+        }
+      : undefined;
+    const onLine = (uci: string) => this.playExplore(uci);
     const terminal = terminalState(fen);
-    this.hud.setAnalysis({ fen, ev: null, played, terminal, failed: this.analyst.failed });
+    this.hud.setAnalysis({ fen, ev: null, played, terminal, failed: this.analyst.failed, variation, onLine });
     this.shapes.setAuto([]);
     if (terminal) {
       const c = new Chess(fen);
@@ -632,12 +771,12 @@ export class App {
     window.clearTimeout(this.analysisTimer);
     this.analyst.stop();
     if (terminal) return;
-    // Stepping quickly through the moves only analyses where the player stops.
+    // Stepping quickly through the moves only analyzes where the player stops.
     this.analysisTimer = window.setTimeout(() => {
-      if (!this.analysisOn || this.analysisFen !== fen) return;
+      if (!this.analysisOn || this.analysisFen !== key) return;
       this.analyst.analyze(fen, (ev) => {
-        if (!this.analysisOn || this.analysisFen !== fen || this.game !== g) return;
-        this.hud.setAnalysis({ fen, ev, played, terminal: null });
+        if (!this.analysisOn || this.analysisFen !== key || this.game !== g) return;
+        this.hud.setAnalysis({ fen, ev, played, terminal: null, variation, onLine });
         const best = ev.lines[0];
         if (best) this.hud.showEvalAt(winPercent(best.score), scoreToString(best.score));
         this.shapes.setAuto(
@@ -651,6 +790,171 @@ export class App {
         );
       });
     }, 140);
+  }
+
+  // ------------------------------------------------------------------
+  // Continue from the analysis: on the analysis board of a finished game the
+  // player moves the pieces (either side) to try other lines. The side line
+  // branches from the game's position on the board; Stockfish keeps
+  // analyzing whatever the board shows and draws its best moves as arrows.
+  // The arrows/keys/wheel browse the side line; before its first move they go
+  // back into the game's moves.
+  // ------------------------------------------------------------------
+
+  /** The analysis board takes moves now. */
+  private analysisInput(): boolean {
+    const g = this.game;
+    return (
+      this.mode === 'game' &&
+      !!g &&
+      g.isOver &&
+      this.analysisOn &&
+      !this.modal &&
+      !this.review.isOpen &&
+      !this.endScene &&
+      !this.director.busy &&
+      this.moveBusy === 0 &&
+      !this.turning
+    );
+  }
+
+  /** The game's ply the analysis board is at (the side line's start while exploring). */
+  private analysisPly(g: Game): number {
+    return this.explore ? this.explore.base : Math.min(this.viewPly ?? g.plies.length, g.plies.length);
+  }
+
+  /** FEN of the position on the analysis board. */
+  private analysisShownFen(g: Game): string {
+    const ex = this.explore;
+    if (ex && ex.cursor > 0) return ex.moves[ex.cursor - 1].fenAfter;
+    const ply = this.analysisPly(g);
+    return ply <= 0 ? g.startFen : g.plies[ply - 1].fenAfter;
+  }
+
+  private async exploreCommit(from: string, to: string): Promise<void> {
+    const g = this.game;
+    if (!g || !this.analysisInput()) return;
+    const c = new Chess(this.analysisShownFen(g));
+    const moves = c.moves({ square: from as Square, verbose: true }).filter((m) => m.to === to);
+    if (!moves.length) return;
+    let promotion: PieceType | undefined;
+    if (moves.some((m) => m.promotion)) {
+      const choice = await this.askPromotion(c.turn(), from, to);
+      if (!choice || this.game !== g) return;
+      promotion = choice;
+    }
+    this.playExplore(from + to + (promotion ?? ''));
+  }
+
+  /** Plays a move on the analysis board (a drag, a tap, or a click on one of Stockfish's lines). */
+  private playExplore(uci: string): void {
+    const g = this.game;
+    if (!g || !this.analysisInput()) return;
+    const fen = this.analysisShownFen(g);
+    const c = new Chess(fen);
+    let m;
+    try {
+      m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    } catch {
+      return;
+    }
+    const mv: ExploreMove = {
+      uci: m.from + m.to + (m.promotion ?? ''),
+      san: m.san,
+      from: m.from,
+      to: m.to,
+      color: m.color,
+      piece: m.piece as PieceType,
+      captured: m.captured as PieceType | undefined,
+      promotion: m.promotion as PieceType | undefined,
+      fenBefore: fen,
+      fenAfter: c.fen(),
+    };
+    const ex = this.explore;
+    if (!ex) {
+      const base = this.analysisPly(g);
+      // The move the game went on with: just step forward in the game.
+      if (g.plies[base]?.uci === mv.uci) {
+        this.navTo(base + 1);
+        return;
+      }
+      this.explore = { base, moves: [mv], cursor: 1 };
+    } else if (ex.moves[ex.cursor]?.uci === mv.uci) {
+      ex.cursor++;
+    } else {
+      // A new branch from here replaces the rest of the side line.
+      ex.moves = ex.moves.slice(0, ex.cursor);
+      ex.moves.push(mv);
+      ex.cursor = ex.moves.length;
+    }
+    this.input.reset();
+    this.queueExploreRender();
+  }
+
+  /** Shows the side line after its first `i` moves. */
+  private exploreJump(i: number): void {
+    const ex = this.explore;
+    if (!ex || this.modal) return;
+    const to = Math.max(0, Math.min(ex.moves.length, i));
+    if (to === ex.cursor) return;
+    ex.cursor = to;
+    this.queueExploreRender();
+  }
+
+  /** Leaves the side line: the board goes back to the game's position it started from. */
+  private exitExplore(): void {
+    const g = this.game;
+    const ex = this.explore;
+    if (!g || !ex) return;
+    this.explore = null;
+    this.shownExplore = -1;
+    this.input.reset();
+    this.viewPly = ex.base >= g.plies.length ? null : ex.base;
+    this.hud.setView(this.viewPly);
+    this.analysisFen = '';
+    this.queueHistoryRender();
+  }
+
+  private queueExploreRender(): void {
+    void this.enqueue(async () => {
+      await this.renderExplore();
+    });
+  }
+
+  private async renderExplore(): Promise<void> {
+    const g = this.game;
+    const ex = this.explore;
+    if (!g || !ex || this.mode !== 'game') return;
+    const want = ex.cursor;
+    const from = this.shownExplore;
+    // One step along the line, or onto it from the game's position: slide the piece.
+    const onBase = from < 0 && this.shownPly === ex.base;
+    if ((from >= 0 && Math.abs(want - from) === 1) || (onBase && want === 1)) {
+      const forward = onBase || want > from;
+      const mv = ex.moves[forward ? want - 1 : want];
+      if (mv) await this.animatePly(mv, forward);
+    }
+    if (this.game !== g || this.explore !== ex) return;
+    const fen = this.analysisShownFen(g);
+    const c = new Chess(fen);
+    this.board.sync(c.board());
+    this.shownExplore = want;
+    // At the line's start the board is on the game's own position again.
+    this.shownPly = want === 0 ? ex.base : -1;
+    const last = want > 0 ? ex.moves[want - 1] : ex.base > 0 ? g.plies[ex.base - 1] : null;
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    let king: string | null = null;
+    if (c.inCheck()) for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === c.turn()) king = p.square;
+    this.board.setCheck(king);
+    const caps: { w: PieceType[]; b: PieceType[] } = { w: [], b: [] };
+    for (const p of g.plies.slice(0, ex.base)) if (p.captured) caps[p.color].push(p.captured);
+    for (const m of ex.moves.slice(0, want)) if (m.captured) caps[m.color].push(m.captured);
+    const value: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+    let diff = 0;
+    for (const row of c.board()) for (const p of row) if (p) diff += (p.color === 'w' ? 1 : -1) * value[p.type];
+    this.hud.setMaterial(caps, diff);
+    this.director.clearBadge();
+    this.updateAnalysis();
   }
 
   private syncHudOrientation(): void {
@@ -686,6 +990,7 @@ export class App {
     const ply = g.plies.length;
     const stale = () => this.game !== g || g.isOver || g.plies.length !== ply || this.mode !== 'game';
     const started = performance.now();
+    this.bot.maxTimeMs = this.botBudget(g);
     const think = this.botThink ?? this.bot.think(g.fen, this.aiLevel(g));
     this.botThink = null;
     this.hud.setThinking(g.turn);
@@ -1070,32 +1375,34 @@ export class App {
     }
     let promotion: PieceType | undefined;
     if (g.needsPromotion(from, to)) {
-      if (settings.get().autoQueen) promotion = 'q';
-      else {
-        const v = this.board.pieceAt(from);
-        const dest = this.stage.squareCenter(to);
-        // Canvas coordinates: when the view is turned, the picker's layer turns with it.
-        const sp = this.stage.worldToScreen(dest.x, dest.y);
-        if (!this.stage.rotated) {
-          const c = this.stage.toClient(sp.x, sp.y);
-          sp.x = c.x;
-          sp.y = c.y;
-        }
-        this.modal = true;
-        const choice = await pickPromotion(g.turn, sp.x, sp.y, this.stage.layout.sq);
-        this.modal = false;
-        if (!choice) {
-          if (v) {
-            const home = this.stage.squareCenter(from);
-            v.position.set(home.x, home.y);
-            v.setLift(0);
-          }
-          return;
-        }
-        promotion = choice;
-      }
+      const choice = await this.askPromotion(g.turn, from, to);
+      if (!choice) return;
+      promotion = choice;
     }
     await this.applyMove({ from, to, promotion });
+  }
+
+  /** The promotion picker over the target square (auto-queen skips it). Null = cancelled, piece back home. */
+  private async askPromotion(color: Color, from: string, to: string): Promise<PieceType | null> {
+    if (settings.get().autoQueen) return 'q';
+    const v = this.board.pieceAt(from);
+    const dest = this.stage.squareCenter(to);
+    // Canvas coordinates: when the view is turned, the picker's layer turns with it.
+    const sp = this.stage.worldToScreen(dest.x, dest.y);
+    if (!this.stage.rotated) {
+      const c = this.stage.toClient(sp.x, sp.y);
+      sp.x = c.x;
+      sp.y = c.y;
+    }
+    this.modal = true;
+    const choice = await pickPromotion(color, sp.x, sp.y, this.stage.layout.sq);
+    this.modal = false;
+    if (!choice && v && !v.destroyed) {
+      const home = this.stage.squareCenter(from);
+      v.position.set(home.x, home.y);
+      v.setLift(0);
+    }
+    return choice ?? null;
   }
 
   private dramaCtx(g: Game, color: Color): DramaContext {
@@ -1151,7 +1458,10 @@ export class App {
     let gateOpen!: () => void;
     const gate = new Promise<void>((res) => (gateOpen = res));
     const botNext = !applied.result && g.aiColor === g.turn;
-    if (botNext) this.botThink = this.bot.think(g.fen, this.aiLevel(g));
+    if (botNext) {
+      this.bot.maxTimeMs = this.botBudget(g);
+      this.botThink = this.bot.think(g.fen, this.aiLevel(g));
+    }
     const faceToFace = this.faceToFace(g);
 
     const seq = this.enqueue(async () => {

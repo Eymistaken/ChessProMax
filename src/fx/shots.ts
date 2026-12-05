@@ -2,15 +2,19 @@
  * Cinematic shots: full-screen cutaways (the edit cuts away from the board
  * to a stylized close-up of the piece) and board shots that lean the whole
  * board back in 3D. Each piece type has its own pool of signature shots.
+ *
+ * Every shot composes for both screen shapes: landscape (subject and text
+ * side by side) and an upright phone (subject above, text below), with heroes
+ * sized so they fit the narrow axis instead of the screen height alone.
  */
 import { BlurFilter, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
-import { GlowFilter } from 'pixi-filters';
+import { GlowFilter, OutlineFilter } from 'pixi-filters';
 import type { Color, PieceType } from '../analysis/types.ts';
 import type { PieceView } from '../render/board.ts';
 import type { Fx, Pt, CardText, CardStyle } from './kit.ts';
 import { makeSigil } from './sigils.ts';
 import { rimLightFilter, uniforms } from './filters.ts';
-import { clock, E, chance, pick, rand, weighted } from './tween.ts';
+import { clock, E, chance, clamp, lerp, pick, rand, weighted, type Ease } from './tween.ts';
 import { C } from './palette.ts';
 import { laserTexture, radialTexture } from '../render/textures.ts';
 import { EyeRig } from './eyes.ts';
@@ -100,7 +104,7 @@ function runShot(fx: Fx, kind: ShotKind, ctx: ShotContext): Promise<void> {
 }
 
 // ---------------------------------------------------------------------
-// Helpers
+// Helpers (shared with the set pieces through edits/craft.ts)
 // ---------------------------------------------------------------------
 
 export function cutRoot(fx: Fx): { root: Container; done: () => void } {
@@ -132,6 +136,8 @@ export function heroSprite(tex: Texture, height: number): Sprite {
 
 /** Cut in with a flash or glitch, run `body`, cut out. */
 export async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'flash' | 'glitch' | 'hard' = 'flash'): Promise<void> {
+  // A ripple from the move's impact must not bend the cutaway.
+  fx.endDistortions();
   root.alpha = 1;
   if (how === 'flash') void fx.flash(0xffffff, 0.9, 140);
   else if (how === 'glitch') {
@@ -174,6 +180,166 @@ export function pieceSetOf(fx: Fx): string {
 }
 
 // ---------------------------------------------------------------------
+// Composition helpers (this module only)
+// ---------------------------------------------------------------------
+
+/** An upright phone screen: stack subject and text instead of setting them side by side. */
+function isPortrait(fx: Fx): boolean {
+  return fx.H > fx.W * 1.05;
+}
+
+/**
+ * Hero height that fits both axes: at most `maxH` tall and at most `maxW`
+ * (a fraction of the screen width) wide. Piece art fills about 90% of its
+ * square texture, so the widest pieces are about 0.9 of their height.
+ */
+function heroFit(fx: Fx, maxH: number, maxW: number): number {
+  return Math.max(8, Math.min(maxH, (fx.W * maxW) / 0.9));
+}
+
+/**
+ * Card anchor for a shot. Landscape keeps the requested side; a portrait
+ * screen always centers it (a side card only gets half of a narrow width, so
+ * its title shrank to nothing). The text block stays clear of the letterbox
+ * bars and the screen edges.
+ */
+function shotCardPos(fx: Fx, side: 'left' | 'right' | 'center', y: number, yPortrait = y): { x: number; y: number; align: 'left' | 'right' | 'center' } {
+  const p = isPortrait(fx) ? cardPos(fx, 'center', yPortrait) : cardPos(fx, side, y);
+  const bar = fx.letterboxBar();
+  const m = Math.min(fx.W, fx.H) * 0.13;
+  p.y = Math.max(bar + m, Math.min(fx.H - bar - m, p.y));
+  return p;
+}
+
+/** Card on the far half of the screen from a subject at screen height `subjectY`. */
+function cardAway(fx: Fx, subjectY: number, side: 'left' | 'right' | 'center' = 'center'): { x: number; y: number; align: 'left' | 'right' | 'center' } {
+  return shotCardPos(fx, side, subjectY < fx.H * 0.5 ? 0.8 : 0.22);
+}
+
+/** Font size at which `text` is at most `maxW` wide in this style, capped at `cap`. */
+function fitFont(text: string, style: Record<string, unknown>, maxW: number, cap: number): number {
+  const probe = new Text({ text, style: { ...style, fontSize: 100, letterSpacing: 0 } as any });
+  const w = probe.width;
+  probe.destroy();
+  return Math.max(9, Math.min(cap, (100 * maxW * 0.96) / Math.max(1, w)));
+}
+
+/** A layer above the post-processing (color grades, impact frames), under the letterbox bars and the flash. */
+function topRoot(fx: Fx): { root: Container; done: () => void } {
+  const root = new Container();
+  fx.stage.top.addChildAt(root, 0);
+  const kill = () => {
+    if (!root.destroyed) root.destroy({ children: true });
+  };
+  const untrack = fx.track(kill);
+  return {
+    root,
+    done: () => {
+      untrack();
+      kill();
+    },
+  };
+}
+
+interface Pose {
+  x: number;
+  y: number;
+  /** Drawn height in screen pixels. */
+  h: number;
+  rot: number;
+}
+
+/** Where a board piece is drawn on screen right now (center, drawn height, rotation). */
+function screenPose(fx: Fx, view: PieceView | undefined, fallback: Pt): Pose {
+  if (view && !view.destroyed) {
+    const sp = view.sprite;
+    const th = sp.texture.height;
+    const a = sp.toGlobal({ x: 0, y: -th * sp.anchor.y });
+    const b = sp.toGlobal({ x: 0, y: th * (1 - sp.anchor.y) });
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, h: Math.hypot(b.x - a.x, b.y - a.y), rot: Math.atan2(-(b.x - a.x), b.y - a.y) };
+  }
+  const p = fx.toScreen(fallback);
+  const cam = fx.stage.camera;
+  return { x: p.x, y: p.y, h: fx.sq * cam.zoom, rot: cam.rot };
+}
+
+function applyPose(s: Sprite, p: Pose): void {
+  s.position.set(p.x, p.y);
+  s.scale.set(p.h / s.texture.height);
+  s.rotation = p.rot;
+}
+
+function lerpPose(a: Pose, b: Pose, k: number): Pose {
+  return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), h: lerp(a.h, b.h, k), rot: lerp(a.rot, b.rot, k) };
+}
+
+/**
+ * Bring the camera home fast and keep it there until released. The tilt
+ * photographs what the camera sees, and a camera tween still running from
+ * the move (a push-in from the impact) kept zooming after settle(): the tilt
+ * then lost the edge ranks (the king on the back rank was simply not in the
+ * picture). Created after those tweens, this one writes last every frame.
+ */
+function holdCameraHome(fx: Fx, easeMs = 150): { home: Promise<void>; release: () => void } {
+  const cam = fx.stage.camera;
+  const r = cam.rest(fx.stage.layout);
+  let from: { cx: number; cy: number; zoom: number; rot: number } | null = null;
+  let t = 0;
+  let resolveHome!: () => void;
+  const home = new Promise<void>((res) => (resolveHome = res));
+  const group = clock.newGroup();
+  void clock.anim(120000, () => {
+    if (!from) from = { cx: cam.cx, cy: cam.cy, zoom: cam.zoom, rot: cam.rot };
+    t += clock.lastRealDt;
+    const k = easeMs <= 0 ? 1 : E.outCubic(Math.min(1, t / easeMs));
+    cam.cx = lerp(from.cx, r.cx, k);
+    cam.cy = lerp(from.cy, r.cy, k);
+    cam.zoom = lerp(from.zoom, 1, k);
+    cam.rot = lerp(from.rot, 0, k);
+    cam.offX = cam.offY = 0;
+    if (k >= 1) resolveHome();
+  }, E.linear, { scaled: false, group });
+  let untrack = () => {};
+  const release = () => {
+    untrack();
+    clock.cancelGroup(group);
+    resolveHome();
+  };
+  untrack = fx.track(release);
+  return { home, release };
+}
+
+/**
+ * Where the tilt pivot lands on screen. A focus near the top edge of the
+ * board has little board above it (the far side recedes into the dark), so
+ * it sits higher and the near ranks fill the frame; a focus near the bottom
+ * edge sits lower for the same reason.
+ */
+function tiltTarget(fx: Fx, focus: Pt, x = 0.5): Pt {
+  return { x: fx.W * x, y: fx.H * (0.38 + 0.22 * boardFrac(fx, focus)) };
+}
+
+/** How far down the board (0 = top edge, 1 = bottom edge) a screen point at rest is. */
+function boardFrac(fx: Fx, focus: Pt): number {
+  const L = fx.stage.layout;
+  return Math.max(0, Math.min(1, (focus.y - L.boardY) / Math.max(1, L.boardSize)));
+}
+
+/**
+ * Card position for a tilted board. A focus on the far ranks leaves the dark
+ * above the board empty, so the card goes up there; a focus on the near ranks
+ * leaves the space below the near edge free. (Placing it by screen half put
+ * the card on the busy squares right under a back-rank king.)
+ */
+function tiltCardPos(fx: Fx, focus: Pt, rz: number): { x: number; y: number; align: 'left' | 'right' | 'center' } {
+  const far = boardFrac(fx, focus) < 0.5;
+  // rz > 0 turns the board clockwise: its left side rises and its right side
+  // drops, so the free corner is top right (far ranks) or bottom left (near ranks).
+  const side = far === rz > 0 ? 'right' : 'left';
+  return shotCardPos(fx, side, far ? 0.17 : 0.84);
+}
+
+// ---------------------------------------------------------------------
 // Cutaways
 // ---------------------------------------------------------------------
 
@@ -182,25 +348,31 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const S = Math.min(W, H);
+  const port = isPortrait(fx);
   const fromLeft = chance(0.6);
+  // Landscape crops the giant at the frame edge; a phone keeps its head and shoulders in frame.
+  const heroH = port ? heroFit(fx, H * 1.3, 1.05) : H * 1.3;
+  const heroX = port ? W * (fromLeft ? 0.54 : 0.46) : fromLeft ? W * 0.6 : W * 0.4;
+  const heroY = port ? H * 0.44 : H * 0.6;
   root.addChild(fullRect(fx, 0x050505));
   const haze = new Sprite(radialTexture(256, 0, 1.5));
   haze.anchor.set(0.5);
   haze.tint = 0x9aa0a8;
   haze.alpha = 0.14;
-  haze.width = haze.height = H * 1.6;
+  haze.width = haze.height = Math.max(W, H) * 1.2;
   haze.position.set(fromLeft ? W * 0.15 : W * 0.85, H * 0.25);
   haze.blendMode = 'add';
   root.addChild(haze);
-  const hero = heroSprite(ctx.tex, H * 1.3);
-  hero.position.set(fromLeft ? W * 0.6 : W * 0.4, H * 0.6);
+  const hero = heroSprite(ctx.tex, heroH);
+  hero.position.set(heroX, heroY);
   hero.rotation = (fromLeft ? -1 : 1) * rand(0.04, 0.12);
   if (!fromLeft) hero.scale.x *= -1;
   const rim = rimLightFilter();
   const u = uniforms(rim);
   const d = fromLeft ? [-0.78, -0.62] : [0.78, -0.62];
   u.uDir = new Float32Array(d);
-  u.uDist = Math.max(6, H * 0.011);
+  u.uDist = Math.max(5, heroH * 0.0085);
   u.uRim = new Float32Array(ctx.accent === undefined ? [1, 1, 1] : [((ctx.accent >> 16) & 255) / 255, ((ctx.accent >> 8) & 255) / 255, (ctx.accent & 255) / 255]);
   u.uRimStrength = 1.9;
   hero.filters = [rim];
@@ -209,13 +381,13 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
   const lamp = new Sprite(radialTexture(256, 0.05, 2.2));
   lamp.anchor.set(0.5);
   lamp.blendMode = 'add';
-  lamp.width = lamp.height = H * 0.9;
-  lamp.position.set(fromLeft ? -H * 0.1 : W + H * 0.1, H * 0.18);
+  lamp.width = lamp.height = S * 1.1;
+  lamp.position.set(fromLeft ? -S * 0.12 : W + S * 0.12, H * 0.18);
   lamp.alpha = 0.35;
   root.addChild(lamp);
   const eyeCol = ctx.eye ?? (ctx.type === 'n' ? 0xff2a2a : undefined);
   // Eyes ignite and their light falls on the dark silhouette.
-  const rig = eyeCol !== undefined ? new EyeRig(root, hero, pieceSetOf(fx), ctx.type, eyeCol, H * 0.026, { radius: 1.25 }) : null;
+  const rig = eyeCol !== undefined ? new EyeRig(root, hero, pieceSetOf(fx), ctx.type, eyeCol, heroH * 0.02, { radius: 1.25 }) : null;
   let eyesLit = false;
   // Drifting smoke.
   const smoke: Sprite[] = [];
@@ -224,7 +396,7 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
     sm.anchor.set(0.5);
     sm.tint = 0x7a7f86;
     sm.alpha = rand(0.05, 0.12);
-    sm.width = sm.height = H * rand(0.5, 1.1);
+    sm.width = sm.height = Math.max(W, H) * rand(0.4, 0.8);
     sm.position.set(rand(0, W), rand(H * 0.2, H));
     (sm as any)._v = rand(-30, 30);
     smoke.push(sm);
@@ -234,12 +406,11 @@ export async function cutRimLight(fx: Fx, ctx: ShotContext): Promise<void> {
   await cut(fx, root, async () => {
     fx.sfx(chance(0.5) ? 'braam' : 'boom', { gain: 0.7 });
     fx.sfx('heartbeat', { gain: 0.6, delay: 250 });
-    const pos = cardPos(fx, fromLeft ? 'left' : 'right', 0.74);
-    const cardP = showCard(fx, ctx, 'noir', pos, 900);
+    const cardP = showCard(fx, ctx, 'noir', shotCardPos(fx, fromLeft ? 'left' : 'right', 0.74, 0.84), 900);
     await clock.anim(dur, (k, raw) => {
       if (root.destroyed) return;
       const snap = raw < 0.12 ? 1.18 - 0.18 * E.outExpo(raw / 0.12) : 1;
-      const s = (H * 1.3) / ctx.tex.height * snap * (1 + raw * 0.07);
+      const s = (heroH / ctx.tex.height) * snap * (1 + raw * 0.07);
       hero.scale.set(fromLeft ? s : -s, s);
       lamp.alpha = 0.3 + Math.sin(raw * 40) * 0.03 + (raw > 0.1 && raw < 0.14 ? 0.2 : 0);
       if (rig) {
@@ -264,6 +435,8 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const S = Math.min(W, H);
+  const port = isPortrait(fx);
   root.addChild(fullRect(fx, 0x03060f));
   const nebula = new Sprite(radialTexture(256, 0, 1.3));
   nebula.anchor.set(0.5);
@@ -288,29 +461,32 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
   // Dim pieces drifting in the dark.
   const ghosts: Sprite[] = [];
   for (const [i, t] of (ctx.extras ?? []).slice(0, 3).entries()) {
-    const gs = heroSprite(t, H * rand(0.22, 0.34));
+    const gs = heroSprite(t, S * rand(0.26, 0.4));
     gs.tint = 0x6f7fb8;
     gs.alpha = 0.22;
-    gs.position.set(i % 2 ? W * 0.82 : W * 0.18, H * (0.25 + i * 0.3));
+    gs.position.set(i % 2 ? W * 0.84 : W * 0.16, H * (port ? 0.14 + i * 0.34 : 0.25 + i * 0.3));
     gs.rotation = rand(-0.5, 0.5);
     gs.filters = [new BlurFilter({ strength: 3 })];
     ghosts.push(gs);
     root.addChild(gs);
   }
-  const hero = heroSprite(ctx.tex, H * 0.52);
+  const heroH = port ? heroFit(fx, H * 0.5, 0.8) : H * 0.52;
+  const heroX = port ? W * 0.5 : W * 0.46;
+  const heroY = port ? H * 0.42 : H * 0.48;
+  const hero = heroSprite(ctx.tex, heroH);
   hero.tint = 0xdde6ff;
-  hero.position.set(W * 0.46, H * 0.48);
+  hero.position.set(heroX, heroY);
   const glow = new GlowFilter({ distance: 10, outerStrength: 1.2, innerStrength: 0, color: 0x7fa8ff, quality: 0.15 });
   hero.filters = [glow];
   root.addChild(hero);
   // The eyes ignite in the piece's own eye sockets and light up its face.
-  const rig = new EyeRig(root, hero, pieceSetOf(fx), ctx.type, ctx.eye ?? 0xcfe0ff, H * 0.022, { radius: 1.1 });
+  const rig = new EyeRig(root, hero, pieceSetOf(fx), ctx.type, ctx.eye ?? 0xcfe0ff, heroH * 0.042, { radius: 1.1 });
   const dur = 1900;
   await cut(fx, root, async () => {
     fx.sfx('riser', { gain: 0.45 });
     const cardP = (async () => {
       await clock.wait(500);
-      await showCard(fx, ctx, 'neon', cardPos(fx, 'right', 0.8), 800, { color: C.bone, accent: 0x7fa8ff });
+      await showCard(fx, ctx, 'neon', shotCardPos(fx, 'right', 0.8, 0.82), 800, { color: C.bone, accent: 0x7fa8ff });
     })();
     let ignited = false;
     await clock.anim(dur, (k, raw) => {
@@ -324,9 +500,9 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
         g.rotation += 0.002 * (i % 2 ? 1 : -1);
         g.y += Math.sin(t * 1.5 + i) * 0.15;
       });
-      const s = (H * 0.52) / ctx.tex.height * (1 + raw * 0.08);
+      const s = heroH / ctx.tex.height * (1 + raw * 0.08);
       hero.scale.set(s);
-      hero.y = H * 0.48 + Math.sin(t * 2.2) * H * 0.01;
+      hero.y = heroY + Math.sin(t * 2.2) * heroH * 0.02;
       hero.rotation = Math.sin(t * 1.3) * 0.04;
       if (raw > 0.32 && !ignited) {
         ignited = true;
@@ -344,43 +520,53 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
   done();
 }
 
-/** Manga panel: white page, black speed lines, the piece's sigil slams in. */
+/** Manga panel: white page, black speed lines, the piece's sigil slams in behind it. */
 export async function cutManga(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const port = isPortrait(fx);
   root.addChild(fullRect(fx, 0xf4f2ee));
   const lines = new Graphics();
   root.addChild(lines);
+  const thick = Math.min(W, H) * 0.024;
   const drawLines = () => {
     lines.clear();
     for (let i = 0; i < 46; i++) {
       const y = rand(0, H);
       const len = W * rand(0.25, 0.95);
       const x = rand(-W * 0.3, W * 0.6);
-      const th = rand(1.5, H * 0.022);
+      const th = rand(1.5, thick);
       lines.rect(x, y, len, th).fill({ color: 0x0a0908, alpha: rand(0.55, 1) });
     }
   };
   drawLines();
-  const echo = heroSprite(ctx.tex, H * 0.5);
-  echo.tint = 0x0a0908;
-  echo.alpha = 0.55;
-  echo.position.set(W / 2, H * 0.1);
-  echo.filters = [new BlurFilter({ strength: 6 })];
-  root.addChild(echo);
-  const sigil = makeSigil(ctx.type, H * 0.42, 'black');
-  sigil.position.set(W / 2, H * 0.36);
+  // Portrait: stacked, card below. Landscape: the hero right of center, the card on the left half.
+  const heroH = port ? heroFit(fx, H * 0.4, 0.74) : H * 0.46;
+  const hx = port ? W * 0.5 : W * 0.64;
+  const hy = port ? H * 0.47 : H * 0.6;
+  const sigil = makeSigil(ctx.type, heroH * 1.12, 'black');
+  const sx = hx;
+  const sy = hy - heroH * 0.42;
+  sigil.position.set(sx, sy);
   sigil.scale.set(0);
   root.addChild(sigil);
-  const hero = heroSprite(ctx.tex, H * 0.42);
+  // Afterimage: a blurred copy trails in from the upper left and melts into the hero on the slam.
+  const echo = heroSprite(ctx.tex, heroH);
+  echo.tint = 0x0a0908;
+  echo.alpha = 0.5;
+  echo.filters = [new BlurFilter({ strength: 6 })];
+  root.addChild(echo);
+  const hero = heroSprite(ctx.tex, heroH);
   hero.tint = 0x0a0908;
-  hero.position.set(W / 2, H * 0.74);
+  hero.position.set(hx, hy);
+  // A paper-white keyline cuts the black piece out of the black sigil behind it.
+  hero.filters = [new OutlineFilter({ thickness: Math.max(3, Math.round(heroH * 0.018)), color: 0xf4f2ee, quality: 0.25 })];
   root.addChild(hero);
   const dur = 1500;
   await cut(fx, root, async () => {
     fx.sfx('whoosh', { gain: 0.7 });
-    void jitter(root, H * 0.02, 260);
+    void jitter(root, Math.min(W, H) * 0.025, 260);
     let acc = 0;
     const off = fx.stage.onTick(() => {
       acc += clock.lastScaledDt;
@@ -389,20 +575,25 @@ export async function cutManga(fx: Fx, ctx: ShotContext): Promise<void> {
         if (!lines.destroyed) drawLines();
       }
     });
-    fx.track(off);
+    const untrackOff = fx.track(off);
     await clock.wait(140);
     fx.sfx('impact', { gain: 0.9 });
     fx.sfx('punch', { gain: 0.5 });
     fx.shake(0.5);
-    const cardP = showCard(fx, ctx, 'manga', cardPos(fx, 'center', 0.92), 700, { color: 0x0a0908, accent: C.red });
+    const pos = port ? shotCardPos(fx, 'center', 0.84, 0.85) : shotCardPos(fx, 'left', 0.5);
+    const cardP = showCard(fx, ctx, 'manga', pos, 700, { color: 0x0a0908, accent: C.red });
     await clock.anim(dur, (k, raw) => {
       if (root.destroyed) return;
       const s = raw < 0.1 ? E.outBack(raw / 0.1) : 1 + (raw - 0.1) * 0.06;
       sigil.scale.set(s);
       sigil.rotation = (1 - Math.min(1, raw / 0.1)) * -0.4;
-      hero.y = H * 0.74 - Math.sin(Math.min(1, raw / 0.08) * Math.PI) * H * 0.02;
+      hero.y = hy - Math.sin(Math.min(1, raw / 0.08) * Math.PI) * heroH * 0.05;
+      const e = Math.min(1, raw / 0.16);
+      echo.position.set(hx - heroH * 0.45 * (1 - E.outCubic(e)), hy - heroH * 0.12 * (1 - E.outCubic(e)));
+      echo.alpha = 0.5 * (1 - e);
     }, E.linear);
     off();
+    untrackOff();
     await cardP;
   }, 'flash');
   done();
@@ -413,6 +604,7 @@ export async function cutSigil(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const port = isPortrait(fx);
   const hue = pick([0xff5fd2, 0xb07bff, 0x5fd8ff, 0xffb347]);
   root.addChild(fullRect(fx, 0x0d0414));
   const streaks: Sprite[] = [];
@@ -433,13 +625,17 @@ export async function cutSigil(fx: Fx, ctx: ShotContext): Promise<void> {
   const shards = new Graphics();
   root.addChild(shards);
   const shardData = Array.from({ length: 26 }, () => ({ x: rand(0, W), y: rand(-H, H), v: rand(60, 220), s: rand(3, 9), r: rand(0, 3) }));
-  const sigil = makeSigil(ctx.type, H * 0.62, 'white');
-  sigil.position.set(W * 0.48, H * 0.42);
+  const sigilSize = port ? Math.min(H * 0.46, W * 0.86) : H * 0.62;
+  const sigil = makeSigil(ctx.type, sigilSize, 'white');
+  sigil.position.set(port ? W * 0.5 : W * 0.48, port ? H * 0.3 : H * 0.42);
   sigil.filters = [new GlowFilter({ distance: 10, outerStrength: 2.4, color: hue, quality: 0.15 })];
   sigil.alpha = 0;
   root.addChild(sigil);
-  const hero = heroSprite(ctx.tex, H * 0.38);
-  hero.position.set(W * 0.74, H * 0.76);
+  const heroH = port ? heroFit(fx, H * 0.32, 0.6) : H * 0.38;
+  const hx = port ? W * 0.5 : W * 0.74;
+  const hy = port ? H * 0.6 : H * 0.76;
+  const hero = heroSprite(ctx.tex, heroH);
+  hero.position.set(hx, hy);
   hero.filters = [new GlowFilter({ distance: 10, outerStrength: 2.6, color: hue, quality: 0.15 })];
   root.addChild(hero);
   const dur = 1700;
@@ -448,7 +644,7 @@ export async function cutSigil(fx: Fx, ctx: ShotContext): Promise<void> {
     fx.sfx('bass-drop', { gain: 0.7, delay: 120 });
     const cardP = (async () => {
       await clock.wait(380);
-      await showCard(fx, ctx, 'slam', cardPos(fx, 'left', 0.82), 650, { accent: hue });
+      await showCard(fx, ctx, 'slam', shotCardPos(fx, 'left', 0.82, 0.86), 650, { accent: hue });
     })();
     await clock.anim(dur, (k, raw) => {
       if (root.destroyed) return;
@@ -469,7 +665,7 @@ export async function cutSigil(fx: Fx, ctx: ShotContext): Promise<void> {
       sigil.alpha = inK;
       sigil.scale.set(1.25 - 0.25 * E.outExpo(inK) + raw * 0.05);
       sigil.rotation = (1 - E.outExpo(inK)) * 0.3;
-      hero.y = H * 0.76 + Math.sin(raw * 12) * H * 0.006;
+      hero.y = hy + Math.sin(raw * 12) * heroH * 0.016;
     }, E.linear);
     await cardP;
   }, 'glitch');
@@ -480,9 +676,32 @@ export async function cutSigil(fx: Fx, ctx: ShotContext): Promise<void> {
 // Board shots (3D tilt)
 // ---------------------------------------------------------------------
 
+/** World point the board shot is about (focus square, else the move's target). */
 function focusOf(fx: Fx, ctx: ShotContext): Pt {
   const sq = ctx.focusSq ?? ctx.to ?? ctx.from;
-  return sq ? fx.center(sq) : { x: fx.W / 2, y: fx.H / 2 };
+  return sq ? fx.center(sq) : fx.stage.screenToWorld(fx.W / 2, fx.H / 2);
+}
+
+/**
+ * Lay a fallen piece's contact shadow flat on the board. The shadow is a
+ * child of the piece, so it rotated with the toppling king and stood up as
+ * a thin dark streak beside it, growing as it faded in ("a line just
+ * grows"). Counter-rotating it keeps a soft ellipse on the board under the
+ * piece, stretched along the piece as it comes to rest on its side.
+ */
+function layShadow(view: PieceView, k: number): void {
+  const sh = view.shadow;
+  if (sh.destroyed) return;
+  const b = view.baseSize;
+  const th = -view.rotation;
+  const w = b * lerp(0.86, 1.18, k);
+  const h = b * lerp(0.36, 0.3, k);
+  // Board-space offset from the piece's origin: under its base, then under the body lying on its side.
+  const dy = b * lerp(0.36, 0.3, k);
+  sh.rotation = th;
+  sh.position.set(-dy * Math.sin(th), dy * Math.cos(th));
+  sh.scale.set(w / sh.texture.width, h / sh.texture.height);
+  sh.alpha = 0.55 * Math.min(1, k * 1.4);
 }
 
 /** Red-lit board leaning back, the king falls. */
@@ -490,46 +709,56 @@ export async function shotRedDoom(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
-  const focus = ctx.kingView ? { x: ctx.kingView.x, y: ctx.kingView.y } : focusOf(fx, ctx);
-  const band = new Sprite(laserTexture());
-  band.anchor.set(0.5);
-  band.blendMode = 'add';
-  band.tint = 0xff2414;
-  band.width = W * 2.6;
-  band.height = H * 0.42;
-  band.rotation = -0.17;
-  band.position.set(W * 0.5, H * 0.62);
-  band.alpha = 0;
-  root.addChild(band);
-  fx.sfx('braam', { gain: 0.8 });
-  fx.sfx('heartbeat', { gain: 0.8, delay: 300 });
-  void fx.letterbox(true, 300);
-  void fx.vignetteTo(0.9, 400, 0x000000);
-  void fx.grade('duoRed', 3000, 1, 160, 500);
-  const tilt = fx.tiltIn({ rx: 0.9, rz: chance(0.5) ? -0.42 : 0.4, zoom: 2.1, focus, at: { x: W * 0.6, y: H * 0.56 } }, 900, E.inOutCubic);
-  void clock.anim(2600, (k, raw) => {
-    if (!band.destroyed) band.alpha = Math.min(1, raw * 4) * (0.55 + Math.sin(raw * 18) * 0.06);
-  }, E.linear);
-  await tilt;
-  const kv = ctx.kingView;
-  if (kv && !kv.destroyed && Math.abs(kv.rotation) < 0.2) {
-    const dir = chance(0.5) ? 1 : -1;
-    const y0 = kv.y;
-    fx.sfx('slam', { gain: 0.7, delay: 380 });
-    void clock.anim(700, (k) => {
-      if (kv.destroyed) return;
-      kv.rotation = dir * (Math.PI / 2) * 0.92 * k;
-      kv.y = y0 + fx.sq * 0.22 * k;
-      kv.shadow.alpha = 0.6 * k;
-    }, E.outBounce);
+  const port = isPortrait(fx);
+  const kv = ctx.kingView && !ctx.kingView.destroyed ? ctx.kingView : undefined;
+  const cam = holdCameraHome(fx, 140);
+  try {
+    const band = new Sprite(laserTexture());
+    band.anchor.set(0.5);
+    band.blendMode = 'add';
+    band.tint = 0xff2414;
+    band.width = Math.max(W, H) * 2.2;
+    band.height = Math.min(W, H) * 0.5;
+    band.rotation = -0.17;
+    band.alpha = 0;
+    root.addChild(band);
+    fx.sfx('braam', { gain: 0.8 });
+    fx.sfx('heartbeat', { gain: 0.8, delay: 300 });
+    void fx.letterbox(true, 300);
+    void fx.vignetteTo(0.85, 400, 0x000000);
+    void fx.grade('duoRed', 3000, 1, 160, 500);
+    await cam.home;
+    const focus = fx.toScreen(kv ? { x: kv.x, y: kv.y } : focusOf(fx, ctx));
+    const at = tiltTarget(fx, focus, port ? 0.5 : 0.56);
+    band.position.set(W * 0.5, at.y + Math.min(W, H) * 0.06);
+    // Fast in (most of the lean happens in the first beats), the king already framed.
+    const rz = (chance(0.5) ? -1 : 1) * (port ? 0.3 : 0.42);
+    const tilt = fx.tiltIn({ rx: 0.9, rz, zoom: port ? 1.8 : 2.1, focus, at }, 620, E.outCubic);
+    void clock.anim(2600, (k, raw) => {
+      if (!band.destroyed) band.alpha = Math.min(1, raw * 4) * (0.55 + Math.sin(raw * 18) * 0.06);
+    }, E.linear);
+    await tilt;
+    if (kv && !kv.destroyed && Math.abs(kv.rotation) < 0.2) {
+      const dir = chance(0.5) ? 1 : -1;
+      const y0 = kv.y;
+      fx.sfx('slam', { gain: 0.7, delay: 380 });
+      void clock.anim(700, (k) => {
+        if (kv.destroyed) return;
+        kv.rotation = dir * (Math.PI / 2) * 0.92 * k;
+        kv.y = y0 + fx.sq * 0.22 * k;
+        layShadow(kv, Math.max(0, Math.min(1, k)));
+      }, E.outBounce);
+    }
+    await showCard(fx, ctx, 'trailer', tiltCardPos(fx, focus, rz), 1100, { color: C.bone, accent: 0xff4a3a });
+    await clock.wait(300);
+    void clock.anim(300, (k) => {
+      if (!band.destroyed) band.alpha *= 1 - k;
+    });
+    await fx.vignetteTo(0, 300);
+  } finally {
+    cam.release();
+    done();
   }
-  await showCard(fx, ctx, 'trailer', cardPos(fx, 'left', 0.3), 1100, { color: C.bone, accent: 0xff4a3a });
-  await clock.wait(300);
-  void clock.anim(300, (k) => {
-    if (!band.destroyed) band.alpha *= 1 - k;
-  });
-  await fx.vignetteTo(0, 300);
-  done();
 }
 
 /** Foggy, desaturated board tilted away; tension. */
@@ -537,38 +766,48 @@ export async function shotFogNoir(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
-  const fogs: Sprite[] = [];
-  for (let i = 0; i < 9; i++) {
-    const f = new Sprite(radialTexture(128, 0, 1.1));
-    f.anchor.set(0.5);
-    f.tint = 0x9a9a9e;
-    f.alpha = 0;
-    f.width = f.height = H * rand(0.6, 1.3);
-    f.position.set(rand(-W * 0.1, W * 1.1), rand(0, H));
-    (f as any)._v = rand(-40, 40);
-    (f as any)._a = rand(0.06, 0.16);
-    fogs.push(f);
-    root.addChild(f);
-  }
-  fx.sfx('riser', { gain: 0.45 });
-  fx.sfx('heartbeat', { gain: 0.6 });
-  void fx.vignetteTo(0.85, 500);
-  void fx.grade('duoNoir', 2600, 1, 200, 500);
-  void fx.tiltIn({ rx: 0.62, rz: chance(0.5) ? 0.32 : -0.32, zoom: 1.45, focus: focusOf(fx, ctx), at: { x: W * 0.5, y: H * 0.52 } }, 1000, E.inOutSine);
-  const cardP = (async () => {
-    await clock.wait(500);
-    await showCard(fx, ctx, 'noir', cardPos(fx, 'center', 0.82), 900);
-  })();
-  await clock.anim(2300, (k, raw) => {
-    if (root.destroyed) return;
-    for (const f of fogs) {
-      f.x += ((f as any)._v * clock.lastScaledDt) / 1000;
-      f.alpha = (f as any)._a * Math.min(1, raw * 3) * (raw > 0.85 ? (1 - raw) / 0.15 : 1);
+  const port = isPortrait(fx);
+  const cam = holdCameraHome(fx, 140);
+  try {
+    const fogs: Sprite[] = [];
+    for (let i = 0; i < 9; i++) {
+      const f = new Sprite(radialTexture(128, 0, 1.1));
+      f.anchor.set(0.5);
+      f.tint = 0xa8a8b0;
+      f.alpha = 0;
+      f.width = f.height = Math.max(W, H) * rand(0.35, 0.75);
+      f.position.set(rand(-W * 0.1, W * 1.1), rand(0, H));
+      (f as any)._v = rand(-40, 40);
+      (f as any)._a = rand(0.08, 0.2);
+      fogs.push(f);
+      root.addChild(f);
     }
-  }, E.linear);
-  await cardP;
-  await fx.vignetteTo(0, 300);
-  done();
+    fx.sfx('riser', { gain: 0.45 });
+    fx.sfx('heartbeat', { gain: 0.6 });
+    void fx.vignetteTo(0.8, 400);
+    void fx.grade('duoNoir', 2600, 1, 200, 500);
+    await cam.home;
+    const focus = fx.toScreen(focusOf(fx, ctx));
+    const at = tiltTarget(fx, focus);
+    const rz = chance(0.5) ? 0.32 : -0.32;
+    void fx.tiltIn({ rx: 0.62, rz, zoom: port ? 1.6 : 1.45, focus, at }, 700, E.outCubic);
+    const cardP = (async () => {
+      await clock.wait(450);
+      await showCard(fx, ctx, 'noir', tiltCardPos(fx, focus, rz), 900);
+    })();
+    await clock.anim(2200, (k, raw) => {
+      if (root.destroyed) return;
+      for (const f of fogs) {
+        f.x += ((f as any)._v * clock.lastScaledDt) / 1000;
+        f.alpha = (f as any)._a * Math.min(1, raw * 3) * (raw > 0.85 ? (1 - raw) / 0.15 : 1);
+      }
+    }, E.linear);
+    await cardP;
+    await fx.vignetteTo(0, 300);
+  } finally {
+    cam.release();
+    done();
+  }
 }
 
 /** Squares along a sliding path between two squares. */
@@ -608,76 +847,94 @@ export async function shotNeonPath(fx: Fx, ctx: ShotContext): Promise<void> {
   const bars = new Graphics();
   bars.blendMode = 'add';
   root.addChild(bars);
-  void fx.grade('tealkeep', 2600, 1, 160, 500);
-  void fx.vignetteTo(0.75, 400);
-  fx.sfx('whoosh', { gain: 0.6 });
-  const mid = squares.length ? fx.center(squares[Math.floor(squares.length / 2)]) : focusOf(fx, ctx);
-  const tilt = fx.tiltIn({ rx: 0.66, rz: chance(0.5) ? -0.6 : 0.55, zoom: 1.6, focus: mid, at: { x: W * 0.5, y: H * 0.55 } }, 700, E.outCubic);
-  const lit: string[] = [];
-  const drawSquares = (pulse: number) => {
-    g.clear();
-    const s = fx.sq;
-    lit.forEach((sq, i) => {
-      const p = fx.center(sq);
-      const a = (i === lit.length - 1 ? 0.95 : 0.7) * pulse;
-      for (let k = 3; k >= 1; k--) {
-        const pad = s * 0.09 * k;
-        g.roundRect(p.x - s / 2 - pad, p.y - s / 2 - pad, s + pad * 2, s + pad * 2, pad).fill({ color: neon, alpha: a * 0.07 });
+  const cam = holdCameraHome(fx, 140);
+  try {
+    void fx.grade('tealkeep', 2600, 1, 160, 500);
+    void fx.vignetteTo(0.75, 400);
+    fx.sfx('whoosh', { gain: 0.6 });
+    const lit: string[] = [];
+    const drawSquares = (pulse: number) => {
+      g.clear();
+      const s = fx.sq;
+      lit.forEach((sq, i) => {
+        const p = fx.center(sq);
+        const a = (i === lit.length - 1 ? 0.95 : 0.7) * pulse;
+        for (let k = 3; k >= 1; k--) {
+          const pad = s * 0.09 * k;
+          g.roundRect(p.x - s / 2 - pad, p.y - s / 2 - pad, s + pad * 2, s + pad * 2, pad).fill({ color: neon, alpha: a * 0.07 });
+        }
+        g.rect(p.x - s / 2 + 2, p.y - s / 2 + 2, s - 4, s - 4).fill({ color: neon, alpha: a * 0.7 });
+        g.rect(p.x - s / 2 + 2, p.y - s / 2 + 2, s - 4, s - 4).stroke({ color: 0xffffff, alpha: a * 0.8, width: 2 });
+      });
+    };
+    const barsDraw = (k: number) => {
+      bars.clear();
+      const w = W * 0.5 * k;
+      const th = Math.max(3, Math.min(W, H) * 0.008);
+      const inset = Math.max(fx.letterboxBar(), H * 0.05) + th * 4;
+      for (const y of [inset, H - inset]) {
+        for (let j = 4; j >= 1; j--) bars.rect(W / 2 - w, y - th * j, w * 2, th * (2 * j + 1)).fill({ color: neon, alpha: 0.06 });
+        bars.rect(W / 2 - w, y, w * 2, th).fill(neon);
+        bars.rect(W / 2 - w, y + th * 0.3, w * 2, th * 0.4).fill(0xffffff);
       }
-      g.rect(p.x - s / 2 + 2, p.y - s / 2 + 2, s - 4, s - 4).fill({ color: neon, alpha: a * 0.7 });
-      g.rect(p.x - s / 2 + 2, p.y - s / 2 + 2, s - 4, s - 4).stroke({ color: 0xffffff, alpha: a * 0.8, width: 2 });
-    });
-  };
-  const barsDraw = (k: number) => {
-    bars.clear();
-    const w = W * 0.5 * k;
-    const th = Math.max(3, H * 0.008);
-    for (const y of [H * 0.07, H * 0.93]) {
-      for (let j = 4; j >= 1; j--) bars.rect(W / 2 - w, y - th * j, w * 2, th * (2 * j + 1)).fill({ color: neon, alpha: 0.06 });
-      bars.rect(W / 2 - w, y, w * 2, th).fill(neon);
-      bars.rect(W / 2 - w, y + th * 0.3, w * 2, th * 0.4).fill(0xffffff);
+    };
+    void clock.anim(400, (k) => !bars.destroyed && barsDraw(k), E.outExpo);
+    await cam.home;
+    // Frame the whole path: its middle at the pivot, zoomed only as far as the path still fits.
+    const ends = squares.length ? [fx.toScreen(fx.center(squares[0])), fx.toScreen(fx.center(squares[squares.length - 1]))] : [];
+    const mid = squares.length ? fx.toScreen(fx.center(squares[Math.floor(squares.length / 2)])) : fx.toScreen(focusOf(fx, ctx));
+    const span = ends.length ? Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y) + fx.sq * 1.5 : fx.sq * 2;
+    const zoom = Math.max(1, Math.min(1.6, (Math.min(W, H * 1.2) * 0.78) / span));
+    const at = { x: W * 0.5, y: H * 0.5 };
+    await fx.tiltIn({ rx: 0.66, rz: chance(0.5) ? -0.6 : 0.55, zoom, focus: mid, at }, 560, E.outCubic);
+    for (const sq of squares) {
+      lit.push(sq);
+      drawSquares(1);
+      fx.sfx('tick', { gain: 0.35, rate: 1.2 + lit.length * 0.08 });
+      await clock.wait(60);
     }
-  };
-  void clock.anim(400, (k) => !bars.destroyed && barsDraw(k), E.outExpo);
-  await tilt;
-  for (const sq of squares) {
-    lit.push(sq);
-    drawSquares(1);
-    fx.sfx('tick', { gain: 0.35, rate: 1.2 + lit.length * 0.08 });
-    await clock.wait(70);
+    fx.sfx('zap', { gain: 0.7 });
+    const cardP = showCard(fx, ctx, 'neon', shotCardPos(fx, 'center', 0.82, 0.8), 900, { accent: neon });
+    await clock.anim(1300, (k, raw) => {
+      if (!g.destroyed) drawSquares(0.75 + Math.sin(raw * 30) * 0.25);
+    }, E.linear);
+    await cardP;
+    await clock.anim(250, (k) => {
+      if (!g.destroyed) g.alpha = 1 - k;
+      if (!bars.destroyed) bars.alpha = 1 - k;
+    });
+    await fx.vignetteTo(0, 250);
+  } finally {
+    cam.release();
+    untrackG();
+    if (!g.destroyed) g.destroy();
+    done();
   }
-  fx.sfx('zap', { gain: 0.7 });
-  const cardP = showCard(fx, ctx, 'neon', cardPos(fx, 'center', 0.84), 900, { accent: neon });
-  await clock.anim(1300, (k, raw) => {
-    if (!g.destroyed) drawSquares(0.75 + Math.sin(raw * 30) * 0.25);
-  }, E.linear);
-  await cardP;
-  await clock.anim(250, (k) => {
-    if (!g.destroyed) g.alpha = 1 - k;
-    if (!bars.destroyed) bars.alpha = 1 - k;
-  });
-  untrackG();
-  if (!g.destroyed) g.destroy();
-  await fx.vignetteTo(0, 250);
-  done();
 }
 
-/** Violet aura edit: the hero piece burns pink, everything else purple. */
+/** Violet aura edit: the hero piece burns in a pool of light, everything else sinks into purple. */
 export async function shotAura(fx: Fx, ctx: ShotContext): Promise<void> {
   const v = ctx.view;
   const at = v && !v.destroyed ? { x: v.x, y: v.y } : focusOf(fx, ctx);
   const pink = pick([0xff4fd8, 0xc77dff, 0x7df9ff]);
   fx.sfx('sparkle', { gain: 0.7 });
   fx.sfx('bass-drop', { gain: 0.6 });
-  void fx.grade('duoViolet', 2200, 0.8, 150, 400);
+  // Not at full strength: the duotone maps a white piece and the light
+  // squares to the same pale pink, and the hero vanished into the board.
+  void fx.grade('duoViolet', 1700, 0.62, 150, 350); // ends with the card, not after it
   const stop = v && !v.destroyed ? fx.aura(v, pink, 5, true) : () => {};
-  void fx.focus(at, 1.45, 500, E.outExpo, { rot: rand(-0.06, 0.06) });
+  void fx.spotlightOn(at, 0.7, 2.2, 260);
+  void fx.focus(at, 1.45, 420, E.outExpo, { rot: rand(-0.06, 0.06) });
   void fx.rgbSplit(7, 1400);
   void fx.bloom(0.7, 1600);
   if (ctx.focusSq && ctx.focusSq !== ctx.to) void fx.squareFlash(ctx.focusSq, 0xff3b6b, 1500, 0.7);
   fx.burst(at, 'magic', [pink, 0xffffff], 1.3);
-  await showCard(fx, ctx, 'slam', cardPos(fx, 'center', 0.18), 800, { accent: pink });
-  setTimeout(stop, 900);
+  // The card goes on the far side of the hero (it used to sit on top of a piece on the back rank).
+  await clock.wait(220);
+  const hy = fx.toScreen(at).y;
+  await showCard(fx, ctx, 'slam', cardAway(fx, hy), 800, { accent: pink });
+  void fx.spotlightOff(320);
+  void clock.wait(500).then(stop);
 }
 
 /** High-contrast ink poster with a slow push. */
@@ -686,11 +943,25 @@ export async function shotInk(fx: Fx, ctx: ShotContext): Promise<void> {
   fx.sfx('impact', { gain: 0.8, rate: 0.85 });
   fx.sfx('reverse', { gain: 0.4, delay: 200 });
   void fx.grade('ink', 2300, 1, 60, 400);
-  void fx.vignetteTo(0.8, 300);
+  void fx.vignetteTo(0.7, 300);
   await fx.focus(at, 1.35, 260, E.outExpo, { rot: rand(-0.08, 0.08) });
-  void fx.camTo({ zoom: fx.stage.camera.zoom * 1.08 }, 1900, E.linear);
-  await showCard(fx, ctx, chance(0.5) ? 'noir' : 'slam', cardPos(fx, chance(0.5) ? 'left' : 'right', 0.8), 1000);
-  await fx.vignetteTo(0, 300);
+  // The slow push stops with the card: a fixed-length camTo kept zooming
+  // after the shot, fighting settle() as the board came back.
+  const cam = fx.stage.camera;
+  const z0 = cam.zoom;
+  const push = clock.newGroup();
+  const stopPush = () => clock.cancelGroup(push);
+  const untrackPush = fx.track(stopPush);
+  if (fx.on.camera) void clock.anim(1900, (k) => (cam.zoom = z0 * (1 + 0.08 * k)), E.linear, { group: push });
+  const hy = fx.toScreen(at).y;
+  try {
+    await showCard(fx, ctx, chance(0.5) ? 'noir' : 'slam', cardAway(fx, hy, chance(0.5) ? 'left' : 'right'), 1000);
+  } finally {
+    stopPush();
+    untrackPush();
+  }
+  // Fades out under settle() instead of holding a dead, zoomed beat after the card.
+  void fx.vignetteTo(0, 300);
 }
 
 // ---------------------------------------------------------------------
@@ -707,99 +978,337 @@ function scream(name: string, n: number): string {
   return name.slice(0, at + 1) + vowel.repeat(n) + name.slice(at + 1);
 }
 
-export async function sacrificeMeme(fx: Fx, type: PieceType, at: Pt): Promise<void> {
+/** The board piece of `type` drawn at (or nearest to) world point `at`. */
+function pieceNear(fx: Fx, type: PieceType, at: Pt): PieceView | undefined {
+  let best: PieceView | undefined;
+  let bd = fx.sq * 0.6;
+  for (const v of fx.board.pieces.values()) {
+    if (v.destroyed || v.type !== type) continue;
+    const d = Math.hypot(v.x - at.x, v.y - at.y);
+    if (d < bd) {
+      bd = d;
+      best = v;
+    }
+  }
+  return best;
+}
+
+/**
+ * The rook sacrifice meme. The board freezes and drains to gray with the rook
+ * still in color and lit (it sits above the grade), "he.." is whispered,
+ * "SACRIFICED." is stamped, then the rook jumps into a hero shot over red
+ * rays while "THE ROOOOOK!!!!!" grows into a scream; it ends by flying the
+ * rook back onto its square as the color returns, leaving nothing behind.
+ * Written for the rook (the director only plays it for rook moves); any other
+ * piece still works, with its own name.
+ */
+export async function sacrificeMeme(fx: Fx, type: PieceType, at: Pt, view?: PieceView): Promise<void> {
+  if (!fx.on.captions) return;
   fx.onShot?.(true);
   try {
-    await memeBody(fx, type, at);
+    await memeBody(fx, type, at, view);
   } finally {
     fx.onShot?.(false);
   }
 }
 
-async function memeBody(fx: Fx, type: PieceType, at: Pt): Promise<void> {
-  const L = fx.stage.layout;
-  const S = Math.min(L.w, L.h);
-  const name = SAC_NAMES[type];
-  fx.audio.duck(0.85, 200);
-  void fx.letterbox(true, 250);
-  void fx.vignetteTo(0.9, 300);
-  void fx.grade('duoNoir', 3400, 1, 200, 500);
-  void fx.focus(at, 1.5, 900, E.inOutSine, { rot: rand(-0.05, 0.05) });
-  const layer = new Container();
-  layer.position.set(L.w / 2, L.h / 2);
-  fx.cutLayer.addChild(layer);
-  const untrack = fx.track(() => !layer.destroyed && layer.destroy({ children: true }));
-  const mk = (text: string, font: string, size: number, color: number, extra: Record<string, unknown> = {}) => {
-    const t = new Text({ text, style: { fontFamily: font, fontSize: Math.round(size), fill: color, align: 'center', ...extra } as any });
-    t.anchor.set(0.5);
-    layer.addChild(t);
-    return t;
+async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Promise<void> {
+  const W = fx.W;
+  const H = fx.H;
+  const S = Math.min(W, H);
+  const port = isPortrait(fx);
+  const name = SAC_NAMES[type] ?? 'PIECE';
+  const view = given && !given.destroyed ? given : pieceNear(fx, type, at);
+  const color: Color = view?.color ?? 'w';
+  const tex = fx.board.texHi(color, type);
+  const { root, done } = topRoot(fx);
+  const sprite = view?.sprite;
+  const shown = sprite?.visible ?? true;
+  const restore = () => {
+    if (sprite && !sprite.destroyed) sprite.visible = shown;
   };
+  const untrackRestore = fx.track(restore);
+  const wait = (ms: number) => clock.wait(ms, false);
+  const anim = (ms: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear) => clock.anim(ms, fn, ease, { scaled: false });
+  const anton = 'Anton, Impact, sans-serif';
+  // Planned length, so the gray grade fades out exactly with the outro.
+  const OUTRO_AT = 3550;
+  fx.audio.duck(0.85, 200);
   try {
-    // Beat 1: "he.." whispered, the dots appearing one by one.
-    const he = mk('he', '"Oswald Variable", Oswald, sans-serif', S * 0.07, C.bone, { fontWeight: '300', letterSpacing: S * 0.01 });
+    // --- Layers (screen space, above the grade) ---
+    const dark = fullRect(fx, 0x000000);
+    dark.alpha = 0;
+    const rays = new Graphics();
+    rays.alpha = 0;
+    rays.blendMode = 'add';
+    const burst = new Sprite(radialTexture(256, 0, 1.4));
+    burst.anchor.set(0.5);
+    burst.blendMode = 'add';
+    burst.tint = 0xff2a1a;
+    burst.alpha = 0;
+    const lamp = new Sprite(radialTexture(256, 0, 1.8));
+    lamp.anchor.set(0.5);
+    lamp.blendMode = 'add';
+    lamp.tint = 0xffc46b;
+    lamp.alpha = 0;
+    const hero = new Sprite(tex);
+    hero.anchor.set(0.5);
+    const glow = new GlowFilter({ distance: 12, outerStrength: 0, innerStrength: 0, color: 0xffc46b, quality: 0.2 });
+    hero.filters = [glow];
+    const words = new Container();
+    root.addChild(dark, rays, burst, lamp, hero, words);
+    let pose = screenPose(fx, view, at);
+    applyPose(hero, pose);
+    if (sprite) sprite.visible = false;
+    // Hero follows its square while the camera moves (until the hero shot takes over).
+    // The rook also rises a little off its square (more on a phone, where a
+    // square is small) and is kept clear of the screen edge.
+    let follow = true;
+    let punch = 1;
+    let lift = 1;
+    const LIFT = port ? 1.5 : 1.18;
+    let shakeAmp = 0;
+    const off = fx.stage.onTick(() => {
+      if (hero.destroyed) return;
+      if (follow) {
+        pose = screenPose(fx, undefined, view && !view.destroyed ? { x: view.x, y: view.y } : at);
+        const h = pose.h * punch * lift;
+        const mx = Math.min(W / 2, h * 0.6);
+        const my = Math.min(H / 2, h * 0.6 + fx.letterboxBar());
+        pose = { ...pose, h, x: clamp(pose.x, mx, W - mx), y: clamp(pose.y, my, H - my) };
+        applyPose(hero, pose);
+      }
+      lamp.position.set(hero.x, hero.y);
+      lamp.width = lamp.height = (hero.height || pose.h) * 3.2;
+      if (shakeAmp > 0) {
+        words.position.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp);
+      } else words.position.set(0, 0);
+    });
+    const untrackOff = fx.track(off);
+
+    // --- Beat 0: freeze frame. The board goes gray, the rook stays lit. ---
+    fx.sfx('record-scratch', { gain: 0.8 });
+    void fx.flash(0xffffff, 0.3, 140);
+    void fx.letterbox(true, 240);
+    void fx.grade('duoNoir', OUTRO_AT + 450, 1, 140, 420);
+    void fx.vignetteTo(0.8, 260);
+    void fx.focus(at, 1.3, 380, E.outExpo, { rot: rand(-0.04, 0.04) });
+    // The gray board also sinks into shadow, so the lit rook and the words carry the frame.
+    const DIM = 0.4;
+    void anim(260, (k) => {
+      if (lamp.destroyed) return;
+      lamp.alpha = 0.5 * k;
+      lift = 1 + (LIFT - 1) * k;
+      dark.alpha = DIM * k;
+      glow.outerStrength = 2.2 * k;
+    }, E.outCubic);
+    await wait(260);
+
+    // --- Beat 1: "he.." whispered, the dots typed one by one, on the far side of the rook. ---
+    const textY = (rookY: number) => (rookY > H * 0.56 ? H * (port ? 0.2 : 0.24) : H * (port ? 0.81 : 0.78));
+    const heSize = port ? W * 0.11 : S * 0.095;
+    const heStyle = {
+      fontFamily: '"Oswald Variable", Oswald, sans-serif',
+      fontWeight: '500',
+      fill: 0xffffff,
+      letterSpacing: heSize * 0.08,
+      stroke: { color: 0x000000, width: heSize * 0.08, join: 'round' },
+      dropShadow: { color: 0x000000, alpha: 0.85, blur: heSize * 0.18, distance: 0, angle: 0 },
+    };
+    const he = new Text({ text: 'he..', style: { ...heStyle, fontSize: Math.round(heSize) } as any });
+    const heW = he.width;
+    he.text = 'he';
+    he.anchor.set(0, 0.5);
+    const y1 = textY(pose.y);
+    he.position.set(W / 2 - heW / 2, y1);
     he.alpha = 0;
-    fx.sfx('reverse', { gain: 0.5 });
-    await clock.anim(240, (k) => !he.destroyed && (he.alpha = k), E.outCubic);
+    words.addChild(he);
+    fx.sfx('reverse', { gain: 0.45 });
+    await anim(180, (k) => {
+      if (he.destroyed) return;
+      he.alpha = k;
+      he.y = y1 + (1 - k) * heSize * 0.25;
+    }, E.outCubic);
     for (const dots of ['he.', 'he..']) {
-      await clock.wait(260);
+      await wait(230);
       if (!he.destroyed) he.text = dots;
       fx.sfx('tick', { gain: 0.3, rate: 0.7 });
     }
-    await clock.wait(420);
-    if (!he.destroyed) he.destroy();
-    // Beat 2: "SACRIFICED." stamped.
-    const sac = mk('SACRIFICED.', 'Anton, Impact, sans-serif', Math.min(S * 0.16, (L.w * 0.86) / (11 * 0.56)), C.bone, {
-      stroke: { color: 0x000000, width: S * 0.012, join: 'round' },
-      letterSpacing: S * 0.004,
+    await wait(330);
+    await anim(110, (k) => !he.destroyed && (he.alpha = 1 - k), E.inQuad);
+    he.destroy();
+
+    // --- Beat 2: "SACRIFICED." stamped; the rook takes the hit. ---
+    const sacSize = fitFont('SACRIFICED.', { fontFamily: anton }, W * 0.86, S * 0.16);
+    const sac = new Text({
+      text: 'SACRIFICED.',
+      style: {
+        fontFamily: anton,
+        fontSize: Math.round(sacSize),
+        fill: 0xffffff,
+        letterSpacing: sacSize * 0.02,
+        stroke: { color: 0x000000, width: sacSize * 0.09, join: 'round' },
+        dropShadow: { color: 0x000000, alpha: 0.8, blur: sacSize * 0.08, distance: sacSize * 0.04, angle: Math.PI / 2 },
+      } as any,
     });
-    sac.scale.set(1.8);
+    sac.anchor.set(0.5);
+    const y2 = textY(pose.y);
+    sac.position.set(W / 2, y2);
     sac.alpha = 0;
-    await clock.anim(110, (k) => {
+    words.addChild(sac);
+    await anim(110, (k) => {
       if (sac.destroyed) return;
-      sac.scale.set(1.8 - 0.8 * k);
+      sac.scale.set(1.9 - 0.9 * k);
       sac.alpha = k;
     }, E.inQuad);
     fx.sfx('slam', { gain: 0.9 });
     fx.sfx('impact', { gain: 0.6 });
     fx.shake(0.45);
-    fx.hitStop(80);
-    await clock.wait(650);
-    if (!sac.destroyed) sac.destroy();
-    // Beat 3: "THE ROOOOK!!!!!" grows into a scream.
+    fx.hitStop(70);
+    void fx.flash(0xffffff, 0.25, 120);
+    void fx.bump(0.06, 200);
+    void anim(220, (k) => {
+      punch = 1 + 0.16 * (1 - k);
+    }, E.outCubic);
+    await anim(560, (k) => !sac.destroyed && sac.scale.set(1 + 0.03 * k), E.linear);
+    await anim(90, (k) => {
+      if (sac.destroyed) return;
+      sac.alpha = 1 - k;
+      sac.scale.set(1.03 + 0.12 * k);
+    }, E.inQuad);
+    sac.destroy();
+
+    // --- Beat 3: the scream. Hero shot of the rook over red rays; the name grows. ---
     fx.audio.unduck(120);
     fx.sfx('bass-drop', { gain: 1 });
     fx.sfx('boom', { gain: 0.9 });
+    fx.sfx('crowd', { gain: 0.45, delay: 150 });
+    void fx.flash(0xffffff, 0.55, 160);
     void fx.impactFrames(2);
-    void fx.speedLines(at, 1600, 0xffffff, 0.8);
-    const big = mk(`THE ${name}!`, 'Anton, Impact, sans-serif', S * 0.2, C.red, {
-      stroke: { color: 0x000000, width: S * 0.016, join: 'round' },
-      dropShadow: { color: 0x000000, alpha: 0.8, blur: S * 0.02, distance: 0, angle: 0 },
+    const heroH = port ? Math.min(W * 0.56, H * 0.3) : Math.min(H * 0.44, W * 0.3);
+    const heroPose: Pose = { x: W / 2, y: port ? H * 0.34 : H * 0.38, h: heroH, rot: 0 };
+    void fx.speedLines(fx.stage.screenToWorld(heroPose.x, heroPose.y), 1500, 0xffffff, 0.7);
+    follow = false;
+    const fromPose = { ...pose };
+    burst.position.set(heroPose.x, heroPose.y);
+    burst.width = burst.height = heroH * 3.2;
+    rays.position.set(heroPose.x, heroPose.y);
+    const R = Math.hypot(W, H);
+    for (let i = 0; i < 16; i++) {
+      const a0 = (i / 16) * Math.PI * 2;
+      const a1 = a0 + (Math.PI * 2) / 32;
+      rays.poly([0, 0, Math.cos(a0) * R, Math.sin(a0) * R, Math.cos(a1) * R, Math.sin(a1) * R]).fill({ color: i % 2 ? 0xff3a20 : 0xff7a3a, alpha: 0.55 });
+    }
+    void anim(160, (k) => {
+      if (dark.destroyed) return;
+      dark.alpha = DIM + (0.55 - DIM) * k;
+      rays.alpha = 0.32 * k;
+      burst.alpha = 0.9 * k;
+    }, E.outCubic);
+    await anim(220, (k) => !hero.destroyed && applyPose(hero, lerpPose(fromPose, heroPose, k)), E.outBack);
+    fx.shake(0.5);
+    // Text: "THE" in white, the screaming name in red. One line on landscape, two stacked on a phone.
+    const maxO = port ? 6 : 8;
+    const maxBang = port ? 4 : 5;
+    const finalName = `${scream(name, maxO)}${'!'.repeat(maxBang)}`;
+    const nameSize = port
+      ? fitFont(finalName, { fontFamily: anton }, W * 0.9, S * 0.2)
+      : fitFont(`THE ${finalName}`, { fontFamily: anton }, W * 0.9, S * 0.2);
+    const bigStyle = (size: number, fill: number) => ({
+      fontFamily: anton,
+      fontSize: Math.round(size),
+      fill,
+      stroke: { color: 0x000000, width: size * 0.1, join: 'round' },
+      dropShadow: { color: 0x000000, alpha: 0.75, blur: size * 0.05, distance: size * 0.06, angle: Math.PI / 2 },
     });
-    const maxW = L.w * 0.94;
-    const steps = 6;
-    await clock.anim(900, (k, raw) => {
+    const theSize = port ? nameSize * 0.72 : nameSize;
+    const the = new Text({ text: 'THE', style: bigStyle(theSize, 0xffffff) as any });
+    const big = new Text({ text: '', style: bigStyle(nameSize, 0xff2d1f) as any });
+    const block = new Container();
+    block.addChild(the, big);
+    words.addChild(block);
+    const heroBottom = heroPose.y + heroH * 0.5;
+    const blockY = port ? heroBottom + (H - heroBottom) * 0.36 : heroBottom + (H - fx.letterboxBar() - heroBottom) * 0.5;
+    block.position.set(W / 2, blockY);
+    const layoutWords = () => {
+      if (port) {
+        the.anchor.set(0.5, 1);
+        big.anchor.set(0.5, 0);
+        the.position.set(0, -nameSize * 0.02);
+        big.position.set(0, -nameSize * 0.06);
+      } else {
+        the.anchor.set(0, 0.5);
+        big.anchor.set(0, 0.5);
+        const gap = nameSize * 0.22;
+        const total = the.width + gap + big.width;
+        the.position.set(-total / 2, 0);
+        big.position.set(-total / 2 + the.width + gap, 0);
+      }
+    };
+    let last = '';
+    let pop = 0;
+    await anim(950, (k, raw) => {
       if (big.destroyed) return;
-      const n = 1 + Math.floor(raw * steps);
-      const bangs = 1 + Math.floor(raw * 4.99);
-      big.text = `THE ${scream(name, n)}${'!'.repeat(bangs)}`;
-      const fit = Math.min(1, maxW / Math.max(1, big.width / big.scale.x));
-      const s = fit * (1 + Math.sin(raw * Math.PI) * 0.06);
-      big.scale.set(s);
-      big.x = (Math.random() - 0.5) * S * 0.012 * raw;
-      big.y = (Math.random() - 0.5) * S * 0.012 * raw;
-      fx.shake(0.04 + raw * 0.05);
+      const n = 1 + Math.floor(raw * (maxO - 0.01));
+      const bangs = 1 + Math.floor(raw * (maxBang - 0.01));
+      const text = `${scream(name, n)}${'!'.repeat(bangs)}`;
+      if (text !== last) {
+        last = text;
+        big.text = text;
+        layoutWords();
+        pop = 1;
+        fx.shake(0.06 + raw * 0.06);
+      }
+      pop = Math.max(0, pop - 0.18);
+      block.scale.set(1 + pop * 0.06);
+      shakeAmp = S * (0.004 + raw * 0.012);
+      rays.rotation += 0.004;
+      hero.scale.set((heroH / tex.height) * (1 + raw * 0.05));
+      hero.rotation = Math.sin(raw * 22) * 0.02 * raw;
     }, E.linear);
+    // Final hit on the last "!".
+    fx.sfx('impact', { gain: 0.8 });
+    fx.shake(0.55);
     void fx.rgbSplit(16, 500);
     fx.burst(at, 'sparks', [0xff3b2f, 0xffc04d, 0xffffff], 1.5);
-    await clock.wait(700);
-    await clock.anim(220, (k) => !layer.destroyed && (layer.alpha = 1 - k), E.inQuad);
+    await anim(380, (k, raw) => {
+      if (block.destroyed) return;
+      block.scale.set(1.12 - 0.12 * E.outCubic(Math.min(1, raw * 3)) + 0.03 * raw);
+      shakeAmp = S * 0.016 * (1 - raw * 0.6);
+      rays.rotation += 0.004;
+    }, E.linear);
+
+    // --- Beat 4: out. The words punch out, the rook flies home, the color comes back. ---
+    shakeAmp = 0;
+    fx.audio.unduck(300);
+    void fx.vignetteTo(0, 380);
+    void fx.letterbox(false, 380);
+    void fx.camReset(420);
+    void anim(220, (k) => {
+      if (block.destroyed) return;
+      block.alpha = 1 - k;
+      block.scale.set(1.03 + 0.25 * k);
+    }, E.inQuad);
+    const heroFrom: Pose = { x: hero.x, y: hero.y, h: heroH * 1.05, rot: hero.rotation };
+    await anim(420, (k) => {
+      if (hero.destroyed) return;
+      // Re-read the square every frame: the camera is easing home underneath.
+      const home = screenPose(fx, undefined, view && !view.destroyed ? { x: view.x, y: view.y } : at);
+      applyPose(hero, lerpPose(heroFrom, home, k));
+      glow.outerStrength = 2.2 * (1 - k);
+      lamp.alpha = 0.5 * (1 - k);
+      dark.alpha = 0.55 * (1 - k);
+      rays.alpha = 0.32 * (1 - k);
+      burst.alpha = 0.9 * (1 - k);
+    }, E.inOutCubic);
+    off();
+    untrackOff();
   } finally {
-    untrack();
-    if (!layer.destroyed) layer.destroy({ children: true });
+    untrackRestore();
+    restore();
+    done();
     fx.audio.unduck(300);
   }
-  await fx.vignetteTo(0, 250);
 }
 
 // ---------------------------------------------------------------------
@@ -810,6 +1319,7 @@ export async function cutEclipse(fx: Fx, ctx: ShotContext): Promise<void> {
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const port = isPortrait(fx);
   const red = ctx.color === 'b' ? 0xff2a1a : chance(0.5) ? 0xff2a1a : 0xfff1d6;
   root.addChild(fullRect(fx, 0x070103));
   const sky = new Sprite(radialTexture(256, 0, 1.2));
@@ -819,9 +1329,9 @@ export async function cutEclipse(fx: Fx, ctx: ShotContext): Promise<void> {
   sky.height = H * 1.6;
   sky.position.set(W * 0.5, H * 0.42);
   root.addChild(sky);
-  const moonX = W * (chance(0.5) ? 0.42 : 0.58);
-  const moonY = H * 0.42;
-  const R = H * 0.38;
+  const moonX = port ? W * 0.5 : W * (chance(0.5) ? 0.42 : 0.58);
+  const moonY = port ? H * 0.36 : H * 0.42;
+  const R = port ? Math.min(H * 0.38, W * 0.44) : H * 0.38;
   const halo = new Sprite(radialTexture(256, 0.32, 2.4));
   halo.anchor.set(0.5);
   halo.blendMode = 'add';
@@ -834,15 +1344,18 @@ export async function cutEclipse(fx: Fx, ctx: ShotContext): Promise<void> {
   for (let i = 0; i < 9; i++) moon.circle(rand(-R * 0.6, R * 0.6), rand(-R * 0.6, R * 0.6), R * rand(0.05, 0.16)).fill({ color: 0x000000, alpha: 0.08 });
   moon.position.set(moonX, moonY);
   root.addChild(halo, moon);
-  const hero = heroSprite(ctx.tex, H * 0.78);
-  hero.position.set(W * 0.5, H * 0.62);
+  const heroH = port ? heroFit(fx, H * 0.6, 0.86) : H * 0.78;
+  const hx = W * 0.5;
+  const hy = port ? H * 0.58 : H * 0.62;
+  const hero = heroSprite(ctx.tex, heroH);
+  hero.position.set(hx, hy);
   const rim = rimLightFilter();
   const u = uniforms(rim);
-  const dx = moonX - W * 0.5;
-  const dy = moonY - H * 0.62;
+  const dx = moonX - hx;
+  const dy = moonY - hy;
   const dl = Math.hypot(dx, dy) || 1;
   u.uDir = new Float32Array([dx / dl * 0.5, dy / dl]);
-  u.uDist = Math.max(5, H * 0.008);
+  u.uDist = Math.max(5, heroH * 0.01);
   u.uBase = new Float32Array([0.02, 0.0, 0.0]);
   u.uRim = new Float32Array(red === 0xfff1d6 ? [1, 0.95, 0.85] : [1, 0.69, 0.6]);
   u.uRimStrength = 2.2;
@@ -857,7 +1370,7 @@ export async function cutEclipse(fx: Fx, ctx: ShotContext): Promise<void> {
     fx.sfx('braam', { gain: 0.6, delay: 100 });
     const cardP = (async () => {
       await clock.wait(450);
-      await showCard(fx, ctx, 'trailer', cardPos(fx, 'center', 0.9), 900, { accent: red === 0xfff1d6 ? C.gold : 0xff5a46 });
+      await showCard(fx, ctx, 'trailer', shotCardPos(fx, 'center', 0.87, 0.88), 900, { accent: red === 0xfff1d6 ? C.gold : 0xff5a46 });
     })();
     await clock.anim(2000, (k, raw) => {
       if (root.destroyed) return;
@@ -889,95 +1402,142 @@ export interface IntroInfo {
   stats?: string;
 }
 
+/**
+ * The piece lifts off its square into a character card: name on a slanted
+ * band in its side's color, epithet and stats typed underneath, then it flies
+ * back onto its square. The card sits above the gray grade, so the band keeps
+ * its color while the board behind drains.
+ */
 export async function introCard(fx: Fx, view: PieceView, info: IntroInfo, sideColor: number): Promise<void> {
   if (view.destroyed || !fx.on.captions) return;
   fx.onShot?.(true);
-  const { root, done } = cutRoot(fx);
+  const { root, done } = topRoot(fx);
   const W = fx.W;
   const H = fx.H;
+  const S = Math.min(W, H);
+  const port = isPortrait(fx);
+  const sprite = view.sprite;
+  const shown = sprite.visible;
+  const restore = () => {
+    if (!sprite.destroyed) sprite.visible = shown;
+  };
+  const untrackRestore = fx.track(restore);
+  const anim = (ms: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear) => clock.anim(ms, fn, ease, { scaled: false });
   try {
+    const stats = info.stats ?? '';
+    void fx.grade('mono', 1500 + stats.length * 22 + 700, 0.85, 120, 320);
     const dim = fullRect(fx, 0x0b0b16);
     dim.alpha = 0;
     root.addChild(dim);
-    void fx.grade('mono', 1900, 0.85, 120, 300);
-    const start = fx.toScreen({ x: view.x, y: view.y });
-    const tex = view.sprite.texture;
-    const targetH = H * 0.5;
-    const shadow = heroSprite(tex, fx.sq);
+    const tex = fx.board.texHi(view.color, view.type);
+    const start = screenPose(fx, view, { x: view.x, y: view.y });
+    const targetH = port ? heroFit(fx, H * 0.34, 0.62) : Math.min(H * 0.5, W * 0.32);
+    const target: Pose = port ? { x: W * 0.5, y: H * 0.3, h: targetH, rot: 0 } : { x: W * 0.24, y: H * 0.56, h: targetH, rot: 0 };
+    const shadow = new Sprite(tex);
+    shadow.anchor.set(0.5);
     shadow.tint = 0x000000;
-    shadow.alpha = 0.6;
-    const hero = heroSprite(tex, fx.sq);
-    const { OutlineFilter } = await import('pixi-filters');
-    hero.filters = [new OutlineFilter({ thickness: Math.max(3, H * 0.006), color: 0xffffff, quality: 0.2 })];
+    shadow.alpha = 0.55;
+    const hero = new Sprite(tex);
+    hero.anchor.set(0.5);
+    hero.filters = [new OutlineFilter({ thickness: Math.max(3, targetH * 0.012), color: 0xffffff, quality: 0.2 })];
     root.addChild(shadow, hero);
+    applyPose(hero, start);
+    applyPose(shadow, start);
+    sprite.visible = false;
+    // Text block: right of the hero on landscape, under it on a phone.
+    const nameX = port ? W * 0.08 : W * 0.42;
+    const maxW = port ? W * 0.84 : W * 0.52;
+    const anton = 'Anton, Impact, sans-serif';
+    const nameSize = fitFont(info.name, { fontFamily: anton }, maxW, S * 0.17);
+    const nameY = port ? H * 0.62 : H * 0.47;
+    const bh = nameSize * 1.25;
     const band = new Graphics();
-    const bandY = H * 0.5;
-    band.poly([W * 0.36, bandY - H * 0.12, W * 1.1, bandY - H * 0.16, W * 1.1, bandY + H * 0.06, W * 0.33, bandY + H * 0.1]).fill(sideColor);
-    band.alpha = 0.92;
+    if (port) band.poly([-20, nameY - bh * 0.62, W + 20, nameY - bh * 0.8, W + 20, nameY + bh * 0.46, -20, nameY + bh * 0.6]).fill(sideColor);
+    else band.poly([nameX - nameSize * 0.55, nameY - bh * 0.62, W + 20, nameY - bh * 0.8, W + 20, nameY + bh * 0.46, nameX - nameSize * 0.8, nameY + bh * 0.6]).fill(sideColor);
+    band.alpha = 0.94;
     band.x = W;
     root.addChild(band);
-    const nameSize = Math.min(H * 0.17, (W * 0.55) / Math.max(1, info.name.length * 0.52));
     const ghosts: Text[] = [];
     for (let i = 3; i >= 0; i--) {
-      const t = new Text({ text: info.name, style: { fontFamily: 'Anton, Impact, sans-serif', fontSize: nameSize, fill: i === 0 ? 0xffffff : sideColor, stroke: { color: 0x000000, width: nameSize * 0.06, join: 'round' } } as any });
+      const t = new Text({ text: info.name, style: { fontFamily: anton, fontSize: Math.round(nameSize), fill: i === 0 ? 0xffffff : sideColor, stroke: { color: 0x000000, width: nameSize * 0.06, join: 'round' } } as any });
       t.anchor.set(0, 0.5);
       t.alpha = i === 0 ? 1 : 0.3;
       t.position.set(W * 1.5, -H);
       ghosts.push(t);
       root.addChild(t);
     }
-    const epi = info.epithet
-      ? new Text({ text: info.epithet, style: { fontFamily: 'Cinzel, serif', fontWeight: '900', fontSize: H * 0.04, fill: 0xffffff, letterSpacing: H * 0.008 } as any })
-      : null;
-    if (epi) {
+    const epiTop = nameY + bh * 0.6 + S * 0.02;
+    let epi: Text | null = null;
+    let epiSize = 0;
+    if (info.epithet) {
+      const epiStyle = { fontFamily: 'Cinzel, serif', fontWeight: '900' };
+      epiSize = fitFont(info.epithet, epiStyle, maxW * 0.86, S * 0.05);
+      epi = new Text({ text: info.epithet, style: { ...epiStyle, fontSize: Math.round(epiSize), fill: 0xffffff, letterSpacing: epiSize * 0.12, dropShadow: { color: 0x000000, alpha: 0.8, blur: epiSize * 0.2, distance: 0, angle: 0 } } as any });
       epi.anchor.set(0, 0);
       epi.alpha = 0;
+      epi.position.set(nameX, epiTop);
       root.addChild(epi);
     }
-    const stats = new Text({ text: '', style: { fontFamily: '"JetBrains Mono", monospace', fontWeight: '700', fontSize: Math.max(13, H * 0.022), fill: 0xe8e8e8, letterSpacing: H * 0.002 } as any });
-    stats.anchor.set(0, 0);
-    root.addChild(stats);
+    const monoStyle = { fontFamily: '"JetBrains Mono", monospace', fontWeight: '700' };
+    const statsSize = stats ? Math.max(11, fitFont(stats, monoStyle, maxW, S * 0.028)) : 12;
+    const statsText = new Text({ text: '', style: { ...monoStyle, fontSize: Math.round(statsSize), fill: 0xe8e8e8, letterSpacing: statsSize * 0.04 } as any });
+    statsText.anchor.set(0, 0);
+    statsText.position.set(nameX, epi ? epiTop + epiSize * 1.6 : epiTop);
+    root.addChild(statsText);
     fx.sfx('record-scratch', { gain: 0.7 });
     fx.audio.duck(0.9, 120);
-    const nameX = W * 0.42;
-    await clock.anim(320, (k) => {
+    await anim(320, (k) => {
       if (root.destroyed) return;
-      dim.alpha = 0.72 * k;
-      const x = start.x + (W * 0.24 - start.x) * k;
-      const y = start.y + (H * 0.56 - start.y) * k;
-      const s = (fx.sq + (targetH - fx.sq) * k) / tex.height;
-      hero.position.set(x, y);
-      hero.scale.set(s);
-      shadow.position.set(x + H * 0.014 * k, y + H * 0.014 * k);
-      shadow.scale.set(s);
-    }, E.outBack, { scaled: false });
+      dim.alpha = 0.72 * Math.min(1, k);
+      const p = lerpPose(start, target, k);
+      applyPose(hero, p);
+      applyPose(shadow, { ...p, x: p.x + targetH * 0.03 * k, y: p.y + targetH * 0.03 * k });
+    }, E.outBack);
     fx.sfx('impact', { gain: 0.9 });
     fx.shake(0.35);
-    void clock.anim(240, (k) => !band.destroyed && (band.x = W * (1 - k)), E.outExpo, { scaled: false });
-    await clock.anim(260, (k) => {
+    void anim(240, (k) => !band.destroyed && (band.x = W * (1 - k)), E.outExpo);
+    await anim(260, (k) => {
       ghosts.forEach((g, i) => {
         if (g.destroyed) return;
         const lag = Math.max(0, k - (3 - i) * 0.08);
-        g.position.set(nameX + W * 0.4 * (1 - E.outExpo(Math.min(1, lag / 0.76))) + (3 - i) * nameSize * 0.05, bandY - H * 0.03);
+        g.position.set(nameX + W * 0.4 * (1 - E.outExpo(Math.min(1, lag / 0.76))) + (3 - i) * nameSize * 0.05, nameY);
       });
-    }, E.linear, { scaled: false });
+    }, E.linear);
     if (epi) {
-      epi.position.set(nameX, bandY + nameSize * 0.42);
-      void clock.anim(260, (k) => !epi.destroyed && (epi.alpha = k), E.outCubic, { scaled: false });
+      const e = epi;
+      void anim(260, (k) => {
+        if (e.destroyed) return;
+        e.alpha = k;
+        e.x = nameX + (1 - k) * S * 0.04;
+      }, E.outCubic);
     }
-    if (info.stats) {
-      stats.position.set(nameX, bandY + nameSize * 0.42 + (epi ? H * 0.06 : 0));
-      for (let i = 1; i <= info.stats.length; i++) {
-        if (stats.destroyed) break;
-        stats.text = info.stats.slice(0, i);
-        if (i % 2) fx.sfx('tick', { gain: 0.15, rate: 1.8 });
-        await clock.wait(22, false);
-      }
+    for (let i = 1; i <= stats.length; i++) {
+      if (statsText.destroyed) break;
+      statsText.text = stats.slice(0, i);
+      if (i % 2) fx.sfx('tick', { gain: 0.15, rate: 1.8 });
+      await clock.wait(22, false);
     }
     await clock.wait(700, false);
     fx.audio.unduck(200);
-    await clock.anim(220, (k) => !root.destroyed && (root.alpha = 1 - k), E.inQuad, { scaled: false });
+    // Out: the text slides off, the piece flies back onto its square.
+    const texts = [...ghosts, epi, statsText].filter((t): t is Text => !!t);
+    await anim(340, (k) => {
+      if (root.destroyed) return;
+      const home = screenPose(fx, undefined, { x: view.x, y: view.y });
+      const p = lerpPose(target, home, k);
+      applyPose(hero, p);
+      applyPose(shadow, { ...p, x: p.x + targetH * 0.03 * (1 - k), y: p.y + targetH * 0.03 * (1 - k) });
+      shadow.alpha = 0.55 * (1 - k);
+      dim.alpha = 0.72 * (1 - k);
+      band.x = W * 0.6 * k;
+      band.alpha = 0.94 * (1 - k);
+      for (const t of texts) {
+        if (!t.destroyed) t.alpha = Math.min(t.alpha, 1 - Math.min(1, k * 1.6));
+      }
+    }, E.inOutCubic);
   } finally {
+    untrackRestore();
+    restore();
     done();
     fx.onShot?.(false);
   }
@@ -992,7 +1552,12 @@ export async function ribbons(fx: Fx, word: string, dur = 1800, color = 0xffe600
   const { root, done } = cutRoot(fx);
   const W = fx.W;
   const H = fx.H;
-  const bandH = H * 0.09;
+  // Sized by the short side: on a phone the screen height made a tape a fifth of the width tall.
+  const bandH = Math.min(W, H) * 0.085;
+  // Across the board (on a phone the board is not at the screen's middle).
+  const L = fx.stage.layout;
+  const bc = fx.toScreen({ x: L.boardX + L.boardSize / 2, y: L.boardY + L.boardSize / 2 });
+  const cy = Math.max(H * 0.3, Math.min(H * 0.7, bc.y));
   const mkRibbon = (angle: number, y: number, dir: number) => {
     const c = new Container();
     const len = Math.hypot(W, H) * 1.6;
@@ -1002,7 +1567,8 @@ export async function ribbons(fx: Fx, word: string, dur = 1800, color = 0xffe600
       g.poly([x, -bandH / 2, x + bandH * 0.3, -bandH / 2, x + bandH * 0.15, -bandH / 2 + bandH * 0.12, x - bandH * 0.15, -bandH / 2 + bandH * 0.12]).fill(ink);
       g.poly([x, bandH / 2, x + bandH * 0.3, bandH / 2, x + bandH * 0.15, bandH / 2 - bandH * 0.12, x - bandH * 0.15, bandH / 2 - bandH * 0.12]).fill(ink);
     }
-    const text = new Text({ text: Array(14).fill(word).join('  ·  '), style: { fontFamily: 'Anton, Impact, sans-serif', fontSize: bandH * 0.55, fill: ink, letterSpacing: bandH * 0.04 } as any });
+    const reps = Math.max(8, Math.ceil(len / (bandH * 0.55 * (word.length * 0.5 + 2))) + 2);
+    const text = new Text({ text: Array(reps).fill(word).join('  ·  '), style: { fontFamily: 'Anton, Impact, sans-serif', fontSize: bandH * 0.55, fill: ink, letterSpacing: bandH * 0.04 } as any });
     text.anchor.set(0.5);
     c.addChild(g, text);
     c.rotation = angle;
@@ -1012,8 +1578,8 @@ export async function ribbons(fx: Fx, word: string, dur = 1800, color = 0xffe600
     root.addChild(c);
     return c;
   };
-  const a = mkRibbon(-0.21, H * 0.45, 1);
-  const b = mkRibbon(0.19, H * 0.55, -1);
+  const a = mkRibbon(-0.21, cy - bandH * 0.6, 1);
+  const b = mkRibbon(0.19, cy + bandH * 0.6, -1);
   fx.sfx('slam', { gain: 0.8 });
   fx.sfx('impact', { gain: 0.6, delay: 90 });
   await clock.anim(dur, (k, raw) => {
@@ -1044,6 +1610,11 @@ export async function reticle(fx: Fx, at: Pt, label: string, dur = 1300, color =
     if (!txt.destroyed) txt.destroy();
   });
   const s = fx.sq;
+  // The label goes to the left of the target when it would leave the screen on the right.
+  txt.text = label;
+  const leftSide = fx.toScreen({ x: at.x + s + txt.width, y: at.y }).x > fx.W - 6;
+  txt.text = '';
+  if (leftSide) txt.anchor.set(1, 0.5);
   fx.sfx('tick', { gain: 0.5, rate: 2.2 });
   fx.sfx('tick', { gain: 0.5, rate: 2.4, delay: 110 });
   fx.sfx('tick', { gain: 0.6, rate: 2.7, delay: 200 });
@@ -1071,7 +1642,7 @@ export async function reticle(fx: Fx, at: Pt, label: string, dur = 1300, color =
     if (!txt.destroyed) {
       const n = Math.floor(Math.min(1, raw / 0.6) * label.length);
       txt.text = label.slice(0, n) + (n < label.length && Math.random() < 0.5 ? '█' : '');
-      txt.position.set(at.x + s * 1.0, at.y - s * 0.95);
+      txt.position.set(at.x + (leftSide ? -s : s) * 1.0, at.y - s * 0.95);
       txt.alpha = raw > 0.85 ? (1 - raw) / 0.15 : 1;
     }
     g.alpha = raw > 0.85 ? (1 - raw) / 0.15 : 1;

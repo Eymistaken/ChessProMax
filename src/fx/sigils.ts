@@ -38,18 +38,20 @@ function arrowPath(g: Graphics, pts: [number, number][], w: number, head: number
     bx - Math.cos(ang) * head + Math.cos(ang - Math.PI / 2) * head * 0.72,
     by - Math.sin(ang) * head + Math.sin(ang - Math.PI / 2) * head * 0.72,
   ];
-  const line = (width: number, color: number) => {
+  const line = (width: number, color: number, cap: 'butt' | 'square') => {
     g.moveTo(shaft[0][0], shaft[0][1]);
     for (let i = 1; i < shaft.length; i++) g.lineTo(shaft[i][0], shaft[i][1]);
-    g.stroke({ width, color, cap: 'butt', join: 'miter' });
+    g.stroke({ width, color, cap, join: 'miter' });
   };
   if (pass === 'outline') {
     if (!pen.outline) return;
-    line(w + w * 0.5, pen.stroke);
+    // Square cap: the outline also closes the tail end of the shaft (a butt cap
+    // left the pawn's tail open, the fill ending flush with its outline).
+    line(w + w * 0.5, pen.stroke, 'square');
     g.poly(headPts).stroke({ width: w * 0.5, color: pen.stroke, join: 'miter' });
     return;
   }
-  line(w, pen.fill);
+  line(w, pen.fill, 'butt');
   g.poly(headPts).fill(pen.fill);
 }
 
@@ -82,13 +84,15 @@ export function makeSigil(type: PieceType, size: number, style: SigilStyle = 'wh
     switch (type) {
       case 'q':
       case 'k': {
-        // Queen: the eight-direction "chaos star". King: the same, short.
-        const len = type === 'q' ? R : R * 0.62;
+        // Queen: the eight-direction "chaos star". King: the same, one step
+        // long. The king's heads are smaller so the eight of them stay apart
+        // (at the queen's head size they merged into a snowflake blob).
+        const len = type === 'q' ? R : R * 0.74;
         for (let i = 0; i < 8; i++) {
           const a = -Math.PI / 2 + (i * Math.PI) / 4;
-          arrowPathP(g, [dir(a, R * 0.12), dir(a, len)], type === 'q' ? w : w * 0.9, type === 'q' ? head : head * 0.8, pen);
+          arrowPathP(g, [dir(a, R * 0.12), dir(a, len)], type === 'q' ? w : w * 0.85, type === 'q' ? head : head * 0.6, pen);
         }
-        hubP(g, R * (type === 'q' ? 0.13 : 0.16), pen, type === 'q' ? 'circle' : 'square');
+        hubP(g, R * (type === 'q' ? 0.13 : 0.2), pen, type === 'q' ? 'circle' : 'square');
         break;
       }
       case 'r': {
@@ -96,7 +100,8 @@ export function makeSigil(type: PieceType, size: number, style: SigilStyle = 'wh
           const a = -Math.PI / 2 + (i * Math.PI) / 2;
           arrowPathP(g, [dir(a, R * 0.16), dir(a, R)], w * 1.15, head, pen);
         }
-        hubP(g, R * 0.16, pen, 'square');
+        // A clear square boss (just wider than the arms it left notches where they met).
+        hubP(g, R * 0.22, pen, 'square');
         break;
       }
       case 'b': {

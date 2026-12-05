@@ -6,6 +6,8 @@
  * (dev preview) only localStorage is used.
  */
 
+import { isPhone } from './platform.ts';
+
 type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 let invokeFn: InvokeFn | null = null;
@@ -130,6 +132,17 @@ export async function setFullscreen(on: boolean): Promise<void> {
   } catch {
     /* ignore */
   }
+  lockPhonePortrait();
+}
+
+/**
+ * Website on a phone: keep portrait while full screen (browsers only allow
+ * an orientation lock in full screen). Best effort, silently ignored elsewhere.
+ */
+export function lockPhonePortrait(): void {
+  if (!isPhone || typeof document === 'undefined' || !document.fullscreenElement) return;
+  const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+  o?.lock?.('portrait').catch(() => {});
 }
 
 /** Toggle fullscreen (Tauri window or DOM fullscreen). Resolves with the new state. */
@@ -148,5 +161,6 @@ export async function toggleFullscreen(): Promise<boolean> {
   } catch {
     /* ignore */
   }
+  lockPhonePortrait();
   return !!document.fullscreenElement;
 }

@@ -86,6 +86,96 @@ fn set_fullscreen(_window: WebviewWindow, _on: bool) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Downloaded Stockfish builds (engine script + WASM), kept in <data>/engines.
+// The page downloads and verifies the files; these commands only store them.
+// Bytes travel as raw IPC bodies (no JSON arrays), which matters for 100 MB.
+// ---------------------------------------------------------------------------
+
+fn valid_engine_file(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 96
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
+fn engines_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = data_dir(app)?.join("engines");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn engine_file_from_headers(request: &tauri::ipc::Request<'_>) -> Result<String, String> {
+    let name = request
+        .headers()
+        .get("x-engine-file")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    if valid_engine_file(&name) {
+        Ok(name)
+    } else {
+        Err("invalid engine file name".into())
+    }
+}
+
+/// Stores one engine file (raw body, name in the `x-engine-file` header), atomically.
+#[tauri::command]
+fn engine_store(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let name = engine_file_from_headers(&request)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let dir = engines_dir(&app)?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, dir.join(&name)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Reads one engine file back as raw bytes.
+#[tauri::command]
+fn engine_read(app: AppHandle, name: String) -> Result<tauri::ipc::Response, String> {
+    if !valid_engine_file(&name) {
+        return Err("invalid engine file name".into());
+    }
+    let bytes = fs::read(engines_dir(&app)?.join(&name)).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Names and sizes of the stored engine files.
+#[tauri::command]
+fn engine_list(app: AppHandle) -> Result<Vec<(String, u64)>, String> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(engines_dir(&app)?).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !valid_engine_file(&name) || name.ends_with(".tmp") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                out.push((name, meta.len()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn engine_delete(app: AppHandle, name: String) -> Result<(), String> {
+    if !valid_engine_file(&name) {
+        return Err("invalid engine file name".into());
+    }
+    match fs::remove_file(engines_dir(&app)?.join(&name)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Development aid: write a PNG snapshot of the canvas to the data dir.
 #[tauri::command]
 fn debug_snapshot(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, String> {
@@ -140,7 +230,11 @@ pub fn run() {
             toggle_fullscreen,
             set_fullscreen,
             debug_snapshot,
-            quit_app
+            quit_app,
+            engine_store,
+            engine_read,
+            engine_list,
+            engine_delete
         ])
         .setup(|app| {
             #[cfg(target_os = "linux")]

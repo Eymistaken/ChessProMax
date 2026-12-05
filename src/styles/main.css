@@ -3368,6 +3368,226 @@ body.facing-b .toast.on {
   color: var(--teal);
 }
 
+/* Continue from the analysis: clickable lines, the side line being tried. */
+.analysis.an-clickable .an-line:not(.empty) {
+  cursor: pointer;
+}
+
+.analysis.an-clickable .an-line:not(.empty):hover .an-pv {
+  color: var(--bone);
+}
+
+.an-var {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--gold);
+  background: rgba(245, 184, 61, 0.06);
+}
+
+.an-var-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--gold);
+}
+
+.an-back {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--bone);
+}
+
+.an-back:hover {
+  border-color: var(--bone-2);
+}
+
+.an-var-moves {
+  min-width: 0;
+  font-family: var(--f-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--bone-2);
+}
+
+.an-var-moves i {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.an-var-mv {
+  padding: 0 3px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+.an-var-mv.on {
+  background: var(--gold);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.an-var-mv.ahead {
+  opacity: 0.55;
+}
+
+.an-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* Phones: the side line is one scrolling row with the way back beside it. */
+.hud.kind-stack .panel .an-var {
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 6px;
+}
+
+.hud.kind-stack .panel .an-var-head {
+  order: 2;
+}
+
+.hud.kind-stack .panel .an-var-head .an-note-k,
+.hud.kind-stack .panel .an-hint {
+  display: none;
+}
+
+.hud.kind-stack .panel .an-var-moves {
+  flex: 1;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hud.an-on.kind-stack.rail:not(.an-split) .panel .an-var {
+  padding: 0 4px;
+}
+
+/* Settings > Engine: the models and the per-role pickers. */
+.eng-list {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 14px;
+}
+
+.eng-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+}
+
+.eng-row.used {
+  border-color: var(--line-2);
+  background: rgba(236, 228, 212, 0.035);
+}
+
+.eng-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.eng-name b {
+  font-family: var(--f-label);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--bone);
+}
+
+.eng-name em {
+  font-style: normal;
+  font-family: var(--f-label);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+.eng-name small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.eng-name .eng-err {
+  color: var(--red);
+}
+
+.eng-dl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.eng-bar {
+  width: 86px;
+  height: 4px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+
+.eng-bar i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.12s linear;
+}
+
+.eng-pct {
+  min-width: 4ch;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  color: var(--bone-2);
+}
+
+.eng-tag {
+  font-family: var(--f-label);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.eng-tag.ok {
+  color: var(--teal);
+}
+
+.btn.small {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.seg-btn.eng-missing {
+  color: var(--muted);
+}
+
+.seg-btn.eng-busy {
+  animation: breathe 1.4s infinite;
+}
+
+.eng-src {
+  margin-top: 6px;
+}
+
 /* --- Stack (portrait): the lines fill the dock, one row each ------------ */
 
 .hud.kind-stack .panel .analysis {

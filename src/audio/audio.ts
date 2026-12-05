@@ -113,11 +113,44 @@ export class AudioEngine {
       this.applyVolumes();
       this.preload(['move', 'capture', 'check', 'castle', 'select', 'ui-click', 'impact', 'whoosh', 'swoosh', 'boom']);
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx.state === 'suspended' && !this.inBackground) void this.ctx.resume();
   }
 
   get ready(): boolean {
     return !!this.ctx;
+  }
+
+  private inBackground = false;
+  private bgPaused: HTMLAudioElement[] = [];
+
+  /** True while the app is hidden (another app, home screen, screen off, minimized). */
+  get background(): boolean {
+    return this.inBackground;
+  }
+
+  /**
+   * The app left the screen (or came back). Everything goes silent: the
+   * context is suspended and the music elements are paused (on Android the
+   * WebView would keep playing them). Coming back resumes the same track.
+   */
+  setBackground(on: boolean): void {
+    if (on === this.inBackground) return;
+    this.inBackground = on;
+    if (on) {
+      this.bgPaused = this.music.pauseAll();
+      if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
+      return;
+    }
+    if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
+    for (const el of this.bgPaused) el.play().catch(() => {});
+    this.bgPaused = [];
+  }
+
+  /** A music element started while hidden: hold it until the app comes back. */
+  holdForForeground(el: HTMLAudioElement): void {
+    if (!this.inBackground) return;
+    el.pause();
+    if (!this.bgPaused.includes(el)) this.bgPaused.push(el);
   }
 
   get musicInput(): AudioNode | null {
@@ -664,6 +697,7 @@ export class MusicPlayer {
     inc.el.currentTime = 0;
     const p = inc.el.play();
     if (p) p.catch((err) => console.warn('[music] play failed', err));
+    this.engine.holdForForeground(inc.el);
     const t = ctx.currentTime;
     const f = fadeMs / 1000;
     if (inc.gain) {
@@ -729,6 +763,7 @@ export class MusicPlayer {
     deck.el.playbackRate = 1;
     const p = deck.el.play();
     if (p) p.catch(() => {});
+    this.engine.holdForForeground(deck.el);
     if (deck.gain && this.engine.ctx) {
       const t = this.engine.ctx.currentTime;
       deck.gain.gain.cancelScheduledValues(t);
@@ -754,6 +789,18 @@ export class MusicPlayer {
     }
     this.current = null;
     this.mood = null;
+  }
+
+  /** Pauses every playing deck; returns the elements that were playing. */
+  pauseAll(): HTMLAudioElement[] {
+    const out: HTMLAudioElement[] = [];
+    for (const d of this.decks) {
+      if (!d.el.paused) {
+        d.el.pause();
+        out.push(d.el);
+      }
+    }
+    return out;
   }
 
   setEnabled(on: boolean): void {

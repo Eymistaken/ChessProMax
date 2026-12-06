@@ -6,6 +6,7 @@ import { TIME_CONTROLS, makeTimeControl, type TimeControl, type SavedGame, type 
 import { h, icon } from './dom.ts';
 import { renderChampionPicker, type ChampionPick } from './champions.ts';
 import { CHAMPIONSHIP_POSITIONS, loadProgress } from '../core/championship.ts';
+import { mountUpdateCard } from './updateCard.ts';
 
 export interface MenuHandlers {
   resume(): void;
@@ -63,6 +64,8 @@ export class Menu {
       ),
       this.composer,
     );
+    // After the composer, so CSS can hide the card while the composer is open.
+    mountUpdateCard(this.el);
     parent.appendChild(this.el);
   }
 

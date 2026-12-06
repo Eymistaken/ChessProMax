@@ -31,6 +31,7 @@ import { h, icon } from './ui/dom.ts';
 import { ATTRACT_GAMES } from './core/famous.ts';
 import { deviceTier, isPhone, isTouch, platform } from './core/platform.ts';
 import { onAndroidBack } from './core/android.ts';
+import { updater } from './core/updater.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
 
@@ -127,6 +128,10 @@ export class App {
 
   async boot(): Promise<void> {
     const s = await settings.load();
+    // Apps look for a newer release in the background (the website is always
+    // current). Started before the renderer, so a build whose graphics fail to
+    // start can still fetch the version that fixes them.
+    updater.start();
     await audio.init();
     if (!audio.manifest.pieces.some((p) => p.id === s.pieceSet) && audio.manifest.pieces.length) {
       settings.update({ pieceSet: audio.manifest.defaultPieces ?? audio.manifest.pieces[0].id });

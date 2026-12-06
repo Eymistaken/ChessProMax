@@ -4,7 +4,7 @@ src-tauri/target
 *.AppImage
 .vite
 src-tauri/target-debian12
-release
+/release
 .claude/
 src-tauri/gen/
 *.log

@@ -4,6 +4,7 @@ import { audio } from '../audio/audio.ts';
 import { BOARD_THEMES } from '../render/board.ts';
 import { h, icon } from './dom.ts';
 import { toggleFullscreen } from '../core/storage.ts';
+import { platform } from '../core/platform.ts';
 import {
   ENGINE_MODELS,
   canDownloadEngines,
@@ -344,6 +345,9 @@ export function openSettings(onClose?: () => void): void {
         segmented<Settings['quality']>(t('sQuality'), [['auto', t('sAuto')], ['low', t('sLow')], ['medium', t('sMedium')], ['high', t('sHigh')]], () => s().quality, (v) => settings.update({ quality: v })),
         h('button', { class: 'btn ghost wide', 'data-action': 'fullscreen', onclick: () => void toggleFullscreen().then((on) => settings.update({ fullscreen: on })) }, icon('full', 18), t('fullscreen')),
       ),
+      ...(platform === 'desktop'
+        ? [section(t('sUpdates'), toggle(t('sAutoUpdate'), () => s().autoUpdate, (v) => settings.update({ autoUpdate: v }), t('sAutoUpdateDesc')))]
+        : []),
     );
   };
   render();

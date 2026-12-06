@@ -29,6 +29,7 @@ chmod +x ChessProMax-*-x86_64.AppImage
 
 - AppImage Debian 12 (glibc 2.36) üzerinde derlenir: **Pardus 23 / 25**, Debian 12+, Ubuntu 22.04+ ve daha yeni dağıtımlarda çalışır. Sistemde FUSE yoksa `--appimage-extract-and-run` ile aç.
 - Android sürümü hep aynı anahtarla imzalanır, yeni sürümler eskisinin üzerine güncelleme olarak kurulur.
+- **Güncellemeler kendiliğinden gelir (1.7.0'dan itibaren).** Linux ve Windows uygulaması yeni sürümü arka planda indirip kurar; oyun bir sonraki açılışta güncel sürümle başlar (Ayarlar → Güncellemeler'den kapatılabilir). Android uygulaması ana menüde yeni sürümü haber verir, **Güncelle**'ye bir dokunuş APK'yı indirip kurar. Masaüstü dosyaları imzalanır; imzası tutmayan bir indirme kurulmaz.
 - Maçın ortasında çıkarsan, uygulamayı açtığında maç kaldığı yerden devam eder (saat sen dokunana kadar durur). Kayıtlar Linux'ta `~/.local/share/app.chesspromax.game/`, Windows'ta `%APPDATA%\app.chesspromax.game\`, web sürümünde tarayıcının yerel depolamasında tutulur.
 
 ## Neler var
@@ -81,6 +82,8 @@ npm test             # analiz katmanı testleri (gerçek Stockfish ile)
 npm run dist         # Debian 12 konteynerinde AppImage -> release/
 ```
 
+Sürüm yayınlamak için `v<sürüm>` etiketi gönderilir; GitHub Actions bütün platformları derler ve sürümü yayınlar. Masaüstü dosyaları güncelleme anahtarıyla imzalanır (`TAURI_SIGNING_PRIVATE_KEY` ve `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sırları; açık anahtar `src-tauri/tauri.conf.json` içinde) ve sürüme kurulu uygulamaların okuduğu `latest.json` eklenir. Bu anahtar kaybolursa kurulu masaüstü uygulamaları yeni sürümleri kabul etmez, bu yüzden yedeği saklanmalıdır.
+
 ## Mimari
 
 | Katman | Dosyalar |
@@ -121,4 +124,4 @@ Against the computer you can premove: queue your next move while it thinks and i
 
 Full chess rules, timed and untimed modes, resume after quitting, game review with accuracy and an automatic highlight reel, adjustable effect intensity and frequency, a photosensitive mode, and a Turkish or English interface.
 
-Play it in the browser at https://chesspromaxx.netlify.app, or download a build from [Releases](../../releases): a Linux AppImage (built on Debian 12, so it runs on Pardus 23/25, Debian 12+ and Ubuntu 22.04+), a portable Windows exe or a Windows installer, and a signed Android APK. Phones and tablets get their own layouts. Licensed under GPL-3.0-or-later; asset credits are in [public/assets/CREDITS.md](public/assets/CREDITS.md).
+Play it in the browser at https://chesspromaxx.netlify.app, or download a build from [Releases](../../releases): a Linux AppImage (built on Debian 12, so it runs on Pardus 23/25, Debian 12+ and Ubuntu 22.04+), a portable Windows exe or a Windows installer, and a signed Android APK. From 1.7.0 on, the apps update themselves: the Linux and Windows apps download and install new releases in the background (signed, and checked before they are installed), and the Android app announces a new release on the title screen and installs it with one tap. Phones and tablets get their own layouts. Licensed under GPL-3.0-or-later; asset credits are in [public/assets/CREDITS.md](public/assets/CREDITS.md).

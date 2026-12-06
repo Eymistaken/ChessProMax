@@ -1,3 +1,5 @@
+mod update;
+
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -240,7 +242,11 @@ pub fn run() {
         }
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(update::plugin());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .invoke_handler(tauri::generate_handler![
             save_state,
             load_state,
@@ -253,7 +259,12 @@ pub fn run() {
             engine_store_finish,
             engine_read,
             engine_list,
-            engine_delete
+            engine_delete,
+            update::update_check,
+            update::update_download,
+            update::update_restart,
+            update::update_android_install,
+            update::update_android_status
         ])
         .setup(|app| {
             #[cfg(target_os = "linux")]
@@ -263,6 +274,11 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running ChessProMax");
+        .build(tauri::generate_context!())
+        .expect("error while building ChessProMax")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                update::on_exit(app);
+            }
+        });
 }

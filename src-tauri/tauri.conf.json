@@ -29,6 +29,16 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ2Rjg2Q0Y2MThDOTc2MTEKUldRUmRza1k5bXo0Um12RkdJZzA4b1FPTE13bkJlZFlBM0kwc3BnL1JuV1d6eFJuY2NKRWtRaWgK",
+      "endpoints": ["https://github.com/Eymistaken/ChessProMax/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["appimage", "nsis"],

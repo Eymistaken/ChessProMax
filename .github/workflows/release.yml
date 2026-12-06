@@ -6,8 +6,10 @@
 #    The desktop files are signed with the updater key (TAURI_SIGNING_PRIVATE_KEY
 #    and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets) and latest.json lists them:
 #    installed games find their updates through it (src-tauri/src/update.rs).
+#    Once the release is out, site.yml publishes the web version: it pushes
+#    the built game to the `site` branch, which Netlify deploys.
 #  - workflow_dispatch        -> build everything and keep the files as run
-#    artifacts only (no release), useful to test the pipeline.
+#    artifacts only (no release, no website), useful to test the pipeline.
 name: release
 
 on:
@@ -199,29 +201,6 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  web:
-    name: Website (Netlify)
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    env:
-      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - run: npm ci
-      - run: npm run build
-      # Deploys to https://chesspromaxx.netlify.app when a Netlify personal
-      # access token is stored as the NETLIFY_AUTH_TOKEN secret.
-      - name: Deploy
-        if: env.NETLIFY_AUTH_TOKEN != ''
-        run: npx -y netlify-cli@17 deploy --prod --dir dist --site "$NETLIFY_SITE_ID" --auth "$NETLIFY_AUTH_TOKEN" --message "${{ github.ref_name }}"
-      - name: No token
-        if: env.NETLIFY_AUTH_TOKEN == ''
-        run: echo "NETLIFY_AUTH_TOKEN is not set; skipping the website deploy."
-
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -262,3 +241,10 @@ jobs:
           else
             gh release create "$TAG" dist-release/* --title "ChessProMax ${TAG#v}" --latest "${ARGS[@]}"
           fi
+
+  site:
+    name: Website
+    needs: release
+    uses: ./.github/workflows/site.yml
+    with:
+      tag: ${{ github.ref_name }}

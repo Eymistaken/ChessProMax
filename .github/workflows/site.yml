@@ -1,0 +1,78 @@
+# Publishes the web version to https://chesspromaxx.netlify.app.
+#
+# Builds the game for the browser from a release tag and force-pushes it,
+# together with the files in site/ (netlify.toml with the header rules), as a
+# single commit to the `site` branch. Netlify is linked to this repository
+# with `site` as its production branch and builds nothing, so every push to
+# that branch goes live as it is. The branch only ever holds the current
+# release; Netlify keeps the earlier deploys for rollbacks.
+#
+#  - called by release.yml once the GitHub release is published
+#  - workflow_dispatch with a tag (for example v1.7.0) -> publish that
+#    release's web version again
+name: site
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to publish
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v1.7.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish the site branch
+    runs-on: ubuntu-latest
+    # Two releases close together publish one after the other, never at once.
+    concurrency:
+      group: site
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # The workflow's own ref provides site/; the game is built from the tag.
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+          sparse-checkout: site
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: game
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - name: Build
+        working-directory: game
+        run: |
+          npm ci
+          npm run build
+      - name: Push the site branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          cp -r game/dist/. out/
+          cp -r repo/site/. out/
+          test -f out/index.html
+          cd out
+          git init -q -b site
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Website for $TAG"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site
+          echo "Published the web version of $TAG to the site branch ($(git rev-parse --short HEAD))."

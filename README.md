@@ -82,7 +82,7 @@ npm test             # analiz katmanı testleri (gerçek Stockfish ile)
 npm run dist         # Debian 12 konteynerinde AppImage -> release/
 ```
 
-Sürüm yayınlamak için `v<sürüm>` etiketi gönderilir; GitHub Actions bütün platformları derler ve sürümü yayınlar. Masaüstü dosyaları güncelleme anahtarıyla imzalanır (`TAURI_SIGNING_PRIVATE_KEY` ve `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sırları; açık anahtar `src-tauri/tauri.conf.json` içinde) ve sürüme kurulu uygulamaların okuduğu `latest.json` eklenir. Bu anahtar kaybolursa kurulu masaüstü uygulamaları yeni sürümleri kabul etmez, bu yüzden yedeği saklanmalıdır.
+Sürüm yayınlamak için `v<sürüm>` etiketi gönderilir; GitHub Actions bütün platformları derler ve sürümü yayınlar. Ardından web sürümünü derleyip `site/` klasöründeki `netlify.toml` ile birlikte `site` dalına gönderir; Netlify bu repoya bağlıdır ve o dalı olduğu gibi yayınlar (`.github/workflows/site.yml`; aynı iş Actions sekmesinden bir etiketle elle de çalıştırılabilir). Masaüstü dosyaları güncelleme anahtarıyla imzalanır (`TAURI_SIGNING_PRIVATE_KEY` ve `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sırları; açık anahtar `src-tauri/tauri.conf.json` içinde) ve sürüme kurulu uygulamaların okuduğu `latest.json` eklenir. Bu anahtar kaybolursa kurulu masaüstü uygulamaları yeni sürümleri kabul etmez, bu yüzden yedeği saklanmalıdır.
 
 ## Mimari
 

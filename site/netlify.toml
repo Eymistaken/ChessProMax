@@ -1,10 +1,11 @@
-# Web version: https://chesspromaxx.netlify.app
+# ChessProMax web version: https://chesspromaxx.netlify.app
+#
+# This folder is copied to the root of the `site` branch, next to the built
+# game, by .github/workflows/site.yml whenever a release is published.
+# Netlify is linked to this repository with `site` as its production branch
+# and deploys that branch as it is: nothing is built on Netlify.
 [build]
-  command = "npm run build"
-  publish = "dist"
-
-[build.environment]
-  NODE_VERSION = "22"
+  publish = "."
 
 # Game assets (sounds, music, piece sets, engine) change rarely.
 [[headers]]

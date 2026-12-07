@@ -5,11 +5,15 @@
  * furrows and the ridges beside them read in relief.
  *
  * Pieces sliding over the board plow the snow aside (it piles up along both
- * sides of the path), pieces that jump land with a puff that blows a ring
- * clear, a standing piece keeps the snow under it melted, and falling flakes
- * slowly fill everything back in. Each piece also carries a cap of snow on
- * its top surface; it shakes off when the piece moves and settles back
- * while the piece stands still.
+ * sides of the path), and so does a piece dragged by hand: its base skims
+ * the snow, and a fast drag throws powder ahead and to the sides that comes
+ * down further on. Pieces that jump land with a puff that blows a ring
+ * clear, a standing piece keeps the snow under it melted, hot effects melt
+ * it away (the spot looks wet for a few seconds and fills in slower than a
+ * furrow), and falling flakes slowly fill everything back in. While it
+ * snows the snow keeps getting deeper, most in the drifts and on the frame.
+ * Each piece also carries a cap of snow on its top surface; it shakes off
+ * when the piece moves and settles back while the piece stands still.
  *
  * The field lives in the board's own orientation, so the snow stays under
  * the right squares when the board turns around.
@@ -24,8 +28,42 @@ import { flakeAtlas, snowCapCanvas, valueNoise } from './art.ts';
 const PAD_SQ = 0.3;
 /** Snow under a standing piece and in a fresh furrow. */
 const FLOOR = 0.015;
-/** Height a ridge can build up to. */
+/** Height a ridge can build up to on fresh snow... */
 const RIDGE_MAX = 1.25;
+/** ...and how much higher once the snow has built up all the way. */
+const BUILD_RIDGE = 0.35;
+/** Time for the snow to build up all the way in a full snowfall (ms); a lighter one takes longer. */
+const BUILD_MS = 8.5 * 60_000;
+/**
+ * Extra depth once the snow has built up all the way: on every square, in
+ * the drifts on the squares, in the drifts against the frame, on the frame
+ * bank. Open squares gain little, so the board and the pieces stay clear.
+ */
+const BUILD_OPEN = 0.06;
+const BUILD_DRIFT = 0.14;
+const BUILD_EDGE = 0.22;
+const BUILD_FRAME = 0.35;
+/** Furrow radius of a piece in the hand (squares). */
+const DRAG_R = 0.28;
+/** A piece in the hand that moves further than this in one frame (squares) jumped: no furrow. */
+const DRAG_JUMP = 3;
+/** Drag speeds (squares/s) where the snow starts to fly and where most of it does. */
+const SCATTER_START = 5;
+const SCATTER_FULL = 14;
+/** Momentum (squares/s) a drag needs for a sudden stop to throw a last puff. */
+const STOP_MIN = 5;
+/** Plow steps per piece and frame, at most. */
+const MAX_STEPS = 40;
+/** An effect's melt reaches this much further than its blast. */
+const MELT_REACH = 1.6;
+/** Melted snow is slow to fill back in for this long (ms)... */
+const THAW_MS = 45_000;
+/** ...and looks wet while its thaw is above this (about the first ten seconds). */
+const WET_FROM = 0.78;
+/** Slots for melting spots and for snow in the air (when they run out, the oldest finishes early). */
+const MAX_HEAT = 24;
+const MAX_THROW = 24;
+const POWDER = [0xffffff, 0xeef4ff, 0xdde8fa];
 
 interface Track {
   x: number;
@@ -38,6 +76,56 @@ interface Track {
   /** Time since the last spray particle (ms). */
   spray: number;
   moving: boolean;
+  /** In the player's hand last frame. */
+  held: boolean;
+  /** Drag velocity in world px/s: quick (what the plow feels) and slow (the momentum). */
+  vx: number;
+  vy: number;
+  mx: number;
+  my: number;
+  /** Snow a fast drag threw up that is not on its way yet. */
+  thrown: number;
+  /** Time before another stop puff may come (ms). */
+  puffCd: number;
+}
+
+/** A hot spot melting the snow over a moment: a disc, or a line from (u0, v0) to (u1, v1). In field cells. */
+interface Heat {
+  on: boolean;
+  u0: number;
+  v0: number;
+  u1: number;
+  v1: number;
+  /** Reach (cells). */
+  r: number;
+  /** Share of the snow gone in the middle by the end. */
+  f: number;
+  /** Thaw it leaves in the middle (0..1). */
+  wet: number;
+  t: number;
+  life: number;
+}
+
+/** Snow in the air, thrown by a fast drag: comes down around (u, v) when `t` runs out. In field cells. */
+interface Throw {
+  on: boolean;
+  u: number;
+  v: number;
+  r: number;
+  amt: number;
+  t: number;
+}
+
+/** Distance from a point to the segment a-b. */
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const ox = px - (ax + dx * t);
+  const oy = py - (ay + dy * t);
+  return Math.sqrt(ox * ox + oy * oy);
 }
 
 export class BoardSnow {
@@ -79,7 +167,26 @@ export class BoardSnow {
   gentle = false;
   /** Snow caps on the pieces. */
   caps = true;
+  /** How hard it snows (0 = not at all, 1 = a full snowfall): how fast the snow builds up. */
+  snowRate = 0;
   private t = 0;
+  /** How far the snow has built up while it snowed (0 fresh .. 1 as deep as it gets); kept across new games. */
+  private buildup = 0;
+  /** Extra depth each cell gains once the snow has built up all the way. */
+  private buildDepth = new Float32Array(0);
+  /** Thaw left by heat (0..1): it holds the refill back and looks wet near 1. */
+  private thaw = new Float32Array(0);
+  /** Time until the last thaw is gone (ms); 0 when nothing thaws. */
+  private thawLeft = 0;
+  private heats: Heat[] = [];
+  private throws: Throw[] = [];
+  /** Scratch for carve: the ring cells and their weights (grown when needed, not per call). */
+  private ringK = new Int32Array(256);
+  private ringW = new Float32Array(256);
+  /** Scratch: the cell cellOf found last, and a direction for the drag plow. */
+  private cu = 0;
+  private cv = 0;
+  private dir = { x: 0, y: 0 };
 
   constructor(stage: Stage, board: BoardView, worldParticles: Particles) {
     this.stage = stage;
@@ -91,6 +198,8 @@ export class BoardSnow {
     this.sprite.label = 'board-snow';
     this.root.addChild(this.sprite, this.glintLayer);
     this.flipped = stage.flipped;
+    for (let i = 0; i < MAX_HEAT; i++) this.heats.push({ on: false, u0: 0, v0: 0, u1: 0, v1: 0, r: 0, f: 0, wet: 0, t: 0, life: 1 });
+    for (let i = 0; i < MAX_THROW; i++) this.throws.push({ on: false, u: 0, v: 0, r: 1, amt: 0, t: 0 });
   }
 
   setQuality(q: 0 | 1 | 2): void {
@@ -99,7 +208,10 @@ export class BoardSnow {
     this.build();
   }
 
-  /** Lays fresh snow (a new board, a new season, a quality change). */
+  /**
+   * Lays fresh snow (a new board, a new season, a quality change): fresh
+   * drifts, as deep as the snow has built up by now.
+   */
   build(): void {
     this.cps = this.quality === 2 ? 14 : this.quality === 1 ? 10 : 7;
     this.pad = Math.max(2, Math.round(this.cps * PAD_SQ));
@@ -107,6 +219,11 @@ export class BoardSnow {
     const N = this.N;
     this.h = new Float32Array(N * N);
     this.target = new Float32Array(N * N);
+    this.buildDepth = new Float32Array(N * N);
+    this.thaw = new Float32Array(N * N);
+    this.thawLeft = 0;
+    for (const hs of this.heats) hs.on = false;
+    for (const tw of this.throws) tw.on = false;
     this.grain = new Float32Array(N * N);
     this.inside = new Uint8Array(N * N);
     const drift = valueNoise(N, N, this.cps * 1.6, 17);
@@ -130,20 +247,27 @@ export class BoardSnow {
           d = -Math.hypot(ox, oy) / this.cps;
         }
         let t: number;
+        let deep: number;
         if (ins) {
           // Wind-blown patches: some spots almost bare, others with a soft layer; drifts against the frame.
           const m = drift[k] * 0.6 + patch[k] * 0.4;
           const sm = Math.max(0, Math.min(1, (m - 0.28) / 0.5));
+          const dr = sm * sm * (3 - 2 * sm);
           const nearEdge = Math.max(0, 1 - d / 0.24);
-          t = 0.04 + 0.3 * sm * sm * (3 - 2 * sm) + 0.32 * nearEdge * nearEdge * (0.6 + 0.8 * edge[k]);
+          const ne = nearEdge * nearEdge;
+          t = 0.04 + 0.3 * dr + 0.32 * ne * (0.6 + 0.8 * edge[k]);
+          // As it keeps snowing the drifts and the edges deepen most, the open squares only a little.
+          deep = BUILD_OPEN + BUILD_DRIFT * dr + BUILD_EDGE * ne;
         } else {
           const o = -d;
           const reach = PAD_SQ * (0.55 + 0.45 * edge[k]);
           t = o < 0.05 ? 0.95 : Math.max(0, 1 - Math.pow((o - 0.05) / Math.max(0.02, reach - 0.05), 1.4)) * 0.95;
           t *= 0.8 + 0.4 * patch[k];
+          deep = BUILD_FRAME * Math.min(1, t / 0.95);
         }
         this.target[k] = t;
-        this.h[k] = t;
+        this.buildDepth[k] = deep;
+        this.h[k] = t + this.buildup * deep;
         this.grain[k] = fine[k];
         this.inside[k] = ins ? 1 : 0;
       }
@@ -175,24 +299,56 @@ export class BoardSnow {
       this.flipped = this.stage.flipped;
       this.h.reverse();
       this.target.reverse();
+      this.buildDepth.reverse();
+      this.thaw.reverse();
       this.grain.reverse();
+      // Reversing the field maps a cell point u to N - u.
+      const N = this.N;
+      for (const hs of this.heats) {
+        hs.u0 = N - hs.u0;
+        hs.v0 = N - hs.v0;
+        hs.u1 = N - hs.u1;
+        hs.v1 = N - hs.v1;
+      }
+      for (const tw of this.throws) {
+        tw.u = N - tw.u;
+        tw.v = N - tw.v;
+      }
       this.dirty = true;
     }
-    for (const tr of this.tracks.values()) tr.moving = false;
+    // The pieces get fresh tracks; their caps go too (a cap left on a piece
+    // without a track would stay there, stale, beside the new one).
+    for (const tr of this.tracks.values()) this.dropCap(tr);
     this.tracks.clear();
   }
 
-  /** World point -> field cell coordinates (fractional). */
-  private toCell(x: number, y: number): { u: number; v: number } {
+  /** World point -> field cell coordinates (fractional), into `cu` and `cv`. */
+  private cellOf(x: number, y: number): void {
     const L = this.stage.layout;
     const cell = L.sq / this.cps;
-    return { u: (x - (L.boardX - this.pad * cell)) / cell, v: (y - (L.boardY - this.pad * cell)) / cell };
+    this.cu = (x - (L.boardX - this.pad * cell)) / cell;
+    this.cv = (y - (L.boardY - this.pad * cell)) / cell;
+  }
+
+  /** Whether a world point lies on the snow field (the board and the strip of frame around it). */
+  private inField(x: number, y: number): boolean {
+    const L = this.stage.layout;
+    const m = L.sq * PAD_SQ;
+    return x > L.boardX - m && x < L.boardX + L.boardSize + m && y > L.boardY - m && y < L.boardY + L.boardSize + m;
+  }
+
+  /** Highest a ridge or a mound may pile up right now. */
+  private ridgeCap(): number {
+    return RIDGE_MAX + BUILD_RIDGE * this.buildup;
   }
 
   /** Removes the snow in a disc and piles it around (a plow when `dir` is given, a blast otherwise). */
   private carve(x: number, y: number, rSq: number, dir: { x: number; y: number } | null, ridge = 1): number {
-    const { u, v } = this.toCell(x, y);
+    this.cellOf(x, y);
+    const u = this.cu;
+    const v = this.cv;
     const N = this.N;
+    const h = this.h;
     const r = rSq * this.cps;
     const outer = r * 1.75;
     const i0 = Math.max(0, Math.floor(u - outer));
@@ -201,16 +357,22 @@ export class BoardSnow {
     const j1 = Math.min(N - 1, Math.ceil(v + outer));
     if (i0 > i1 || j0 > j1) return 0;
     let removed = 0;
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(i + 0.5 - u, j + 0.5 - v);
+    const a0 = Math.max(0, Math.floor(u - r));
+    const a1 = Math.min(N - 1, Math.ceil(u + r));
+    const b0 = Math.max(0, Math.floor(v - r));
+    const b1 = Math.min(N - 1, Math.ceil(v + r));
+    for (let j = b0; j <= b1; j++) {
+      for (let i = a0; i <= a1; i++) {
+        const ox = i + 0.5 - u;
+        const oy = j + 0.5 - v;
+        const d = Math.sqrt(ox * ox + oy * oy);
         if (d >= r) continue;
         const k = j * N + i;
         // Softer toward the rim of the disc.
-        const keep = FLOOR + (this.h[k] - FLOOR) * Math.max(0, (d / r - 0.75) / 0.25);
-        if (this.h[k] > keep) {
-          removed += this.h[k] - keep;
-          this.h[k] = keep;
+        const keep = FLOOR + (h[k] - FLOOR) * Math.max(0, (d / r - 0.75) / 0.25);
+        if (h[k] > keep) {
+          removed += h[k] - keep;
+          h[k] = keep;
         }
       }
     }
@@ -219,13 +381,20 @@ export class BoardSnow {
       return removed;
     }
     // Pile it into a ring; a plow throws it to the sides and a little ahead.
+    const need = (i1 - i0 + 1) * (j1 - j0 + 1);
+    if (this.ringK.length < need) {
+      this.ringK = new Int32Array(need);
+      this.ringW = new Float32Array(need);
+    }
+    const ringK = this.ringK;
+    const ringW = this.ringW;
+    let n = 0;
     let wsum = 0;
-    const ws: [number, number][] = [];
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         const ox = i + 0.5 - u;
         const oy = j + 0.5 - v;
-        const d = Math.hypot(ox, oy);
+        const d = Math.sqrt(ox * ox + oy * oy);
         if (d < r || d > outer) continue;
         let w = 1 - Math.abs(d - r * 1.3) / (r * 0.45);
         if (w <= 0) continue;
@@ -235,31 +404,40 @@ export class BoardSnow {
           if (along < -0.25) continue;
           w *= 0.55 + 0.45 * (1 - Math.abs(along));
         }
-        ws.push([j * N + i, w]);
+        ringK[n] = j * N + i;
+        ringW[n] = w;
+        n++;
         wsum += w;
       }
     }
     if (wsum > 0) {
-      const amt = removed * ridge;
-      for (const [k, w] of ws) this.h[k] = Math.min(RIDGE_MAX, this.h[k] + (amt * w) / wsum);
+      const amt = (removed * ridge) / wsum;
+      const cap = this.ridgeCap();
+      for (let q = 0; q < n; q++) {
+        const k = ringK[q];
+        h[k] = Math.min(cap, h[k] + amt * ringW[q]);
+      }
     }
     this.dirty = true;
     return removed;
   }
 
-  /** A flake settled on the board at a screen point. */
+  /** A flake settled on the board at a screen point: it adds up to the snow's current depth. */
   deposit(screenX: number, screenY: number): void {
     const p = this.stage.screenToWorld(screenX, screenY);
-    const { u, v } = this.toCell(p.x, p.y);
+    this.cellOf(p.x, p.y);
     const N = this.N;
-    const i = Math.floor(u);
-    const j = Math.floor(v);
+    const i = Math.floor(this.cu);
+    const j = Math.floor(this.cv);
     if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) return;
     const add = 0.05;
+    const b = this.buildup;
     for (let dj = -1; dj <= 1; dj++)
       for (let di = -1; di <= 1; di++) {
         const k = (j + dj) * N + i + di;
-        if (this.h[k] < this.target[k] * 1.1) this.h[k] += add * (di === 0 && dj === 0 ? 1 : 0.4);
+        const top = (this.target[k] + b * this.buildDepth[k]) * 1.1;
+        // A flake landing on freshly melted, wet ground mostly melts too.
+        if (this.h[k] < top) this.h[k] = Math.min(top, this.h[k] + add * (di === 0 && dj === 0 ? 1 : 0.4) * (1 - 0.8 * this.thaw[k]));
       }
     this.dirty = true;
   }
@@ -268,6 +446,188 @@ export class BoardSnow {
   blast(x: number, y: number, rSq: number, puff = true): void {
     const removed = this.carve(x, y, rSq, null, 0.9);
     if (puff && removed > 0.02) this.powder(x, y, Math.min(1.6, 0.4 + removed / (this.cps * this.cps * 0.06)));
+  }
+
+  /**
+   * An effect hit the board: the snow is blown off into a ring (as in
+   * `blast`) and melts away in a wider, soft disc around the hit.
+   */
+  impact(x: number, y: number, strength: number, rSq: number): void {
+    this.blast(x, y, rSq, strength >= 0.5);
+    this.melt(x, y, strength, rSq * MELT_REACH);
+  }
+
+  /**
+   * Heat on the board at a world point, or along a line to (x1, y1): within
+   * rSq squares the snow melts away over a moment, fully in the middle and
+   * softly toward the rim, with no ridge. It leaves a thaw behind: the spot
+   * looks wet for a few seconds and fills in slower than a furrow. `power`
+   * runs from about 0.3 (a light touch) to 2 (a shockwave).
+   */
+  melt(x: number, y: number, power: number, rSq: number, x1 = x, y1 = y): void {
+    if (!this.h.length || !(rSq > 0) || !(power > 0)) return;
+    let hs: Heat | null = null;
+    let late = this.heats[0];
+    for (let q = 0; q < MAX_HEAT; q++) {
+      const c = this.heats[q];
+      if (!c.on) {
+        hs = c;
+        break;
+      }
+      if (c.t / c.life > late.t / late.life) late = c;
+    }
+    if (!hs) {
+      // Out of slots: the one furthest along finishes now.
+      this.applyHeat(late, late.life);
+      hs = late;
+    }
+    const p = Math.min(2, power);
+    this.cellOf(x, y);
+    hs.u0 = this.cu;
+    hs.v0 = this.cv;
+    this.cellOf(x1, y1);
+    hs.u1 = this.cu;
+    hs.v1 = this.cv;
+    hs.r = rSq * this.cps;
+    hs.f = Math.min(0.94, 0.18 + 0.38 * p);
+    hs.wet = Math.min(1, 0.35 + 0.45 * p);
+    hs.life = 300 + 200 * Math.min(1, p);
+    hs.t = 0;
+    hs.on = true;
+    // The snow caps of the pieces within reach melt too.
+    const reach = rSq * this.stage.layout.sq;
+    for (const tr of this.tracks.values()) {
+      const dd = segDist(tr.x, tr.y, x, y, x1, y1);
+      if (dd < reach) tr.cap *= 1 - hs.f * 0.8 * (1 - dd / reach);
+    }
+  }
+
+  /** Melts the next stretch of a hot spot's snow (`dtMs` of its life). */
+  private applyHeat(hs: Heat, dtMs: number): void {
+    const step = Math.min(dtMs, hs.life - hs.t);
+    if (step <= 0) {
+      if (hs.t >= hs.life) hs.on = false;
+      return;
+    }
+    hs.t += step;
+    if (hs.t >= hs.life) hs.on = false;
+    // Share melted in this step at full strength, so the whole life melts `f`.
+    const melt = 1 - Math.pow(1 - hs.f, step / hs.life);
+    const N = this.N;
+    const h = this.h;
+    const thaw = this.thaw;
+    const r = hs.r;
+    const r2 = r * r;
+    const du = hs.u1 - hs.u0;
+    const dv = hs.v1 - hs.v0;
+    const len2 = du * du + dv * dv;
+    const uLo = Math.max(0, Math.floor(Math.min(hs.u0, hs.u1) - r));
+    const uHi = Math.min(N - 1, Math.ceil(Math.max(hs.u0, hs.u1) + r));
+    const vLo = Math.max(0, Math.floor(Math.min(hs.v0, hs.v1) - r));
+    const vHi = Math.min(N - 1, Math.ceil(Math.max(hs.v0, hs.v1) + r));
+    for (let j = vLo; j <= vHi; j++) {
+      const cy = j + 0.5;
+      let i0 = uLo;
+      let i1 = uHi;
+      if (Math.abs(dv) > 0.001) {
+        // Only the stretch of a line within reach of this row can melt it.
+        let ta = (cy - r - hs.v0) / dv;
+        let tb = (cy + r - hs.v0) / dv;
+        if (ta > tb) {
+          const s = ta;
+          ta = tb;
+          tb = s;
+        }
+        if (ta < 0) ta = 0;
+        if (tb > 1) tb = 1;
+        if (ta > tb) continue;
+        const ua = hs.u0 + du * ta;
+        const ub = hs.u0 + du * tb;
+        i0 = Math.max(i0, Math.floor(Math.min(ua, ub) - r));
+        i1 = Math.min(i1, Math.ceil(Math.max(ua, ub) + r));
+      }
+      for (let i = i0; i <= i1; i++) {
+        const cx = i + 0.5;
+        let t = len2 > 0 ? ((cx - hs.u0) * du + (cy - hs.v0) * dv) / len2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ox = cx - (hs.u0 + du * t);
+        const oy = cy - (hs.v0 + dv * t);
+        const d2 = ox * ox + oy * oy;
+        if (d2 >= r2) continue;
+        // Full strength in the middle, a soft rim.
+        const q = Math.sqrt(d2) / r;
+        let fall = 1;
+        if (q > 0.35) {
+          const s = (q - 0.35) / 0.65;
+          fall = 1 - s * s * (3 - 2 * s);
+        }
+        const k = j * N + i;
+        const hk = h[k];
+        if (hk > FLOOR) h[k] = hk - (hk - FLOOR) * melt * fall;
+        const w = fall * hs.wet;
+        if (thaw[k] < w) thaw[k] = w;
+      }
+    }
+    this.thawLeft = THAW_MS;
+    this.dirty = true;
+  }
+
+  /** Snow in the air: it comes down around a world point (clamped onto the field) after `ms`. */
+  private throwSnow(x: number, y: number, amt: number, ms: number, rSq: number): void {
+    let tw: Throw | null = null;
+    let soonest = this.throws[0];
+    for (let q = 0; q < MAX_THROW; q++) {
+      const c = this.throws[q];
+      if (!c.on) {
+        tw = c;
+        break;
+      }
+      if (c.t < soonest.t) soonest = c;
+    }
+    if (!tw) {
+      // Out of slots: the one closest to landing comes down now.
+      this.land(soonest);
+      tw = soonest;
+    }
+    this.cellOf(x, y);
+    const N = this.N;
+    tw.u = Math.max(1, Math.min(N - 1, this.cu));
+    tw.v = Math.max(1, Math.min(N - 1, this.cv));
+    tw.amt = amt;
+    tw.t = ms;
+    tw.r = Math.max(1.5, rSq * this.cps);
+    tw.on = true;
+  }
+
+  /** Thrown snow comes down in a soft mound (its amount is height summed over the cells). */
+  private land(tw: Throw): void {
+    tw.on = false;
+    const N = this.N;
+    const h = this.h;
+    const thaw = this.thaw;
+    const u = tw.u;
+    const v = tw.v;
+    const r = tw.r;
+    const r2 = r * r;
+    const cap = this.ridgeCap();
+    // The weights (1 - d²/r²) add up to about π r² / 2.
+    const per = tw.amt / (Math.PI * r2 * 0.5);
+    const i0 = Math.max(0, Math.floor(u - r));
+    const i1 = Math.min(N - 1, Math.ceil(u + r));
+    const j0 = Math.max(0, Math.floor(v - r));
+    const j1 = Math.min(N - 1, Math.ceil(v + r));
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const ox = i + 0.5 - u;
+        const oy = j + 0.5 - v;
+        const q = (ox * ox + oy * oy) / r2;
+        if (q >= 1) continue;
+        const k = j * N + i;
+        // Wet ground melts part of what lands on it.
+        const add = per * (1 - q) * (1 - 0.8 * thaw[k]);
+        if (h[k] < cap) h[k] = Math.min(cap, h[k] + add);
+      }
+    this.dirty = true;
   }
 
   /** Powder snow thrown up from a point (world particles, white on any square). */
@@ -286,7 +646,7 @@ export class BoardSnow {
       life: [380, 820],
       size: [0.14, 0.32],
       endSize: 0.5,
-      colors: [0xffffff, 0xeef4ff, 0xdde8fa],
+      colors: POWDER,
       gravity: 520,
       drag: 2.2,
       alpha: 0.95,
@@ -317,6 +677,8 @@ export class BoardSnow {
   update(dtMs: number, realDtMs: number): void {
     if (!this.h.length) return;
     this.t += realDtMs / 1000;
+    // While it snows the snow builds up (most in the drifts and on the frame).
+    if (this.snowRate > 0 && this.buildup < 1) this.buildup = Math.min(1, this.buildup + (realDtMs * this.snowRate) / BUILD_MS);
     const L = this.stage.layout;
     if (this.stage.flipped !== this.flipped) this.placeSprite();
     const seen = new Set<PieceView>();
@@ -327,8 +689,9 @@ export class BoardSnow {
       let tr = this.tracks.get(v);
       const x = v.x;
       const y = v.y;
+      const held = this.board.held === v;
       if (!tr) {
-        tr = { x, y, lift: v.lift, cap: 1, capSprite: null, capKey: '', spray: 0, moving: false };
+        tr = { x, y, lift: v.lift, cap: 1, capSprite: null, capKey: '', spray: 0, moving: false, held, vx: 0, vy: 0, mx: 0, my: 0, thrown: 0, puffCd: 0 };
         this.tracks.set(v, tr);
         // Standing on fresh snow: melt the spot under it right away.
         if (v.lift < 0.2 && v.visible) this.carve(x, y, 0.24, null, 0);
@@ -336,7 +699,22 @@ export class BoardSnow {
       const dist = Math.hypot(x - tr.x, y - tr.y);
       const onBoard = x > L.boardX - L.sq * 0.2 && x < L.boardX + L.boardSize + L.sq * 0.2 && y > L.boardY - L.sq * 0.2 && y < L.boardY + L.boardSize + L.sq * 0.2;
       const grounded = v.lift < 0.28 && v.visible && v.alpha > 0.3 && Math.abs(v.scale.x - 1) < 0.35;
-      if (dist > 0.5 && onBoard && grounded && dist < L.sq * 3) {
+      if (held) {
+        // In the player's hand: the base skims the snow. A fresh pickup has no speed yet
+        // (the piece jumps from its square to the pointer).
+        if (!tr.held) {
+          tr.vx = tr.vy = tr.mx = tr.my = 0;
+          tr.thrown = 0;
+          tr.puffCd = 0;
+          tr.spray = 0;
+        }
+        if (v.visible) this.drag(tr, x, y, realDtMs, !tr.held);
+      } else if (tr.held) {
+        // Just let go: the piece snaps onto a square (no furrow for that jump),
+        // and a fast flick throws the snow it pushed along on ahead.
+        if (Math.hypot(tr.mx, tr.my) > STOP_MIN * L.sq) this.stopPuff(tr.x, tr.y, tr.mx, tr.my);
+        tr.vx = tr.vy = tr.mx = tr.my = 0;
+      } else if (dist > 0.5 && onBoard && grounded && dist < L.sq * 3) {
         // Sliding: plow along the path, spray powder to the sides now and then.
         const dir = { x: (x - tr.x) / dist, y: (y - tr.y) / dist };
         const step = (L.sq / this.cps) * 0.6;
@@ -361,6 +739,7 @@ export class BoardSnow {
       tr.x = x;
       tr.y = y;
       tr.lift = v.lift;
+      tr.held = held;
       this.syncCap(v, tr);
     }
     // Pieces gone from the board (captured, rebuilt, borrowed by a cutaway):
@@ -369,6 +748,14 @@ export class BoardSnow {
       if (seen.has(v)) continue;
       this.dropCap(tr);
       this.tracks.delete(v);
+    }
+    // Hot spots melt on the effects' clock; thrown snow flies in real time, like the hand that threw it.
+    for (let q = 0; q < MAX_HEAT; q++) if (this.heats[q].on) this.applyHeat(this.heats[q], dtMs);
+    for (let q = 0; q < MAX_THROW; q++) {
+      const tw = this.throws[q];
+      if (!tw.on) continue;
+      tw.t -= realDtMs;
+      if (tw.t <= 0) this.land(tw);
     }
     this.relax(realDtMs);
     this.updateGlints(realDtMs);
@@ -380,11 +767,162 @@ export class BoardSnow {
     }
   }
 
+  /**
+   * A piece in the player's hand: its base skims the snow along the path.
+   * A slow drag cuts a clean furrow and pushes a small berm ahead; a fast one
+   * throws part of the snow into the air, forward and to the sides, to come
+   * down further on. A sudden stop or turn after a fast drag throws a last
+   * puff. `first` is the frame of the pickup.
+   */
+  private drag(tr: Track, x: number, y: number, realDtMs: number, first: boolean): void {
+    const sq = this.stage.layout.sq;
+    const dx = x - tr.x;
+    const dy = y - tr.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > sq * DRAG_JUMP) {
+      // A jump (a relayout, a lost pointer): no furrow and no speed for it.
+      tr.vx = tr.vy = tr.mx = tr.my = 0;
+      tr.thrown = 0;
+      return;
+    }
+    const dt = Math.max(4, Math.min(100, realDtMs));
+    if (!first) {
+      // Pointer events and frames do not line up: smooth the speed over a few frames.
+      const ivx = (dx / dt) * 1000;
+      const ivy = (dy / dt) * 1000;
+      const quick = 1 - Math.exp(-dt / 60);
+      const slow = 1 - Math.exp(-dt / 200);
+      tr.vx += (ivx - tr.vx) * quick;
+      tr.vy += (ivy - tr.vy) * quick;
+      tr.mx += (ivx - tr.mx) * slow;
+      tr.my += (ivy - tr.my) * slow;
+    }
+    const speed = Math.sqrt(tr.vx * tr.vx + tr.vy * tr.vy) / sq;
+    const mom = Math.sqrt(tr.mx * tr.mx + tr.my * tr.my) / sq;
+    tr.puffCd = Math.max(0, tr.puffCd - dt);
+    if (mom > STOP_MIN && tr.puffCd <= 0 && (speed < mom * 0.35 || tr.vx * tr.mx + tr.vy * tr.my < 0)) {
+      this.stopPuff(x, y, tr.mx, tr.my);
+      tr.puffCd = 320;
+      // The momentum is spent.
+      tr.mx = tr.vx;
+      tr.my = tr.vy;
+    }
+    if (dist < 0.5 || !(this.inField(x, y) || this.inField(tr.x, tr.y))) return;
+    // How much of the snow flies off instead of piling up beside the furrow.
+    const s = Math.max(0, Math.min(1, (speed - SCATTER_START) / (SCATTER_FULL - SCATTER_START)));
+    const fly = first ? 0 : s * s * (3 - 2 * s);
+    const ridge = 1 - 0.72 * fly;
+    const dir = this.dir;
+    dir.x = dx / dist;
+    dir.y = dy / dist;
+    // Interpolated, so the furrow stays whole when the pointer skips across squares.
+    const n = Math.min(MAX_STEPS, Math.max(1, Math.ceil(dist / ((sq / this.cps) * 0.6))));
+    let removed = 0;
+    for (let i = 1; i <= n; i++) removed += this.carve(tr.x + (dx * i) / n, tr.y + (dy * i) / n, DRAG_R, dir, ridge);
+    if (fly < 0.02) {
+      tr.thrown = 0;
+      tr.spray = 0;
+      return;
+    }
+    tr.thrown += removed * (1 - ridge);
+    tr.spray += dt;
+    if (tr.spray < 50) return;
+    tr.spray = 0;
+    // It comes down ahead and off to either side of the path a moment later
+    // (most of it; the finest powder stays in the air).
+    if (tr.thrown > 0.01) {
+      const reach = Math.min(2.6, 0.45 + 0.12 * speed) * sq;
+      const fwd = reach * (0.6 + 0.6 * Math.random());
+      const side = (Math.random() < 0.5 ? -1 : 1) * (0.35 + 0.5 * Math.random()) * sq;
+      this.throwSnow(x + dir.x * fwd - dir.y * side, y + dir.y * fwd + dir.x * side, tr.thrown * 0.8, 120 + (60 * reach) / sq, 0.3 + 0.15 * fly);
+    }
+    tr.thrown = 0;
+    this.spray(x, y, dir.x, dir.y, fly, speed);
+  }
+
+  /** Powder a fast drag throws up: mostly ahead along the motion, some out to the sides. */
+  private spray(x: number, y: number, dx: number, dy: number, fly: number, speed: number): void {
+    if (this.quality === 0) return;
+    const sq = this.stage.layout.sq;
+    const n = (this.quality === 2 ? 10 : 5) * (this.gentle ? 0.4 : 1) * (0.35 + 0.65 * fly);
+    // Particle speeds count 64 units to a square; it flies about as fast as the piece moved.
+    const vu = speed * 64 * (this.gentle ? 0.3 : 0.4);
+    const ang = Math.atan2(dy - 0.3, dx);
+    const px = x + dx * sq * 0.3;
+    const py = y + dy * sq * 0.3;
+    const alpha = this.gentle ? 0.55 : 0.92;
+    this.parts.emit({ shape: 'dot', x: px, y: py, count: Math.round(n * 0.6), spread: 7, speed: [vu * 0.55, vu * 1.05], angle: ang, cone: 0.8, life: [300, 600], size: [0.12, 0.28], endSize: 0.5, colors: POWDER, gravity: 380, drag: 2.6, alpha, endAlpha: 0, additive: false });
+    this.parts.emit({ shape: 'dot', x: px, y: py, count: Math.round(n * 0.4), spread: 7, speed: [vu * 0.3, vu * 0.7], angle: ang, cone: 3, life: [260, 520], size: [0.1, 0.24], endSize: 0.5, colors: POWDER, gravity: 420, drag: 2.8, alpha: alpha * 0.85, endAlpha: 0, additive: false });
+  }
+
+  /**
+   * A fast drag stops short, turns back or lets go: the snow it pushed along
+   * flies on in the old direction and comes down ahead, with a last puff.
+   * (mx, my) is the drag's momentum in world px/s.
+   */
+  private stopPuff(x: number, y: number, mx: number, my: number): void {
+    if (!this.inField(x, y)) return;
+    const sq = this.stage.layout.sq;
+    const m = Math.sqrt(mx * mx + my * my);
+    if (m <= 0) return;
+    const dx = mx / m;
+    const dy = my / m;
+    const p = Math.min(1.4, (m / sq / SCATTER_FULL) * 1.2);
+    // The berm in front of the piece leaves the ground.
+    const got = this.carve(x + dx * sq * 0.36, y + dy * sq * 0.36, 0.3, null, 0);
+    const reach = (0.7 + 1.1 * p) * sq;
+    if (got > 0.01) this.throwSnow(x + dx * reach, y + dy * reach, got * 0.85, 170 + 150 * p, 0.36 + 0.14 * p);
+    if (this.quality === 0 && p < 0.5) return;
+    const vu = (m / sq) * 64;
+    this.parts.emit({
+      shape: 'dot',
+      x: x + dx * sq * 0.3,
+      y: y + dy * sq * 0.3,
+      count: Math.round((this.quality === 2 ? 16 : this.quality === 1 ? 9 : 4) * p * (this.gentle ? 0.4 : 1)),
+      spread: 8,
+      speed: [vu * 0.22, vu * 0.5],
+      angle: Math.atan2(dy - 0.3, dx),
+      cone: 1.3,
+      life: [380, 760],
+      size: [0.14, 0.32],
+      endSize: 0.5,
+      colors: POWDER,
+      gravity: 420,
+      drag: 3,
+      alpha: this.gentle ? 0.55 : 0.95,
+      endAlpha: 0,
+      additive: false,
+    });
+    if (this.quality >= 1 && !this.gentle) {
+      this.parts.emit({
+        shape: 'smoke',
+        x: x + dx * sq * 0.45,
+        y: y + dy * sq * 0.45,
+        count: Math.round(3 * p),
+        spread: 6,
+        speed: [vu * 0.08, vu * 0.2],
+        angle: Math.atan2(dy, dx),
+        cone: 1.2,
+        life: [500, 900],
+        size: [0.5, 0.9],
+        endSize: 1.8,
+        colors: [0xffffff],
+        drag: 1.8,
+        alpha: 0.4,
+        endAlpha: 0,
+        additive: false,
+      });
+    }
+  }
+
   /** A standing piece keeps the snow under it thin (no ridge: it melts). */
   private keepBare(x: number, y: number): void {
-    const { u, v } = this.toCell(x, y);
+    this.cellOf(x, y);
+    const u = this.cu;
+    const v = this.cv;
     const N = this.N;
     const r = 0.22 * this.cps;
+    const b = this.buildup;
     const i0 = Math.max(0, Math.floor(u - r));
     const i1 = Math.min(N - 1, Math.ceil(u + r));
     const j0 = Math.max(0, Math.floor(v - r));
@@ -394,7 +932,7 @@ export class BoardSnow {
         const d = Math.hypot(i + 0.5 - u, j + 0.5 - v) / r;
         if (d >= 1) continue;
         const k = j * N + i;
-        const cap = FLOOR + this.target[k] * 0.35 * d * d;
+        const cap = FLOOR + (this.target[k] + b * this.buildDepth[k]) * 0.35 * d * d;
         if (this.h[k] > cap) {
           this.h[k] = cap + (this.h[k] - cap) * 0.9;
           this.dirty = true;
@@ -402,33 +940,57 @@ export class BoardSnow {
       }
   }
 
-  /** Snow falls back in: furrows fill slowly, ridges settle. */
+  /**
+   * Snow falls back in toward its depth (which rises while it snows):
+   * furrows fill slowly, melted spots slower still, ridges settle.
+   */
   private relax(dtMs: number): void {
     const up = dtMs / 52000;
     const down = dtMs / 70000;
     const h = this.h;
     const t = this.target;
-    let moved = false;
+    const deep = this.buildDepth;
+    const b = this.buildup;
+    const thaw = this.thaw;
+    const thawing = this.thawLeft > 0;
+    const dry = dtMs / THAW_MS;
+    // While anything still looks wet the texture changes every frame.
+    let moved = this.thawLeft > THAW_MS * WET_FROM;
     for (let k = 0; k < h.length; k++) {
-      const d = t[k] - h[k];
+      const d = t[k] + b * deep[k] - h[k];
       if (d > 0.002) {
-        h[k] += Math.min(d, (0.02 + d) * up * 3);
+        // Thawed ground holds the refill back.
+        const slow = thawing ? 1 - 0.85 * thaw[k] : 1;
+        h[k] += Math.min(d, (0.02 + d) * up * 3 * slow);
         moved = true;
       } else if (d < -0.002) {
         h[k] += d * down * 2;
         moved = true;
       }
+      if (thawing && thaw[k] > 0) thaw[k] = thaw[k] > dry ? thaw[k] - dry : 0;
+    }
+    if (thawing) {
+      this.thawLeft -= dtMs;
+      if (this.thawLeft <= 0) {
+        this.thawLeft = 0;
+        thaw.fill(0);
+      }
     }
     if (moved) this.dirty = true;
   }
 
-  /** Paints the field into the texture: lit relief, soft alpha, powder grain. */
+  /** Paints the field into the texture: lit relief, soft alpha, powder grain, wet thaw. */
   private render(): void {
     const img = this.img;
     if (!img) return;
     const N = this.N;
     const h = this.h;
     const d = img.data;
+    const inside = this.inside;
+    const grain = this.grain;
+    const thaw = this.thaw;
+    // The thaw only shows while it is fresh (the newest thaw is the highest anywhere).
+    const wet = this.thawLeft > THAW_MS * WET_FROM;
     const S = this.cps * 0.22;
     // Light from the upper left (in screen terms, whichever way the board faces).
     const lx = -0.55;
@@ -445,14 +1007,31 @@ export class BoardSnow {
         const gy = (h[jp * N + i] - h[jm * N + i]) * S;
         // Surfaces facing the light are bright, the far sides of ridges cool blue.
         const lit = Math.max(-1, Math.min(1, -(gx * lx + gy * ly)));
-        const shade = 0.86 + 0.2 * lit;
+        // Deeper snow reads thicker: brighter, more opaque on the squares, in stronger
+        // relief and less grainy, rising gradually (a dusting keeps its look).
+        const thick = hv > 0.5 ? Math.min(1, (hv - 0.5) * 1.25) : 0;
+        const shade = 0.86 + 0.04 * thick + (0.2 + 0.1 * thick) * lit;
         let a = 1 - Math.exp(-hv * 2.7);
-        if (this.inside[k]) a *= 0.74;
-        a *= 0.8 + 0.4 * this.grain[k];
+        if (inside[k]) a *= 0.74 + 0.2 * thick;
+        a *= 1 + (grain[k] - 0.5) * (0.4 - 0.2 * thick);
+        let r = 236 * shade - (lit < 0 ? -lit * 30 : 0);
+        let g = 243 * shade - (lit < 0 ? -lit * 16 : 0);
+        let b = 255 * Math.min(1.04, shade + 0.06);
+        if (wet) {
+          const w = thaw[k] - WET_FROM;
+          if (w > 0) {
+            // Freshly melted: dark, wet slush that dries off in a few seconds.
+            const q = (w / (1 - WET_FROM)) * 0.6;
+            r += (104 - r) * q;
+            g += (118 - g) * q;
+            b += (140 - b) * q;
+            a = Math.max(a, 0.4 * q);
+          }
+        }
         const o = k * 4;
-        d[o] = Math.min(255, 236 * shade - (lit < 0 ? -lit * 30 : 0));
-        d[o + 1] = Math.min(255, 243 * shade - (lit < 0 ? -lit * 16 : 0));
-        d[o + 2] = Math.min(255, 255 * Math.min(1.04, shade + 0.06));
+        d[o] = Math.min(255, r);
+        d[o + 1] = Math.min(255, g);
+        d[o + 2] = Math.min(255, b);
         d[o + 3] = Math.max(0, Math.min(255, a * 255));
       }
     }

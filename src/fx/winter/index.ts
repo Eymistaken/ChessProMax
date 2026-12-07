@@ -7,7 +7,9 @@
  * Graphics quality scales all of it (flake counts, the board snow's
  * resolution and refresh rate, sparkles, light glows, the bokeh behind the
  * board); the photosensitive mode calms the lights and the twinkle; turning
- * particles off stops the falling snow but keeps the board dressed.
+ * particles off stops the falling snow but keeps the board dressed (the snow
+ * on it then stops getting deeper). Effects that hit the board blow its snow
+ * away and melt it; hot ones (sparks, glows, lasers, lightning) melt it too.
  */
 import type { Stage } from '../../render/stage.ts';
 import type { BoardView } from '../../render/board.ts';
@@ -65,12 +67,14 @@ export class Winter {
     this.snow.setQuality(this.quality);
     this.offResize = stage.onResize(() => this.relayout());
     fx.onImpulse = (p, s, r) => this.impulse(p, s, r);
+    fx.onHeat = (p, power, r, to) => this.heat(p, power, r, to);
   }
 
   private teardown(): void {
     this.offResize?.();
     this.offResize = null;
     this.fx.onImpulse = null;
+    this.fx.onHeat = null;
     this.snow?.destroy();
     this.boardSnow?.destroy();
     this.garland?.destroy();
@@ -108,7 +112,11 @@ export class Winter {
       this.snow.gentle = this.gentle;
       this.snow.setAmount(this.amount);
     }
-    if (this.boardSnow) this.boardSnow.gentle = this.gentle;
+    if (this.boardSnow) {
+      this.boardSnow.gentle = this.gentle;
+      // The snow on the board deepens only while flakes fall, faster in a heavier snowfall.
+      this.boardSnow.snowRate = this.particles ? this.amount : 0;
+    }
     if (this.garland) this.garland.gentle = this.gentle;
   }
 
@@ -118,19 +126,24 @@ export class Winter {
     this.snow?.rebuild();
   }
 
-  /** Fresh snow on the board (a new game). */
+  /** Fresh snow on the board (a new game), as deep as it has built up this season. */
   freshSnow(): void {
     this.boardSnow?.build();
   }
 
-  /** An effect hit the board: blow the lying snow off and push the flakes. */
+  /** An effect hit the board: blow the lying snow off, melt it around the hit and push the flakes. */
   private impulse(p: Pt, strength: number, radiusSq: number): void {
-    if (radiusSq > 0) this.boardSnow?.blast(p.x, p.y, radiusSq, strength >= 0.5);
+    if (radiusSq > 0) this.boardSnow?.impact(p.x, p.y, strength, radiusSq);
     if (this.snow) {
       const s = this.fx.toScreen(p);
       const L = this.stage.layout;
       this.snow.impulse(s.x, s.y, Math.min(L.w, L.h) * (0.25 + strength * 0.25), 160 + strength * 260);
     }
+  }
+
+  /** A hot effect on the board (sparks, a glow, a laser, lightning): the lying snow melts there. */
+  private heat(p: Pt, power: number, radiusSq: number, to?: Pt): void {
+    if (radiusSq > 0) this.boardSnow?.melt(p.x, p.y, power, radiusSq, to?.x, to?.y);
   }
 
   update(realDtMs: number): void {

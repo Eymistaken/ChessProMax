@@ -36,6 +36,8 @@ import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type Apply
 import type { IntroInfo } from './fx/shots.ts';
 import { season, seasonKey, XMAS_PIECE_SET } from './core/season.ts';
 import { Winter } from './fx/winter/index.ts';
+import { UiSnow } from './ui/uiSnow.ts';
+import { applyXmasDecor } from './ui/xmasDecor.ts';
 import { captionSeason } from './fx/captions.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
@@ -130,6 +132,8 @@ export class App {
   private shownExplore = -1;
   /** The New Year season on the canvas (snow, lights); idle outside the season. */
   winter!: Winter;
+  /** Snow on the menus and buttons in the New Year season. */
+  private uiSnow = new UiSnow();
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -227,6 +231,8 @@ export class App {
     this.applySettings(settings.get(), []);
     settings.onChange((v, changed) => this.applySettings(v, changed));
     this.winter.setActive(season.xmas);
+    this.uiSnow.setActive(season.xmas);
+    applyXmasDecor(season.xmas);
     // The calendar may cross into (or out of) the season while the game is open.
     window.setInterval(() => {
       if (this.mode === 'menu') this.syncSeason();
@@ -239,6 +245,8 @@ export class App {
     this.hud.layout(this.stage.physLayout);
 
     window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
+    // Touches the board claims (see BoardInput) may come without pointer events.
+    window.addEventListener('touchend', () => audio.unlock(), { capture: true });
     window.addEventListener('keydown', (e) => this.onKey(e));
     onAndroidBack(() => this.onBack());
     // Leaving the app silences it (Android sends its own events: the WebView
@@ -305,6 +313,7 @@ export class App {
     this.fx.sp.density = this.fx.wp.density;
     this.stage.grain.visible = q >= 1;
     this.winter?.setQuality(q);
+    this.uiSnow.setQuality(q);
     const res = this.resolutionFor(q);
     const r = this.stage.app.renderer;
     if (Math.abs(r.resolution - res) > 0.01) {
@@ -326,6 +335,7 @@ export class App {
     this.stage.camera.shakeEnabled = s.fx.shake;
     this.stage.camera.shakeScale = s.photosensitiveSafe ? 0.4 : 1;
     this.winter?.setOptions({ particles: s.fx.particles, gentle: s.photosensitiveSafe, intensity: s.fxIntensity });
+    this.uiSnow.setOptions({ particles: s.fx.particles, gentle: s.photosensitiveSafe });
     if (!all && has('holiday')) this.syncSeason();
     audio.setVolumes({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume * (this.mode === 'menu' ? 0.35 : 1), ui: s.uiVolume });
     this.director.musicOn = s.musicVolume > 0.01;
@@ -371,6 +381,8 @@ export class App {
     captionSeason.xmas = season.xmas;
     this.syncHolidayPieces();
     this.winter?.setActive(season.xmas);
+    this.uiSnow.setActive(season.xmas);
+    applyXmasDecor(season.xmas);
     // The title screen's music changes with the season at once.
     if (changed && this.mode === 'menu' && this.director?.musicOn) audio.music.play('calm', { force: true, fadeMs: 2200 });
   }
@@ -748,6 +760,12 @@ export class App {
     const p = this.stage.screenToWorld(c.x, c.y);
     if (!this.stage.squareAt(p.x, p.y)) return;
     e.preventDefault();
+    // Scrolling made by a finger on the board (touch drivers that turn a drag
+    // into wheel steps) is not a request to step through the game.
+    if (this.input.pressing || e.buttons !== 0) {
+      this.wheelAcc = 0;
+      return;
+    }
     const now = performance.now();
     if (now - this.wheelAt > 300) this.wheelAcc = 0;
     this.wheelAt = now;

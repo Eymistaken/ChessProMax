@@ -168,6 +168,13 @@ export class Fx {
    * snow uses it to blow the flakes and the lying snow away.
    */
   onImpulse: ((p: Pt, strength: number, radiusSq: number) => void) | null = null;
+  /**
+   * Called when a hot effect shows on the board (sparks, embers, a glow, light
+   * rays, a light pillar, a lit square, a laser, lightning) at a world point,
+   * with a power of about 0.5 to 1.5 and a reach in squares; a laser passes
+   * the far end of its line as `to`. The seasonal snow melts there.
+   */
+  onHeat: ((p: Pt, power: number, radiusSq: number, to?: Pt) => void) | null = null;
   private tiltHolder = new Container();
   private tiltRT: RenderTexture | null = null;
   private tiltMesh: PerspectiveMesh | null = null;
@@ -872,6 +879,7 @@ export class Fx {
   ): void {
     if (kind === 'dust' || kind === 'debris') this.onImpulse?.(p, 0.3 + power * 0.3, 0.32 + Math.min(0.2, power * 0.1));
     if (!this.on.particles) return;
+    if (kind === 'sparks' || kind === 'embers' || kind === 'glow' || kind === 'rays' || kind === 'electric') this.onHeat?.(p, power, 0.5 + Math.min(0.4, power * 0.2));
     const P = this.wp;
     const pw = power * (0.4 + 0.6 * this.I);
     const cols = [...colors];
@@ -988,6 +996,7 @@ export class Fx {
   /** Vertical light pillar dropping onto a point. */
   async pillar(p: Pt, color = 0xfff2c8, dur = 900, widthSq = 1.2): Promise<void> {
     if (!this.on.lights) return;
+    this.onHeat?.(p, 1.1, widthSq * 0.7);
     const s = new Sprite(beamTexture());
     s.anchor.set(0.5, 1);
     s.blendMode = 'add';
@@ -1007,6 +1016,7 @@ export class Fx {
 
   /** Laser beam from a to b (world). Draws in, holds, fades. */
   async beam(a: Pt, b: Pt, color = 0xff3b2f, dur = 700, thickSq = 0.22): Promise<void> {
+    this.onHeat?.(a, 0.6 + thickSq * 2, 0.2 + thickSq, b);
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     const ang = Math.atan2(b.y - a.y, b.x - a.x);
     const outer = new Sprite(laserTexture());
@@ -1147,6 +1157,7 @@ export class Fx {
 
   /** Jagged lightning bolt between two points. */
   async lightning(a: Pt, b: Pt, color = 0x9fe6ff, dur = 260): Promise<void> {
+    this.onHeat?.(b, 1.3, 0.7);
     const g = new Graphics();
     g.blendMode = 'add';
     this.worldTop.addChild(g);
@@ -1261,6 +1272,7 @@ export class Fx {
     if (view.destroyed || !this.on.lights) return () => {};
     const S = this.sq;
     const peak = opts.intensity ?? 1;
+    this.onHeat?.({ x: view.x, y: view.y }, 0.8 * peak, 0.8);
     const white = (c: number, k: number) => {
       const r = (c >> 16) & 255;
       const g = (c >> 8) & 255;

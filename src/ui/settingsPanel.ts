@@ -250,6 +250,17 @@ export function openSettings(onClose?: () => void): void {
 
   const render = () => {
     body.replaceChildren(
+      // Only while the season runs, and first: the New Year mode can be turned off (and back on).
+      ...(calendarSeason()
+        ? [
+            h(
+              'section',
+              { class: 'set-section set-holiday' },
+              h('h3', {}, t('sHolidaySection')),
+              toggle(t('sHoliday'), () => s().holiday !== 'off', (v) => settings.update({ holiday: v ? 'auto' : 'off' }), t('sHolidayDesc')),
+            ),
+          ]
+        : []),
       section(
         t('sFx'),
         segmented<FxPreset>('', [['clean', t('presetClean')], ['cinematic', t('presetCinematic')], ['chaos', t('presetChaos')], ['custom', t('presetCustom')]], () => s().fxPreset, (v) => {
@@ -338,13 +349,6 @@ export function openSettings(onClose?: () => void): void {
             ),
           ),
         )),
-        // Only while the season runs: the New Year theme can be turned off (and back on).
-        ...(calendarSeason()
-          ? [
-              segmented<Settings['holiday']>(t('sHoliday'), [['auto', t('sOn')], ['off', t('sOff')]], () => s().holiday, (v) => settings.update({ holiday: v })),
-              h('p', { class: 'set-note' }, t('sHolidayDesc')),
-            ]
-          : []),
         segmented<Settings['captionLang']>(t('sCaptionLang'), [['tr', 'Türkçe'], ['en', 'English'], ['mix', t('sMix')]], () => s().captionLang, (v) => settings.update({ captionLang: v })),
         segmented<Settings['lang']>(t('sUiLang'), [['tr', 'Türkçe'], ['en', 'English']], () => s().lang, (v) => {
           settings.update({ lang: v });

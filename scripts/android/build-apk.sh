@@ -18,7 +18,8 @@
 #   Release signing, one of:
 #     ANDROID_KEYSTORE_PATH + ANDROID_KEYSTORE_PASSWORD + ANDROID_KEY_ALIAS + ANDROID_KEY_PASSWORD
 #     ANDROID_KEYSTORE_PROPERTIES  path to a keystore.properties file
-#                                  [~/.config/chesspromax-android/keystore.properties]
+#                                  [~/.config/chesspromax-android/keystore.properties,
+#                                   then keys/android/keystore.properties in the project]
 #   ANDROID_CERT_SHA256  expected signing certificate SHA-256; the build fails
 #                      when the APK is signed with any other key
 #   ALLOW_UNSIGNED=1   build without a key (the APK is unsigned and cannot be installed)
@@ -69,6 +70,9 @@ if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
   echo "    signing: keystore from ANDROID_KEYSTORE_PATH"
 else
   PROPS="${ANDROID_KEYSTORE_PROPERTIES:-$HOME/.config/chesspromax-android/keystore.properties}"
+  if [ -z "${ANDROID_KEYSTORE_PROPERTIES:-}" ] && [ ! -f "$PROPS" ] && [ -f "$ROOT/keys/android/keystore.properties" ]; then
+    PROPS="$ROOT/keys/android/keystore.properties"
+  fi
   if [ -f "$PROPS" ]; then
     echo "    signing: $PROPS"
   elif [ "${ALLOW_UNSIGNED:-}" = 1 ]; then

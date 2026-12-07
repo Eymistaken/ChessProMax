@@ -227,7 +227,8 @@ const tr = {
   updDismiss: 'Gizle',
   updDone: '{v} sürümüne güncellendi',
   appTaglineXmas: 'Mutlu yıllar',
-  sHoliday: 'Yılbaşı teması',
+  sHolidaySection: 'Yılbaşı',
+  sHoliday: 'Yılbaşı modu',
   sHolidayDesc: 'Aralık başından 6 Ocak\'a kadar: kar, ışıklar, yılbaşı taşları ve yılbaşına özel edit\'ler. Sezon bitince her şey eski hâline döner.',
   sSeasonal: 'Yılbaşı',
 };
@@ -460,7 +461,8 @@ const en: Dict = {
   updDismiss: 'Hide',
   updDone: 'Updated to {v}',
   appTaglineXmas: 'Happy New Year',
-  sHoliday: 'New Year theme',
+  sHolidaySection: 'New Year',
+  sHoliday: 'New Year mode',
   sHolidayDesc: 'From the start of December to January 6: snow, lights, the holiday pieces and New Year edits. When the season ends everything goes back to how it was.',
   sSeasonal: 'New Year',
 };

@@ -12,3 +12,8 @@ dist-selftest
 deploy-*.zip
 /edits/
 __pycache__/
+# Signing keys: a copy lives in /keys (never committed, the repository is public).
+/keys/
+*.keystore
+*.jks
+keystore.properties

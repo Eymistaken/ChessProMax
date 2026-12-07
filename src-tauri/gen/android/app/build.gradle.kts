@@ -30,8 +30,9 @@ fun versionCodeOf(version: String): Int {
 //  1. Environment (CI): ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD,
 //     ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
 //  2. Otherwise a keystore.properties file (keys: storeFile, storePassword,
-//     keyAlias, keyPassword) at $ANDROID_KEYSTORE_PROPERTIES or
-//     ~/.config/chesspromax-android/keystore.properties.
+//     keyAlias, keyPassword) at $ANDROID_KEYSTORE_PROPERTIES,
+//     ~/.config/chesspromax-android/keystore.properties or keys/android/ in
+//     the project (a folder git ignores; the repository is public).
 // Without either, release builds are left unsigned.
 data class ReleaseKey(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
 
@@ -46,10 +47,12 @@ fun releaseKey(): ReleaseKey? {
             required("ANDROID_KEY_PASSWORD"),
         )
     }
-    val propsFile = File(
-        env("ANDROID_KEYSTORE_PROPERTIES")
-            ?: "${System.getProperty("user.home")}/.config/chesspromax-android/keystore.properties"
-    )
+    val propsFile = env("ANDROID_KEYSTORE_PROPERTIES")?.let { File(it) }
+        ?: listOf(
+            File("${System.getProperty("user.home")}/.config/chesspromax-android/keystore.properties"),
+            rootProject.projectDir.resolve("../../../keys/android/keystore.properties").normalize(),
+        ).firstOrNull { it.isFile }
+        ?: return null
     if (!propsFile.isFile) return null
     val props = Properties().apply { propsFile.inputStream().use { load(it) } }
     fun required(key: String) = props.getProperty(key)?.takeIf { it.isNotBlank() }

@@ -1,6 +1,18 @@
 import type { Stage } from './stage.ts';
 import type { BoardView, PieceView } from './board.ts';
 
+/** The fields of a pointer event the input reads (touch events are turned into these too). */
+interface Press {
+  pointerId: number;
+  pointerType: string;
+  button: number;
+  clientX: number;
+  clientY: number;
+}
+
+/** Pointer ids for touches that arrive without pointer events (kept clear of real ids). */
+const TOUCH_ID_BASE = 1_000_000;
+
 export interface InputDelegate {
   /** Whether pieces can be picked up at all right now (to move, or to premove). */
   enabled(): boolean;
@@ -40,17 +52,51 @@ export class BoardInput {
   private dragging: PieceView | null = null;
   private dragOrigin: string | null = null;
   private wasSelectedOnDown = false;
+  /** The browser sends pointer events for touches (most do; the Linux app's WebKitGTK may not). */
+  private touchPointers = false;
+  /** When a finger last touched the board (ms, performance clock). */
+  private touchAt = -1e9;
 
   constructor(private stage: Stage, private board: BoardView, private d: InputDelegate) {
     const c = stage.app.canvas;
-    c.addEventListener('pointerdown', (e) => this.down(e));
+    c.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') this.touchPointers = true;
+      this.down(e);
+    });
     window.addEventListener('pointermove', (e) => this.move(e));
     window.addEventListener('pointerup', (e) => this.up(e));
     window.addEventListener('pointercancel', (e) => this.cancel(e));
     c.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Touches on the board are claimed outright. A touch nobody claims is
+    // handed to the platform's gestures: WebKitGTK (the Linux app) and some
+    // smart-board touch drivers turn a drag into scrolling, which reached the
+    // board as mouse-wheel steps through the game instead of moving the
+    // piece. Where the browser sends no pointer events for touches, the
+    // touches drive the board themselves.
+    const touch = (fn: (p: Press) => void) => (e: TouchEvent) => {
+      this.touchAt = performance.now();
+      if (e.cancelable) e.preventDefault();
+      if (this.touchPointers) return;
+      for (const t of Array.from(e.changedTouches)) {
+        fn({ pointerId: TOUCH_ID_BASE + t.identifier, pointerType: 'touch', button: 0, clientX: t.clientX, clientY: t.clientY });
+      }
+    };
+    const opts = { passive: false };
+    c.addEventListener('touchstart', touch((p) => this.down(p)), opts);
+    c.addEventListener('touchmove', touch((p) => this.move(p)), opts);
+    c.addEventListener('touchend', touch((p) => this.up(p)), opts);
+    c.addEventListener('touchcancel', touch((p) => this.cancel(p)), opts);
   }
 
-  private world(e: PointerEvent): { x: number; y: number } {
+  /**
+   * A finger or button is down on the board, or a finger was a moment ago.
+   * Wheel events then come from a touch gesture, not from a mouse wheel.
+   */
+  get pressing(): boolean {
+    return this.pointerId !== null || performance.now() - this.touchAt < 500;
+  }
+
+  private world(e: Press): { x: number; y: number } {
     const c = this.stage.fromClient(e.clientX, e.clientY);
     return this.stage.screenToWorld(c.x, c.y);
   }
@@ -127,7 +173,7 @@ export class BoardInput {
     v.zIndex = 10;
   }
 
-  private down(e: PointerEvent): void {
+  private down(e: Press): void {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (this.pointerId !== null) return;
     const p = this.world(e);
@@ -165,7 +211,7 @@ export class BoardInput {
     }
   }
 
-  private move(e: PointerEvent): void {
+  private move(e: Press): void {
     if (e.pointerId !== this.pointerId || !this.downSq) return;
     const dist = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y);
     if (!this.dragging) {
@@ -193,7 +239,7 @@ export class BoardInput {
     this.board.setHover(this.isTarget(over) ? over : null);
   }
 
-  private up(e: PointerEvent): void {
+  private up(e: Press): void {
     if (e.pointerId !== this.pointerId) return;
     this.pointerId = null;
     const p = this.world(e);
@@ -226,7 +272,7 @@ export class BoardInput {
     this.downSq = null;
   }
 
-  private cancel(e: PointerEvent): void {
+  private cancel(e: Press): void {
     if (e.pointerId !== this.pointerId) return;
     this.cancelDrag();
     this.pointerId = null;

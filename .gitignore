@@ -11,3 +11,4 @@ src-tauri/gen/
 dist-selftest
 deploy-*.zip
 /edits/
+__pycache__/

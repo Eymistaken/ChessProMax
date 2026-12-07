@@ -1,7 +1,7 @@
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { Color, PieceType } from '../analysis/types.ts';
 import type { Stage } from './stage.ts';
-import { radialTexture } from './textures.ts';
+import { radialTexture, tagPieceSide } from './textures.ts';
 import { clock, E, type Ease } from '../fx/tween.ts';
 
 export interface BoardTheme {
@@ -45,6 +45,8 @@ export class PieceView extends Container {
   type: PieceType;
   /** Base display size (square size). */
   baseSize = 64;
+  /** Current lift (0 = standing on the board), as last set by setLift. */
+  lift = 0;
 
   constructor(tex: Texture, color: Color, type: PieceType, square: string) {
     super();
@@ -70,6 +72,7 @@ export class PieceView extends Container {
 
   /** Visual lift (0 = on board). Raises the sprite and grows the shadow. */
   setLift(l: number): void {
+    this.lift = l;
     const s = 1 + l * 0.16;
     this.sprite.scale.set((this.baseSize / this.sprite.texture.width) * s);
     this.sprite.y = -l * this.baseSize * 0.12;
@@ -85,11 +88,24 @@ export interface PieceTextures {
   size: number;
 }
 
+/** File type of each piece set's images (SVG unless the manifest says otherwise). */
+const PIECE_EXT = new Map<string, 'svg' | 'png'>();
+
+export function registerPieceFormats(sets: readonly { id: string; ext?: 'svg' | 'png' }[]): void {
+  for (const s of sets) PIECE_EXT.set(s.id, s.ext ?? 'svg');
+}
+
+/** URL of one piece image of a set. */
+export function pieceUrl(set: string, code: string): string {
+  const base = import.meta.env.BASE_URL || './';
+  return `${base}assets/pieces/${set}/${code}.${PIECE_EXT.get(set) ?? 'svg'}`;
+}
+
 async function rasterizeSvg(url: string, size: number): Promise<HTMLCanvasElement> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  const svgText = await res.text();
-  const blob = new Blob([svgText], { type: 'image/svg+xml' });
+  const png = url.endsWith('.png');
+  const blob = png ? await res.blob() : new Blob([await res.text()], { type: 'image/svg+xml' });
   const objUrl = URL.createObjectURL(blob);
   try {
     const img = new Image();
@@ -123,7 +139,6 @@ function glyphCanvas(color: Color, type: PieceType, size: number): HTMLCanvasEle
 }
 
 export async function loadPieceTextures(set: string, size: number): Promise<PieceTextures> {
-  const base = import.meta.env.BASE_URL || './';
   const tex = new Map<string, Texture>();
   const canvases = new Map<string, HTMLCanvasElement>();
   const codes: [Color, PieceType][] = [];
@@ -133,16 +148,18 @@ export async function loadPieceTextures(set: string, size: number): Promise<Piec
       const code = pieceCode(c, t);
       let cv: HTMLCanvasElement;
       try {
-        cv = await rasterizeSvg(`${base}assets/pieces/${set}/${code}.svg`, size);
+        cv = await rasterizeSvg(pieceUrl(set, code), size);
       } catch {
         try {
-          cv = await rasterizeSvg(`${base}assets/pieces/cburnett/${code}.svg`, size);
+          cv = await rasterizeSvg(pieceUrl('cburnett', code), size);
         } catch {
           cv = glyphCanvas(c, t, size);
         }
       }
       canvases.set(code, cv);
-      tex.set(code, Texture.from(cv));
+      const t2 = Texture.from(cv);
+      tagPieceSide(t2, c);
+      tex.set(code, t2);
     }),
   );
   return { set, tex, canvases, size };
@@ -171,6 +188,8 @@ export class BoardView {
   held: PieceView | null = null;
   showCoords = true;
   showDots = true;
+  /** Seasonal dressing drawn over the squares, under the coordinates and highlights (snow, lights). */
+  overlay = new Container();
 
   private squares = new Graphics();
   private frame = new Graphics();
@@ -195,7 +214,7 @@ export class BoardView {
     this.shadow.anchor.set(0.5);
     this.shadow.tint = 0x000000;
     this.shadow.alpha = 0.75;
-    stage.boardLayer.addChild(this.shadow, this.frame, this.squares, this.coords);
+    stage.boardLayer.addChild(this.shadow, this.frame, this.squares, this.overlay, this.coords);
     this.checkGlow = new Sprite(radialTexture(256, 0.05, 1.2));
     this.checkGlow.anchor.set(0.5);
     this.checkGlow.tint = 0xff2a1f;

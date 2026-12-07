@@ -24,11 +24,13 @@ export interface MusicEntry {
   bpm?: number;
   durationSec?: number;
   loop?: boolean;
+  /** Seasonal track: only played while that season runs (see core/season.ts). */
+  season?: string;
 }
 
 export interface Manifest {
   version: number;
-  pieces: { id: string; name: string; author?: string; license?: string; source?: string }[];
+  pieces: { id: string; name: string; author?: string; license?: string; source?: string; ext?: 'svg' | 'png'; season?: string }[];
   defaultPieces?: string;
   sfx: Record<string, SfxEntry[]>;
   music: MusicEntry[];
@@ -571,6 +573,85 @@ export class AudioEngine {
       case 'shimmer':
         for (let i = 0; i < 7; i++) osc('sine', 2400 + i * 410, 2600 + i * 410, 0.7, 0.05, 0.03 + i * 0.02);
         break;
+      // ---- New Year season (synthesized) ----
+      case 'jingle': {
+        // Sleigh bells: a few shakes, each a cluster of small detuned bells over a metallic hiss.
+        const shakes = 4;
+        for (let k = 0; k < shakes; k++) {
+          const st = t + k * 0.11 + Math.random() * 0.02;
+          for (let i = 0; i < 5; i++) {
+            const f = 2800 + Math.random() * 2600;
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(f, st);
+            this.env(g, st + i * 0.008, 0.002, 0.05 * (1 - k * 0.12), 0.22 + Math.random() * 0.12);
+            o.connect(g).connect(out);
+            o.start(st);
+            o.stop(st + 0.5);
+          }
+          const s = ctx.createBufferSource();
+          s.buffer = this.noise();
+          const f = ctx.createBiquadFilter();
+          f.type = 'highpass';
+          f.frequency.value = 6500;
+          const g = ctx.createGain();
+          this.env(g, st, 0.003, 0.09 * (1 - k * 0.12), 0.12);
+          s.connect(f).connect(g).connect(out);
+          s.start(st, Math.random());
+          s.stop(st + 0.2);
+        }
+        break;
+      }
+      case 'firework': {
+        // Launch whistle, then a dull pop and a crackle of falling sparks.
+        osc('sine', 900, 2400, 0.55, 0.05, 0.02);
+        const pop = t + 0.6;
+        const s = ctx.createBufferSource();
+        s.buffer = this.noise();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1800, pop);
+        lp.frequency.exponentialRampToValueAtTime(120, pop + 0.7);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.setValueAtTime(0.0001, pop);
+        g.gain.exponentialRampToValueAtTime(0.7, pop + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, pop + 0.8);
+        s.connect(lp).connect(g).connect(out);
+        s.start(t, Math.random());
+        s.stop(pop + 0.9);
+        for (let i = 0; i < 26; i++) {
+          const ct = pop + 0.12 + Math.random() * 0.9;
+          const c = ctx.createBufferSource();
+          c.buffer = this.noise();
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 2500 + Math.random() * 4000;
+          bp.Q.value = 3;
+          const cg = ctx.createGain();
+          this.env(cg, ct, 0.001, 0.12 + Math.random() * 0.1, 0.03);
+          c.connect(bp).connect(cg).connect(out);
+          c.start(ct, Math.random());
+          c.stop(ct + 0.06);
+        }
+        break;
+      }
+      case 'pop':
+        // A cork, a gift lid.
+        osc('sine', 520, 140, 0.09, 0.35, 0.001);
+        noise(0.05, 0.25, 'bandpass', 1800, 600, 0.001, 2);
+        break;
+      case 'crunch':
+        // Boots in fresh snow: a short band of grainy noise.
+        noise(0.16, 0.22, 'bandpass', 900, 2600, 0.01, 0.8);
+        noise(0.09, 0.12, 'highpass', 4000, 3000, 0.005, 0.7);
+        break;
+      case 'frost':
+        // Ice spreading: a rising glassy hiss with a few crackles.
+        noise(0.9, 0.12, 'highpass', 3000, 9000, 0.3, 1);
+        for (let i = 0; i < 9; i++) osc('sine', 3500 + Math.random() * 3000, 2000, 0.08, 0.04, 0.001 + i * 0.09);
+        break;
       default:
         noise(0.08, 0.4, 'bandpass', 1200, 800, 0.002, 1.5);
     }
@@ -613,9 +694,15 @@ export class MusicPlayer {
     }
   }
 
+  /** The season in effect (set by the app); seasonal tracks play only then. */
+  season: string | null = null;
+
   private tracksFor(mood: Mood): MusicEntry[] {
-    const all = this.engine.manifest.music;
-    let list = all.filter((m) => m.mood === mood);
+    const all = this.engine.manifest.music.filter((m) => !m.season || m.season === this.season);
+    // In season, its own tracks take a mood they suit most of the time (always on the title screen's calm).
+    const seasonal = this.season ? all.filter((m) => m.season === this.season && m.mood === mood) : [];
+    if (seasonal.length && (mood === 'calm' || Math.random() < 0.6)) return seasonal;
+    let list = all.filter((m) => m.mood === mood && !m.season);
     if (!list.length) {
       const fallback: Record<Mood, Mood[]> = {
         calm: ['tense', 'epic'],
@@ -625,7 +712,7 @@ export class MusicPlayer {
         victory: ['epic', 'intense'],
       };
       for (const f of fallback[mood]) {
-        list = all.filter((m) => m.mood === f);
+        list = all.filter((m) => m.mood === f && !m.season);
         if (list.length) break;
       }
     }

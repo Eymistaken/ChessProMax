@@ -1,0 +1,260 @@
+/*
+ * New Year season (1 December – 6 January). Every rule here is scoped to
+ * html.xmas, which src/core/season.ts sets only while the season runs and
+ * the player has not turned the theme off; outside it this file does
+ * nothing. html.calm (photosensitive mode) stops the twinkling.
+ */
+
+html.xmas {
+  --ink: #070b14;
+  --ink-2: #0b1120;
+  --ink-3: #121a2c;
+  --bone: #eef3fb;
+  --bone-2: #c3cfe2;
+  --muted: #8390a8;
+  --line: rgba(214, 228, 255, 0.13);
+  --line-2: rgba(214, 228, 255, 0.26);
+  --red: #ff3b4a;
+  --red-deep: #c4161c;
+  --gold: #f6c453;
+  --pine: #2fa35a;
+  --frost: #bfe3ff;
+  /* A lumpy strip of snow with a few drips, to lie on top of edges and letters. */
+  --snow-strip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 16' preserveAspectRatio='none'%3E%3Cpath fill='%23ffffff' d='M0 7 Q6 1 13 5 T27 4 Q33 0 40 5 T55 3 Q62 1 68 6 T84 4 Q91 0 98 5 T113 4 Q117 3 120 6 V11 Q114 12 110 11 Q108 16 105 11 L82 11 Q79 15 76 11 L44 11 Q41 16 38 11 L18 11 Q15 14 12 11 L0 11 Z'/%3E%3Cpath fill='%23d9e6f7' d='M0 11 L120 11 L120 12 Q110 12.5 100 12 Q90 12.5 80 12 Q60 12.5 40 12 Q20 12.5 0 12 Z'/%3E%3C/svg%3E");
+  --santa-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 84'%3E%3Cdefs%3E%3ClinearGradient id='r' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff4b4b'/%3E%3Cstop offset='1' stop-color='%23a90f19'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M12 64 C18 30 42 8 70 10 C86 11 94 22 88 30 C80 24 70 24 64 32 C58 42 62 54 64 64 Z' fill='url(%23r)'/%3E%3Crect x='6' y='58' width='66' height='16' rx='8' fill='%23f4f8ff'/%3E%3Ccircle cx='90' cy='32' r='9' fill='%23f4f8ff'/%3E%3C/svg%3E");
+  --garland: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 46'%3E%3Cpath d='M0 6 Q80 34 160 6' fill='none' stroke='%23123d22' stroke-width='9' stroke-linecap='round'/%3E%3Cpath d='M0 6 Q80 34 160 6' fill='none' stroke='%232a7a43' stroke-width='5' stroke-dasharray='3 4' stroke-linecap='round'/%3E%3Cpath d='M0 3 Q80 29 160 3' fill='none' stroke='%23ffffff' stroke-opacity='.75' stroke-width='3' stroke-linecap='round'/%3E%3Cg%3E%3Ccircle cx='26' cy='22' r='5' fill='%23ff3b30'%3E%3Canimate attributeName='opacity' values='1;.35;1' dur='2.4s' repeatCount='indefinite'/%3E%3C/circle%3E%3Ccircle cx='58' cy='31' r='5' fill='%23ffc93c'%3E%3Canimate attributeName='opacity' values='.4;1;.4' dur='1.9s' repeatCount='indefinite'/%3E%3C/circle%3E%3Ccircle cx='102' cy='31' r='5' fill='%2334c759'%3E%3Canimate attributeName='opacity' values='1;.4;1' dur='2.1s' repeatCount='indefinite'/%3E%3C/circle%3E%3Ccircle cx='134' cy='22' r='5' fill='%233d8bff'%3E%3Canimate attributeName='opacity' values='.45;1;.45' dur='2.7s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/g%3E%3C/svg%3E");
+  --garland-still: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 46'%3E%3Cpath d='M0 6 Q80 34 160 6' fill='none' stroke='%23123d22' stroke-width='9' stroke-linecap='round'/%3E%3Cpath d='M0 6 Q80 34 160 6' fill='none' stroke='%232a7a43' stroke-width='5' stroke-dasharray='3 4' stroke-linecap='round'/%3E%3Cpath d='M0 3 Q80 29 160 3' fill='none' stroke='%23ffffff' stroke-opacity='.75' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='26' cy='22' r='5' fill='%23ff3b30'/%3E%3Ccircle cx='58' cy='31' r='5' fill='%23ffc93c'/%3E%3Ccircle cx='102' cy='31' r='5' fill='%2334c759'/%3E%3Ccircle cx='134' cy='22' r='5' fill='%233d8bff'/%3E%3C/svg%3E");
+}
+
+html.xmas,
+html.xmas body {
+  background: var(--ink);
+}
+
+/* ------------------------------------------------------------------ */
+/* Title screen                                                        */
+/* ------------------------------------------------------------------ */
+
+html.xmas .home {
+  background: linear-gradient(90deg, rgba(7, 11, 20, 0.97) 0%, rgba(7, 11, 20, 0.88) 30%, rgba(7, 11, 20, 0.22) 44%, rgba(7, 11, 20, 0) 52%);
+}
+
+/* A pine garland with lights swagged along the top of the screen. */
+html.xmas .home::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--sat);
+  height: clamp(30px, 5vh, 46px);
+  background: var(--garland) repeat-x 0 0 / auto 100%;
+  pointer-events: none;
+  z-index: 3;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45));
+}
+
+html.xmas.calm .home::before {
+  background-image: var(--garland-still);
+}
+
+html.xmas .brand-kicker {
+  color: var(--frost);
+}
+
+/* The kicker's dash becomes a candy cane. */
+html.xmas .brand-kicker::before {
+  height: 5px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(-45deg, #fff 0 5px, var(--red) 5px 10px);
+}
+
+html.xmas .brand-title span {
+  position: relative;
+  width: fit-content;
+}
+
+/* Snow lying on the letters of both title lines. */
+html.xmas .brand-title span::after {
+  content: '';
+  position: absolute;
+  left: -0.02em;
+  right: -0.03em;
+  top: -0.085em;
+  height: 0.15em;
+  background: var(--snow-strip) repeat-x 0 0 / 0.9em 100%;
+  filter: drop-shadow(0 0.02em 0.02em rgba(80, 110, 160, 0.5));
+  pointer-events: none;
+}
+
+/* A Santa hat on the P of PRO. */
+html.xmas .brand-title em {
+  position: relative;
+  display: inline-block;
+}
+
+html.xmas .brand-title em::before {
+  content: '';
+  position: absolute;
+  left: -0.17em;
+  top: -0.34em;
+  width: 0.56em;
+  height: 0.47em;
+  background: var(--santa-hat) no-repeat center / contain;
+  transform: rotate(-16deg);
+  filter: drop-shadow(0 0.03em 0.04em rgba(0, 0, 0, 0.5));
+  z-index: 1;
+}
+
+/* The gold rule turns into a string of lights. */
+html.xmas .brand-rule {
+  width: 168px;
+  height: 14px;
+  margin-top: 22px;
+  background:
+    radial-gradient(circle at 7px 9px, #ff3b30 0 3.4px, transparent 4.5px) 0 0 / 56px 14px repeat-x,
+    radial-gradient(circle at 21px 9px, #ffc93c 0 3.4px, transparent 4.5px) 0 0 / 56px 14px repeat-x,
+    radial-gradient(circle at 35px 9px, #34c759 0 3.4px, transparent 4.5px) 0 0 / 56px 14px repeat-x,
+    radial-gradient(circle at 49px 9px, #3d8bff 0 3.4px, transparent 4.5px) 0 0 / 56px 14px repeat-x,
+    linear-gradient(#1d4a2b, #1d4a2b) 0 5px / 100% 1.5px no-repeat;
+  filter: drop-shadow(0 0 4px rgba(255, 220, 150, 0.55));
+  animation: xmas-twinkle 2.6s ease-in-out infinite;
+}
+
+html.xmas.calm .brand-rule {
+  animation: none;
+}
+
+@keyframes xmas-twinkle {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 4px rgba(255, 220, 150, 0.55)) brightness(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 7px rgba(255, 220, 150, 0.8)) brightness(1.25);
+  }
+}
+
+html.xmas .mi-num {
+  color: var(--frost);
+  opacity: 0.7;
+}
+
+html.xmas .menu-item:hover .mi-num::before,
+html.xmas .menu-item:focus-visible .mi-num::before {
+  content: '❄ ';
+  color: var(--frost);
+}
+
+html.xmas .menu-item.primary .mi-label {
+  color: var(--gold);
+  text-shadow: 0 0 18px rgba(246, 196, 83, 0.35);
+}
+
+html.xmas .home-foot {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons: snow on the primary ones, a festive red                     */
+/* ------------------------------------------------------------------ */
+
+html.xmas .btn.primary {
+  position: relative;
+  background: linear-gradient(180deg, #ff4b57, #d61f2c);
+  border-color: #ff4b57;
+  box-shadow: 0 6px 18px rgba(214, 31, 44, 0.35);
+}
+
+html.xmas .btn.primary:hover {
+  background: linear-gradient(180deg, #ff6370, #e12b38);
+}
+
+html.xmas .btn.primary::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: -7px;
+  height: 11px;
+  background: var(--snow-strip) repeat-x 0 0 / 60px 100%;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgba(60, 80, 120, 0.45));
+}
+
+/* ------------------------------------------------------------------ */
+/* Panels: frosted glass with a drift of snow on the top edge          */
+/* ------------------------------------------------------------------ */
+
+html.xmas .composer-inner,
+html.xmas .review,
+html.xmas .modal,
+html.xmas .sheet,
+html.xmas .drawer-head {
+  /* The drift is a background layer: it stays on the top edge while the content scrolls. */
+  background:
+    var(--snow-strip) repeat-x 0 -1px / 90px 13px,
+    linear-gradient(180deg, rgba(16, 24, 42, 0.97), rgba(9, 14, 26, 0.97));
+  border-color: var(--line-2);
+}
+
+html.xmas .drawer {
+  background: linear-gradient(180deg, #101a2e, #090e1a);
+  border-color: var(--line-2);
+}
+
+html.xmas .composer-inner,
+html.xmas .review,
+html.xmas .modal {
+  box-shadow:
+    0 50px 100px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(214, 228, 255, 0.12);
+}
+
+html.xmas .drawer-head {
+  padding-top: calc(24px + var(--sat));
+}
+
+html.xmas .set-section h3 {
+  color: var(--frost);
+}
+
+/* ------------------------------------------------------------------ */
+/* In game                                                             */
+/* ------------------------------------------------------------------ */
+
+/* Snow on the player strips, like on a ledge. */
+html.xmas .card {
+  background: linear-gradient(180deg, rgba(214, 228, 255, 0.06), rgba(214, 228, 255, 0.015));
+  border-color: var(--line);
+}
+
+html.xmas .card::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: -6px;
+  height: 9px;
+  background: var(--snow-strip) repeat-x 0 0 / 70px 100%;
+  pointer-events: none;
+  opacity: 0.95;
+}
+
+html.xmas .card[data-active]::before {
+  background: linear-gradient(180deg, var(--red), var(--gold));
+}
+
+html.xmas .curtain-kicker {
+  color: var(--frost);
+}
+
+html.xmas .toast {
+  border-color: var(--line-2);
+}
+
+/* The holiday set in the piece picker gets a little snowflake. */
+html.xmas .piece-set.seasonal span::after,
+.piece-set.seasonal span::after {
+  content: ' ❄';
+  color: var(--frost, #bfe3ff);
+}

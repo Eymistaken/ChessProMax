@@ -45,6 +45,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Christmas set (seasonal)
+
+**Christmas** (`public/assets/pieces/xmas`, shown only from December 1 to January 6): the 32×32 pixel-art "xmas" pieces from [Xmass-chess](https://github.com/rescatorcz74-collab/Xmass-chess) by rescatorcz74-collab, licensed [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html) (the source repository's `LICENSE` file; full text in this repository's `LICENSE`). White is the Ice Kingdom (King Frost, Snow Queen, ice obelisk, icicle mage, ice horse, snowman); black is Santa and friends (Santa, angel, chimney, elf, reindeer, gingerbread man). Unlike the sets above, these are not taken from lichess: the original drawing code was transcribed to Python (`scripts/assets/xmas_pixel_port.py`) and written out as SVG pixel blocks (`scripts/assets/build_xmas_svgs.py`), framed to match the other sets; colors and shapes are unchanged.
+
 ## Sound effects
 
 All sound effects are CC0 1.0 (public domain dedication); credit is given as a courtesy. Each file was trimmed, faded, peak-normalized to -1 dBFS and re-encoded as Ogg Vorbis; a few were shortened, layered or processed as noted. Freesound files were taken from the sound's high-quality preview.
@@ -254,3 +258,12 @@ Loudness-normalized (EBU R128, -16 LUFS) and re-encoded as Ogg Vorbis; otherwise
 - "Heroic Age" Kevin MacLeod (incompetech.com) (music/heroic-age.ogg, mood: victory)  
   Licensed under Creative Commons: By Attribution 4.0 License  
   http://creativecommons.org/licenses/by/4.0/ - source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3
+- "Adeste Fideles Waltz" Kevin MacLeod (incompetech.com) (music/xmas-adeste-fideles.ogg, mood: calm, Christmas season only)  
+  Licensed under Creative Commons: By Attribution 4.0 License  
+  http://creativecommons.org/licenses/by/4.0/ - source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adeste%20Fideles%20Waltz.mp3
+- "Dance of the Sugar Plum Fairies" Kevin MacLeod (incompetech.com) (music/xmas-sugar-plum-fairies.ogg, mood: calm, Christmas season only)  
+  Licensed under Creative Commons: By Attribution 4.0 License  
+  http://creativecommons.org/licenses/by/4.0/ - source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dance%20Of%20The%20Sugar%20Plum%20Fairies.mp3
+- "Krampus Workshop" Kevin MacLeod (incompetech.com) (music/xmas-krampus-workshop.ogg, mood: epic, Christmas season only)  
+  Licensed under Creative Commons: By Attribution 4.0 License  
+  http://creativecommons.org/licenses/by/4.0/ - source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Krampus%20Workshop.mp3

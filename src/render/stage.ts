@@ -1,4 +1,4 @@
-import { Application, Container, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter } from 'pixi.js';
+import { Application, Container, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter, type Texture } from 'pixi.js';
 import { backdropTexture, noiseTexture, radialTexture, beamTexture } from './textures.ts';
 
 /** Safe-area insets in px (notches, rounded corners, gesture bars). */
@@ -466,11 +466,25 @@ export class Stage {
     }, null, UPDATE_PRIORITY.LOW);
   }
 
+  /**
+   * Swaps the backdrop and the tint of the ambient glow and the light beams
+   * (the seasonal theme); called with no argument it restores the default.
+   */
+  setAmbience(a?: { backdrop: Texture; glow: number; glowAlpha?: number; beams: number }): void {
+    this.backdrop.texture = a?.backdrop ?? backdropTexture();
+    this.backdrop.width = this.lastW || window.innerWidth;
+    this.backdrop.height = this.lastH || window.innerHeight;
+    this.ambientGlow.tint = a?.glow ?? 0xc98f4f;
+    this.ambientBase = a?.glowAlpha ?? 0.14;
+    for (const b of this.beams) b.tint = a?.beams ?? 0xffe2b8;
+  }
+
+  private ambientBase = 0.14;
   private ambT = 0;
   private animateAmbient(dt: number): void {
     this.ambT += dt / 1000;
     const L = this.layout;
-    this.ambientGlow.alpha = 0.14 + Math.sin(this.ambT * 0.6) * 0.03;
+    this.ambientGlow.alpha = this.ambientBase + Math.sin(this.ambT * 0.6) * 0.03;
     this.beams.forEach((b, i) => {
       b.rotation = Math.sin(this.ambT * 0.13 + i * 2.1) * 0.35 + (i - 1) * 0.28;
       b.x = L.w * (0.3 + i * 0.2) + Math.sin(this.ambT * 0.07 + i) * L.w * 0.05;

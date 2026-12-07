@@ -56,6 +56,15 @@
       "author": "RhosGFX",
       "license": "CC0-1.0",
       "source": "https://github.com/lichess-org/lila/tree/master/public/piece/rhosgfx"
+    },
+    {
+      "id": "xmas",
+      "name": "Christmas",
+      "author": "rescatorcz74-collab (Xmass-chess)",
+      "license": "GPL-3.0-only",
+      "source": "https://github.com/rescatorcz74-collab/Xmass-chess",
+      "ext": "svg",
+      "season": "xmas"
     }
   ],
   "defaultPieces": "cburnett",
@@ -1064,6 +1073,45 @@
       "bpm": 129,
       "durationSec": 91.5,
       "loop": false
+    },
+    {
+      "id": "xmas-adeste-fideles",
+      "file": "music/xmas-adeste-fideles.ogg",
+      "title": "Adeste Fideles Waltz",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adeste%20Fideles%20Waltz.mp3",
+      "mood": "calm",
+      "bpm": 105,
+      "durationSec": 134.3,
+      "loop": true,
+      "season": "xmas"
+    },
+    {
+      "id": "xmas-sugar-plum-fairies",
+      "file": "music/xmas-sugar-plum-fairies.ogg",
+      "title": "Dance of the Sugar Plum Fairies",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dance%20Of%20The%20Sugar%20Plum%20Fairies.mp3",
+      "mood": "calm",
+      "bpm": 120,
+      "durationSec": 104.0,
+      "loop": true,
+      "season": "xmas"
+    },
+    {
+      "id": "xmas-krampus-workshop",
+      "file": "music/xmas-krampus-workshop.ogg",
+      "title": "Krampus Workshop",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Krampus%20Workshop.mp3",
+      "mood": "epic",
+      "bpm": 120,
+      "durationSec": 91.9,
+      "loop": true,
+      "season": "xmas"
     }
   ],
   "credits": [
@@ -1114,6 +1162,12 @@
       "author": "RhosGFX",
       "license": "CC0-1.0",
       "source": "https://rhosgfx.itch.io/"
+    },
+    {
+      "what": "Chess pieces: Christmas pixel-art set (public/assets/pieces/xmas), SVG conversion of the \"xmas\" sprites from Xmass-chess",
+      "author": "rescatorcz74-collab",
+      "license": "GPL-3.0-only",
+      "source": "https://github.com/rescatorcz74-collab/Xmass-chess"
     },
     {
       "what": "SFX Kenney 'Digital Audio' pack -> zap-4",
@@ -1936,6 +1990,24 @@
       "author": "Kevin MacLeod (incompetech.com)",
       "license": "CC BY 4.0",
       "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3"
+    },
+    {
+      "what": "Music \"Adeste Fideles Waltz\" (music/xmas-adeste-fideles.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Adeste%20Fideles%20Waltz.mp3"
+    },
+    {
+      "what": "Music \"Dance of the Sugar Plum Fairies\" (music/xmas-sugar-plum-fairies.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dance%20Of%20The%20Sugar%20Plum%20Fairies.mp3"
+    },
+    {
+      "what": "Music \"Krampus Workshop\" (music/xmas-krampus-workshop.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Krampus%20Workshop.mp3"
     }
   ]
 }

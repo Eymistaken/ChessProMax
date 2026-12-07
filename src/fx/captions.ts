@@ -258,9 +258,36 @@ export const PIECE_NAMES: Record<'tr' | 'en', Record<string, string>> = {
 const recent: string[] = [];
 
 /** Pick a caption line avoiding recent repeats. */
+/**
+ * New Year lines, mixed into a key's bank while the season runs (see
+ * core/season.ts): about one caption in three comes from here.
+ */
+export const XMAS_CAPTIONS: Partial<Bank> = {
+  fork: { tr: ['İKİ HEDİYE BİRDEN', 'ÇİFTE SÜRPRİZ', 'HANGİ PAKETİ AÇACAKSIN?'], en: ['TWO GIFTS AT ONCE', 'DOUBLE DELIVERY', 'PICK A PRESENT'] },
+  royalFork: { tr: ['KRALİYET HEDİYESİ', 'NOEL BABA UĞRADI'], en: ['A ROYAL PRESENT', 'SANTA CAME EARLY'] },
+  check: { tr: ['HO HO HO', 'ŞAH! (VE MUTLU YILLAR)', 'BACADAN GELDİ'], en: ['HO HO HO', 'CHECK, MERRY CHECK', 'DOWN THE CHIMNEY'] },
+  checkmate: { tr: ['MUTLU YILLAR, ŞAHIM', 'YILIN SON HAMLESİ', 'KAR ALTINDA MAT'], en: ['MERRY CHECKMATE', 'HAPPY NEW YEAR, KING', 'SNOWED IN', 'SILENT NIGHT'] },
+  capture: { tr: ['PAKETLENDİ', 'HEDİYE GİBİ'], en: ['GIFT WRAPPED', 'UNWRAPPED'] },
+  bigCapture: { tr: ['YARAMAZLAR LİSTESİ', 'KÖMÜR SANA'], en: ['NAUGHTY LIST', 'COAL FOR YOU', 'SPECIAL DELIVERY'] },
+  queenCapture: { tr: ['VEZİR BACADAN DÜŞTÜ', 'YILIN HEDİYESİ'], en: ['GIFT OF THE YEAR', 'THE QUEEN IS UNWRAPPED'] },
+  sacrifice: { tr: ['VERMEK, ALMAKTAN GÜZELDİR', 'YILBAŞI CÖMERTLİĞİ'], en: ['TIS THE SEASON OF GIVING', 'A GIFT FOR YOU'] },
+  promotion: { tr: ['AĞACIN TEPESİNDEKİ YILDIZ', 'YENİ YIL, YENİ VEZİR'], en: ['THE STAR ON TOP', 'NEW YEAR, NEW QUEEN'] },
+  castle: { tr: ['ŞÖMİNE BAŞINDA', 'SICACIK EV'], en: ['HOME FOR THE HOLIDAYS', 'BY THE FIREPLACE'] },
+  blunder: { tr: ['DONDU KALDI', 'SOĞUK DUŞ', 'KÖMÜR!'], en: ['FROZEN', 'COLD AS ICE', 'COAL!'] },
+  brilliant: { tr: ['YILIN HAMLESİ', 'NOEL MUCİZESİ'], en: ['MOVE OF THE YEAR', 'A CHRISTMAS MIRACLE'] },
+  comeback: { tr: ['YENİ YIL, YENİ UMUT', 'KARDAN ADAM DİRENİYOR'], en: ['NEW YEAR, NEW HOPE', 'NOT FROZEN YET'] },
+  victory: { tr: ['MUTLU YILLAR!', 'YILI ŞAMPİYON KAPATTI'], en: ['HAPPY NEW YEAR!', 'CHAMPION OF THE YEAR'] },
+  gameStart: { tr: ['YILBAŞI MAÇI', 'KAR YAĞARKEN'], en: ['THE NEW YEAR MATCH', 'LET IT SNOW'] },
+  hype: { tr: ['HO HO HO', 'KAR FIRTINASI'], en: ['LET IT SNOW', 'JINGLE ALL THE WAY', 'SLEIGH'] },
+};
+
+/** Set by the app while the New Year season runs. */
+export const captionSeason = { xmas: false };
+
 export function caption(key: CaptionKey, mode: 'tr' | 'en' | 'mix', vars: { n?: number; piece?: string } = {}): string {
   const lang: 'tr' | 'en' = mode === 'mix' ? (Math.random() < 0.5 ? 'tr' : 'en') : mode;
-  const lines = CAPTIONS[key][lang];
+  const festive = captionSeason.xmas ? XMAS_CAPTIONS[key]?.[lang] : undefined;
+  const lines = festive && Math.random() < 0.34 ? festive : CAPTIONS[key][lang];
   const fresh = lines.filter((l) => !recent.includes(l));
   const pool = fresh.length ? fresh : lines;
   let line = pool[Math.floor(Math.random() * pool.length)];

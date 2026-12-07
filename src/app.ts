@@ -11,7 +11,7 @@ import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen
 import { t, colorName } from './core/i18n.ts';
 import { audio } from './audio/audio.ts';
 import { Stage, type QualityLevel } from './render/stage.ts';
-import { BoardView } from './render/board.ts';
+import { BoardView, registerPieceFormats } from './render/board.ts';
 import { BoardInput } from './render/input.ts';
 import { BoardShapes } from './render/shapes.ts';
 import { premoveDests } from './core/premove.ts';
@@ -34,6 +34,9 @@ import { onAndroidBack } from './core/android.ts';
 import { updater } from './core/updater.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
+import { season, seasonKey, XMAS_PIECE_SET } from './core/season.ts';
+import { Winter } from './fx/winter/index.ts';
+import { captionSeason } from './fx/captions.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
 
@@ -125,6 +128,8 @@ export class App {
   private explore: { base: number; moves: ExploreMove[]; cursor: number } | null = null;
   /** How far along the side line the board is (-1: the board is not on it). */
   private shownExplore = -1;
+  /** The New Year season on the canvas (snow, lights); idle outside the season. */
+  winter!: Winter;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -133,9 +138,12 @@ export class App {
     // start can still fetch the version that fixes them.
     updater.start();
     await audio.init();
+    registerPieceFormats(audio.manifest.pieces);
     if (!audio.manifest.pieces.some((p) => p.id === s.pieceSet) && audio.manifest.pieces.length) {
       settings.update({ pieceSet: audio.manifest.defaultPieces ?? audio.manifest.pieces[0].id });
     }
+    // The New Year season picks its piece set before the board loads one.
+    this.syncSeason();
     this.qualityLevel = this.pickQuality(s.quality);
     const res = this.resolutionFor(this.qualityLevel);
     this.stage.showEval = s.showEvalBar;
@@ -144,6 +152,7 @@ export class App {
     this.board.setTheme(s.boardTheme);
     await this.board.setPieceSet(settings.get().pieceSet);
     this.fx = new Fx(this.stage, this.board, audio);
+    this.winter = new Winter(this.stage, this.board, this.fx);
     this.director = new Director(this.fx, this.board);
     this.director.onBusy = (b, heavy) => this.onDirectorBusy(b, heavy);
     this.director.storyProvider = (kind, facts) => {
@@ -217,6 +226,11 @@ export class App {
 
     this.applySettings(settings.get(), []);
     settings.onChange((v, changed) => this.applySettings(v, changed));
+    this.winter.setActive(season.xmas);
+    // The calendar may cross into (or out of) the season while the game is open.
+    window.setInterval(() => {
+      if (this.mode === 'menu') this.syncSeason();
+    }, 5 * 60_000);
     this.stage.onTick((dt) => this.tick(dt));
     this.stage.onResize(() => {
       this.hud.layout(this.stage.physLayout);
@@ -290,6 +304,7 @@ export class App {
     this.fx.sp.max = this.fx.wp.max;
     this.fx.sp.density = this.fx.wp.density;
     this.stage.grain.visible = q >= 1;
+    this.winter?.setQuality(q);
     const res = this.resolutionFor(q);
     const r = this.stage.app.renderer;
     if (Math.abs(r.resolution - res) > 0.01) {
@@ -302,6 +317,7 @@ export class App {
     const all = changed.length === 0;
     const has = (k: keyof Settings) => all || changed.includes(k);
     document.documentElement.lang = s.lang;
+    document.documentElement.classList.toggle('calm', s.photosensitiveSafe);
     this.fx.I = s.fxIntensity;
     this.fx.F = s.fxFrequency;
     this.fx.on = { ...s.fx };
@@ -309,6 +325,8 @@ export class App {
     this.fx.captionLang = s.captionLang;
     this.stage.camera.shakeEnabled = s.fx.shake;
     this.stage.camera.shakeScale = s.photosensitiveSafe ? 0.4 : 1;
+    this.winter?.setOptions({ particles: s.fx.particles, gentle: s.photosensitiveSafe, intensity: s.fxIntensity });
+    if (!all && has('holiday')) this.syncSeason();
     audio.setVolumes({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume * (this.mode === 'menu' ? 0.35 : 1), ui: s.uiVolume });
     this.director.musicOn = s.musicVolume > 0.01;
     if (has('boardTheme')) this.board.setTheme(s.boardTheme);
@@ -340,6 +358,46 @@ export class App {
       this.cancelPremove();
       this.input.refresh();
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Seasons: the New Year theme runs from 1 December to 6 January
+  // ------------------------------------------------------------------
+
+  /** Follows the calendar and the player's choice: theme, piece set, canvas. */
+  private syncSeason(): void {
+    const changed = season.refresh(settings.get().holiday !== 'off');
+    audio.music.season = season.current;
+    captionSeason.xmas = season.xmas;
+    this.syncHolidayPieces();
+    this.winter?.setActive(season.xmas);
+    // The title screen's music changes with the season at once.
+    if (changed && this.mode === 'menu' && this.director?.musicOn) audio.music.play('calm', { force: true, fadeMs: 2200 });
+  }
+
+  /**
+   * Puts the holiday piece set on once per season (remembering the set in
+   * use), and puts the remembered set back when the season is over. A set
+   * the player picks by hand in between is left alone.
+   */
+  private syncHolidayPieces(): void {
+    const s = settings.get();
+    const sets = audio.manifest.pieces;
+    const valid = (id: string) => sets.some((p) => p.id === id);
+    if (season.xmas) {
+      const key = seasonKey(new Date());
+      if (valid(XMAS_PIECE_SET) && s.holidayPieces?.season !== key) {
+        settings.update({ holidayPieces: { season: key, prev: s.pieceSet }, pieceSet: XMAS_PIECE_SET });
+      }
+      return;
+    }
+    if (!s.holidayPieces) return;
+    const prev = s.holidayPieces.prev;
+    const patch: Partial<Settings> = { holidayPieces: null };
+    if (s.pieceSet === XMAS_PIECE_SET && prev !== XMAS_PIECE_SET) {
+      patch.pieceSet = valid(prev) ? prev : (audio.manifest.defaultPieces ?? 'cburnett');
+    }
+    settings.update(patch);
   }
 
   // ------------------------------------------------------------------
@@ -1074,6 +1132,7 @@ export class App {
     }
     clock.update(dt);
     this.fx.update();
+    this.winter.update(dt);
     const g = this.game;
     if (g && this.mode === 'game') {
       if (this.premove) this.runPremove();
@@ -1179,6 +1238,7 @@ export class App {
     this.fx.reset();
     this.director.clearBadge();
     this.applySettings(settings.get(), ['masterVolume']);
+    this.syncSeason();
     void loadJSON<SavedGame>(SAVE_KEY).then((saved) => this.menu.show(saved));
     this.board.setLastMove(null);
     this.board.setCheck(null);
@@ -1243,6 +1303,7 @@ export class App {
     this.applySettings(settings.get(), ['masterVolume']);
     this.director.newGame();
     this.board.setPosition(g.chess.board());
+    this.winter.freshSnow();
     this.shownPly = this.settledPly = 0;
     this.endScene = false;
     this.resetBoardState();

@@ -77,8 +77,16 @@ export interface Settings {
   /** Last championship position picked. */
   lastChampion: string;
   /** Clock for championship positions ('untimed' or an id like '5+3'). */
-  champTc: string;  /** Desktop apps: download and install new releases in the background. */
+  champTc: string;
+  /** Desktop apps: download and install new releases in the background. */
   autoUpdate: boolean;
+  /** Seasonal theme (New Year, December to early January): on by itself, or turned off. */
+  holiday: 'auto' | 'off';
+  /**
+   * The holiday piece set was put on automatically for this season (the year
+   * of its December); `prev` is the set to go back to when the season ends.
+   */
+  holidayPieces: { season: string; prev: string } | null;
 }
 
 export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
@@ -168,6 +176,8 @@ export function defaultSettings(): Settings {
     lastChampion: '',
     champTc: 'untimed',
     autoUpdate: true,
+    holiday: 'auto',
+    holidayPieces: null,
   };
 }
 

@@ -1,5 +1,20 @@
 import { Rectangle, Texture } from 'pixi.js';
 
+/**
+ * Which side each loaded piece image belongs to, keyed by its texture source.
+ * Lets code that only holds a sprite (the eye rigs) tell a white piece from a
+ * black one in sets where the two sides are drawn differently.
+ */
+const PIECE_SIDE = new WeakMap<object, 'w' | 'b'>();
+
+export function tagPieceSide(tex: Texture, side: 'w' | 'b'): void {
+  PIECE_SIDE.set(tex.source, side);
+}
+
+export function pieceSideOf(tex: Texture): 'w' | 'b' | undefined {
+  return PIECE_SIDE.get(tex.source);
+}
+
 /** Procedurally generated textures (canvas 2D -> Pixi texture). */
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {

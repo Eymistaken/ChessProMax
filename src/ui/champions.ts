@@ -7,7 +7,7 @@ import { makeTimeControl, type TimeControl } from '../core/game.ts';
 import { t, colorName } from '../core/i18n.ts';
 import { settings } from '../core/settings.ts';
 import { audio } from '../audio/audio.ts';
-import { themeById } from '../render/board.ts';
+import { pieceUrl, themeById } from '../render/board.ts';
 import { hex } from '../fx/palette.ts';
 import { h, icon } from './dom.ts';
 
@@ -56,7 +56,7 @@ export function miniBoard(fen: string, orientation: Color, cls = ''): HTMLElemen
       const y = orientation === 'w' ? r : 7 - r;
       el.appendChild(
         h('img', {
-          src: `${base}assets/pieces/${s.pieceSet}/${color}${ch.toUpperCase()}.svg`,
+          src: pieceUrl(s.pieceSet, `${color}${ch.toUpperCase()}`),
           alt: '',
           draggable: 'false',
           loading: 'lazy',

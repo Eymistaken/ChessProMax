@@ -162,6 +162,12 @@ export class Fx {
   cutLayer = new Container();
   /** Called when a full-screen shot starts/ends (the HUD hides). */
   onShot: ((on: boolean) => void) | null = null;
+  /**
+   * Called when an effect hits a point on the board (world coordinates), with
+   * a strength from about 0.3 (a landing) to 2 (a shockwave). The seasonal
+   * snow uses it to blow the flakes and the lying snow away.
+   */
+  onImpulse: ((p: Pt, strength: number, radiusSq: number) => void) | null = null;
   private tiltHolder = new Container();
   private tiltRT: RenderTexture | null = null;
   private tiltMesh: PerspectiveMesh | null = null;
@@ -354,6 +360,7 @@ export class Fx {
   }
 
   shake(trauma: number): void {
+    if (trauma >= 0.3) this.onImpulse?.(this.stage.boardCenter(), trauma * 0.6, 0);
     if (!this.on.shake) return;
     this.stage.camera.addTrauma(this.m(trauma, 0.3) * (this.safe ? 0.4 : 1));
   }
@@ -615,6 +622,7 @@ export class Fx {
 
   shockwave(p: Pt, opts: { amplitude?: number; wavelength?: number; speed?: number; dur?: number; brightness?: number } = {}): Promise<void> {
     const dur = opts.dur ?? 700;
+    this.onImpulse?.(p, 2, 1.4);
     return this.hold<ShockwaveFilter>('shockwave', (f) => {
       const s0 = this.toScreen(p);
       f.center = { x: s0.x, y: s0.y };
@@ -862,6 +870,7 @@ export class Fx {
     colors: readonly number[] = [0xffffff],
     power = 1,
   ): void {
+    if (kind === 'dust' || kind === 'debris') this.onImpulse?.(p, 0.3 + power * 0.3, 0.32 + Math.min(0.2, power * 0.1));
     if (!this.on.particles) return;
     const P = this.wp;
     const pw = power * (0.4 + 0.6 * this.I);
@@ -909,6 +918,7 @@ export class Fx {
 
   /** Expanding ring in world space. */
   ring(p: Pt, color = 0xffffff, maxSq = 3, dur = 500, width = 0.12): Promise<void> {
+    this.onImpulse?.(p, Math.min(1.6, 0.4 + maxSq * 0.25), Math.min(0.9, 0.3 + maxSq * 0.12));
     const g = new Graphics();
     g.blendMode = 'add';
     this.worldTop.addChild(g);

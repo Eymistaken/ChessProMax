@@ -3,6 +3,7 @@ import { settings } from '../core/settings.ts';
 import { t } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
 import { h, icon } from './dom.ts';
+import { pieceUrl } from '../render/board.ts';
 
 const layer = () => document.getElementById('screens')!;
 
@@ -74,7 +75,7 @@ export function pickPromotion(color: Color, screenX: number, screenY: number, sq
           h(
             'button',
             { class: 'promo-btn', onclick: () => choose(p), 'aria-label': p },
-            h('img', { src: `${base}assets/pieces/${set}/${color}${p.toUpperCase()}.svg`, alt: p, draggable: 'false' }),
+            h('img', { src: pieceUrl(set, `${color}${p.toUpperCase()}`), alt: p, draggable: 'false' }),
           ),
         ),
       ),

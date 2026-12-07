@@ -2,6 +2,7 @@ import type { Texture } from 'pixi.js';
 import type { Color, MoveFacts, PieceType } from '../../analysis/types.ts';
 import type { BoardView, PieceView } from '../../render/board.ts';
 import type { CardText, Fx } from '../kit.ts';
+import type { SeasonId } from '../../core/season.ts';
 
 /** The chess moment an edit dramatizes. */
 export type EditEvent =
@@ -67,5 +68,7 @@ export interface Signature {
   pieces?: readonly PieceType[];
   /** Extra requirement (e.g. a line piece giving check). */
   when?: (c: EditCtx) => boolean;
+  /** Seasonal set piece: only in the library while that season runs (and favored then). */
+  season?: SeasonId;
   run(c: EditCtx): Promise<void>;
 }

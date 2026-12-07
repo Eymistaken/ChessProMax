@@ -1,10 +1,11 @@
 import { settings, type Settings, type FxToggles, type FxPreset } from '../core/settings.ts';
 import { t, type TKey } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
-import { BOARD_THEMES } from '../render/board.ts';
+import { BOARD_THEMES, pieceUrl } from '../render/board.ts';
 import { h, icon } from './dom.ts';
 import { toggleFullscreen } from '../core/storage.ts';
 import { platform } from '../core/platform.ts';
+import { calendarSeason } from '../core/season.ts';
 import {
   ENGINE_MODELS,
   canDownloadEngines,
@@ -323,7 +324,7 @@ export function openSettings(onClose?: () => void): void {
             h(
               'button',
               {
-                class: 'piece-set' + (s().pieceSet === p.id ? ' on' : ''),
+                class: 'piece-set' + (s().pieceSet === p.id ? ' on' : '') + ((p as { season?: string }).season ? ' seasonal' : ''),
                 title: p.name,
                 onclick: () => {
                   audio.ui('ui-click');
@@ -331,12 +332,19 @@ export function openSettings(onClose?: () => void): void {
                   render();
                 },
               },
-              h('img', { src: `${import.meta.env.BASE_URL || './'}assets/pieces/${p.id}/wN.svg`, alt: '' }),
-              h('img', { src: `${import.meta.env.BASE_URL || './'}assets/pieces/${p.id}/bQ.svg`, alt: '' }),
+              h('img', { src: pieceUrl(p.id, 'wN'), alt: '' }),
+              h('img', { src: pieceUrl(p.id, 'bQ'), alt: '' }),
               h('span', {}, p.name),
             ),
           ),
         )),
+        // Only while the season runs: the New Year theme can be turned off (and back on).
+        ...(calendarSeason()
+          ? [
+              segmented<Settings['holiday']>(t('sHoliday'), [['auto', t('sOn')], ['off', t('sOff')]], () => s().holiday, (v) => settings.update({ holiday: v })),
+              h('p', { class: 'set-note' }, t('sHolidayDesc')),
+            ]
+          : []),
         segmented<Settings['captionLang']>(t('sCaptionLang'), [['tr', 'Türkçe'], ['en', 'English'], ['mix', t('sMix')]], () => s().captionLang, (v) => settings.update({ captionLang: v })),
         segmented<Settings['lang']>(t('sUiLang'), [['tr', 'Türkçe'], ['en', 'English']], () => s().lang, (v) => {
           settings.update({ lang: v });

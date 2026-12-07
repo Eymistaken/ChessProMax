@@ -6,6 +6,7 @@ import { t } from '../core/i18n.ts';
 import { h, clear, icon, fmtClock } from './dom.ts';
 import { CLASS_COLOR, CLASS_SYMBOL, hex } from '../fx/palette.ts';
 import { AnalysisView, type AnalysisState } from './analysisView.ts';
+import { pieceUrl } from '../render/board.ts';
 
 const ORDER: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -204,7 +205,7 @@ class PlayerCard {
     const base = import.meta.env.BASE_URL || './';
     let prev = '';
     for (const p of sorted) {
-      const img = h('img', { src: `${base}assets/pieces/${set}/${opp}${p.toUpperCase()}.svg`, alt: p, draggable: 'false' });
+      const img = h('img', { src: pieceUrl(set, `${opp}${p.toUpperCase()}`), alt: p, draggable: 'false' });
       if (p !== prev && prev) img.classList.add('gap');
       prev = p;
       this.capEl.appendChild(img);

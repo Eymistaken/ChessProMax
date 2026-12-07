@@ -10,11 +10,16 @@ import { novelty } from './novelty.ts';
 import type { EditCtx, EditEvent, Signature } from './types.ts';
 import { SIGNATURES_A } from './signatures.ts';
 import { SIGNATURES_B } from './signaturesB.ts';
+import { SIGNATURES_XMAS } from './signaturesXmas.ts';
+import { season } from '../../core/season.ts';
 
 export type { EditCtx, EditEvent, Signature } from './types.ts';
 export { novelty } from './novelty.ts';
 
-const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B];
+const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...SIGNATURES_XMAS];
+
+/** How much more often a seasonal set piece is picked while its season runs. */
+const SEASON_BOOST = 2.2;
 
 export function allSignatures(): readonly Signature[] {
   return REGISTRY;
@@ -105,7 +110,8 @@ export function makeCtx(i: EditInputs): EditCtx {
 export function candidates(c: EditCtx): [Signature, number][] {
   const out: [Signature, number][] = [];
   for (const s of REGISTRY) {
-    const w = s.events[c.event] ?? 0;
+    if (s.season && s.season !== season.current) continue;
+    const w = (s.events[c.event] ?? 0) * (s.season ? SEASON_BOOST : 1);
     if (w <= 0) continue;
     if (s.pieces && !s.pieces.includes(c.facts.piece as PieceType) && !s.pieces.includes(c.heroType)) continue;
     try {

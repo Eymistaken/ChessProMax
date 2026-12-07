@@ -7,6 +7,7 @@ import { h, icon } from './dom.ts';
 import { renderChampionPicker, type ChampionPick } from './champions.ts';
 import { CHAMPIONSHIP_POSITIONS, loadProgress } from '../core/championship.ts';
 import { mountUpdateCard } from './updateCard.ts';
+import { season } from '../core/season.ts';
 
 export interface MenuHandlers {
   resume(): void;
@@ -44,7 +45,7 @@ export class Menu {
     this.selectedTc = settings.get().lastTimeControl || '5+3';
     this.list = h('nav', { class: 'menu-list' });
     this.composer = h('div', { class: 'composer' });
-    this.kicker = h('div', { class: 'brand-kicker' }, t('appTagline'));
+    this.kicker = h('div', { class: 'brand-kicker' }, t(season.xmas ? 'appTaglineXmas' : 'appTagline'));
     this.footLink = h('button', { class: 'linklike', onclick: () => hnd.credits() }, t('credits'));
     this.el = h(
       'div',
@@ -72,7 +73,7 @@ export class Menu {
   show(saved: SavedGame | null): void {
     this.el.classList.remove('hidden');
     // The interface language may have changed since the menu was built.
-    this.kicker.textContent = t('appTagline');
+    this.kicker.textContent = t(season.xmas ? 'appTaglineXmas' : 'appTagline');
     this.footLink.textContent = t('credits');
     this.renderList(saved);
     this.composer.classList.remove('open');

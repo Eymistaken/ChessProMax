@@ -10,7 +10,7 @@
 import { Container, Sprite, type Filter } from 'pixi.js';
 import type { PieceType } from '../analysis/types.ts';
 import { pieceLightFilter, uniforms } from './filters.ts';
-import { laserTexture, radialTexture } from '../render/textures.ts';
+import { laserTexture, pieceSideOf, radialTexture } from '../render/textures.ts';
 
 /** Eye centers as fractions of the sprite box (x from the left, y from the top). */
 export type Eye = [number, number];
@@ -24,7 +24,11 @@ const DEFAULT_EYES: Record<PieceType, Eye[]> = {
   p: [[0.46, 0.28], [0.54, 0.28]],
 };
 
-/** Per-set positions, read off each set's artwork (white pieces; black ones share the shapes). */
+/**
+ * Per-set positions, read off each set's artwork (white pieces; black ones
+ * share the shapes). A set whose black pieces are drawn differently adds a
+ * "<set>:b" entry for them.
+ */
 const SET_EYES: Record<string, Partial<Record<PieceType, Eye[]>>> = {
   cburnett: {
     k: [[0.32, 0.48], [0.68, 0.48]],
@@ -90,10 +94,30 @@ const SET_EYES: Record<string, Partial<Record<PieceType, Eye[]>>> = {
     n: [[0.425, 0.355]],
     p: [[0.45, 0.42], [0.55, 0.42]],
   },
+  // Christmas pixel art: white is the Ice Kingdom (King Frost, Snow Queen, ice
+  // obelisk, icicle mage, ice horse, snowman) ...
+  xmas: {
+    k: [[0.462, 0.343], [0.564, 0.343]],
+    q: [[0.487, 0.394], [0.538, 0.394]],
+    r: [[0.462, 0.446], [0.538, 0.446]],
+    b: [[0.449, 0.471], [0.5, 0.471]],
+    n: [[0.449, 0.42]],
+    p: [[0.449, 0.523], [0.526, 0.523]],
+  },
+  // ... and black is Santa and friends (Santa, angel, chimney, elf, reindeer,
+  // gingerbread man), with faces in other places.
+  'xmas:b': {
+    k: [[0.462, 0.369], [0.564, 0.369]],
+    q: [[0.487, 0.317], [0.538, 0.317]],
+    r: [[0.449, 0.471], [0.551, 0.471]],
+    b: [[0.397, 0.471], [0.449, 0.471]],
+    n: [[0.5, 0.42]],
+    p: [[0.462, 0.42], [0.564, 0.42]],
+  },
 };
 
-export function eyePoints(set: string, type: PieceType): Eye[] {
-  return SET_EYES[set]?.[type] ?? DEFAULT_EYES[type];
+export function eyePoints(set: string, type: PieceType, side?: 'w' | 'b'): Eye[] {
+  return (side === 'b' ? SET_EYES[`${set}:b`]?.[type] : undefined) ?? SET_EYES[set]?.[type] ?? DEFAULT_EYES[type];
 }
 
 /** One eye glint: white-hot core, colored halo, a short four-point star (no long streak). */
@@ -158,7 +182,7 @@ export class EyeRig {
     /** first: light before the sprite's other filters (under an outline glow). */
     opts: { ambient?: number; radius?: number; first?: boolean } = {},
   ) {
-    this.eyes = eyePoints(set, type);
+    this.eyes = eyePoints(set, type, pieceSideOf(hero.texture));
     for (let i = 0; i < this.eyes.length; i++) {
       const g = makeGlint(color, size);
       g.alpha = 0;

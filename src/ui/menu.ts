@@ -220,7 +220,11 @@ export class Menu {
         h('b', {}, title),
         h('small', {}, desc),
       );
-    const oppCards = [oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'), oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞')];
+    const oppCards = [
+      oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'),
+      oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞'),
+      oppCard('gpt', t('gptCard'), t('gptCardDesc'), '?!'),
+    ];
     const levelBtns = BOT_LEVELS.map((L) => {
       const b = h('button', { class: 'tc-chip lvl-chip', onclick: () => { audio.ui('ui-click'); level = L.level; paintOpp(); } }, h('b', {}, String(L.level)), h('small', {}, `~${L.elo}`));
       (b as any)._lv = L.level;
@@ -237,11 +241,16 @@ export class Menu {
       (b as any)._v = v;
       return b;
     });
+    const levelLabel = h('div', { class: 'ng-sub' }, t('aiLevel'));
+    const levelRow = h('div', { class: 'tc-row lvl-row' }, levelBtns);
+    // The ChatGPT mode is a joke and says so up front.
+    const gptNote = h('div', { class: 'gpt-menu-note', role: 'note' }, h('b', {}, t('gptNoteTitle')), h('p', {}, t('gptNote')));
     const aiBox = h(
       'div',
       { class: 'ai-box' },
-      h('div', { class: 'ng-sub' }, t('aiLevel')),
-      h('div', { class: 'tc-row lvl-row' }, levelBtns),
+      levelLabel,
+      levelRow,
+      gptNote,
       h('div', { class: 'ng-sub' }, t('playAs')),
       h('div', { class: 'seg' }, sideBtns),
     );
@@ -255,21 +264,30 @@ export class Menu {
       oppCards.forEach((c) => c.classList.toggle('on', c.dataset.o === opp));
       levelBtns.forEach((b) => b.classList.toggle('on', (b as any)._lv === level));
       sideBtns.forEach((b) => b.classList.toggle('on', (b as any)._v === side));
-      aiBox.style.display = opp === 'ai' ? '' : 'none';
-      namesHuman.style.display = opp === 'ai' ? 'none' : '';
-      namesAi.style.display = opp === 'ai' ? '' : 'none';
-      namesLabel.textContent = opp === 'ai' ? t('yourName') : `${t('white')} ${t('vs')} ${t('black')}`;
+      const computer = opp === 'ai' || opp === 'gpt';
+      aiBox.style.display = computer ? '' : 'none';
+      levelLabel.style.display = levelRow.style.display = opp === 'ai' ? '' : 'none';
+      gptNote.style.display = opp === 'gpt' ? '' : 'none';
+      namesHuman.style.display = computer ? 'none' : '';
+      namesAi.style.display = computer ? '' : 'none';
+      namesLabel.textContent = computer ? t('yourName') : `${t('white')} ${t('vs')} ${t('black')}`;
     };
     const start = () => {
       let tc: TimeControl | null = null;
       if (this.selectedTc === 'custom') tc = makeTimeControl(this.custom.min, this.custom.inc, 'custom');
       else if (this.selectedTc !== 'untimed') tc = TIME_CONTROLS.find((x) => x.id === this.selectedTc) ?? null;
       audio.ui('ui-confirm');
-      if (opp === 'ai') {
+      if (opp === 'ai' || opp === 'gpt') {
         const you = youIn.value.trim();
         const humanColor = side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : side;
+        const color = humanColor === 'w' ? 'b' : 'w';
+        if (opp === 'gpt') {
+          settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'gpt', aiSide: side });
+          this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level: 3, color, persona: 'gpt' } });
+          return;
+        }
         settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'ai', aiLevel: level, aiSide: side });
-        this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level, color: humanColor === 'w' ? 'b' : 'w' } });
+        this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level, color } });
         return;
       }
       const nm = { w: wIn.value.trim(), b: bIn.value.trim() };

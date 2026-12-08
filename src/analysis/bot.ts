@@ -193,6 +193,22 @@ export class Bot {
     return mv;
   }
 
+  /**
+   * Raw engine lines for any valid position (the ChatGPT opponent asks about
+   * the board it believes in). Null when canceled or without an engine.
+   */
+  async lines(fen: string, o: { multiPv: number; depth: number; timeMs: number; skill?: number }): Promise<EngineLine[] | null> {
+    const token = ++this.token;
+    const engine = this.ensure();
+    if (!engine) return null;
+    await engine.ready;
+    if (token !== this.token || engine.failed) return null;
+    const timeMs = this.maxTimeMs > 0 ? Math.max(60, Math.min(o.timeMs, this.maxTimeMs)) : o.timeMs;
+    const ev = await engine.search(fen, { multiPv: o.multiPv, depth: o.depth, timeMs, options: { 'Skill Level': o.skill ?? 20 } }).done;
+    if (token !== this.token) return null;
+    return ev.lines.filter((l): l is EngineLine => !!l && !!l.uci);
+  }
+
   dispose(): void {
     this.cancel();
     this.engine?.dispose();

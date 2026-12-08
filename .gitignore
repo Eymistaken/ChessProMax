@@ -17,3 +17,5 @@ __pycache__/
 *.keystore
 *.jks
 keystore.properties
+# yt-dlp downloads and notes for features (kept locally)
+/research/

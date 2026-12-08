@@ -1,0 +1,416 @@
+/* ------------------------------------------------------------------ */
+/* ChatGPT mode (a parody opponent): menu card, chat, move list marks  */
+/* ------------------------------------------------------------------ */
+
+/* --- New game: the third opponent card and its note ------------------ */
+
+.presets.opp-cards {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.opp-card[data-o='gpt'] .pc-glyph {
+  font-family: var(--f-mono);
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.opp-card[data-o='gpt'].on {
+  border-color: var(--teal);
+  background: rgba(31, 199, 182, 0.08);
+}
+
+.gpt-menu-note {
+  padding: 9px 12px 10px;
+  border-left: 2px solid var(--teal);
+  background: rgba(31, 199, 182, 0.06);
+}
+
+.gpt-menu-note b {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+.gpt-menu-note p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--bone-2);
+}
+
+@media (max-width: 520px) {
+  .presets.opp-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- The chat ---------------------------------------------------------- */
+
+.gpt-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-height: 132px;
+  max-height: 50%;
+  padding: 10px 10px 9px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(31, 199, 182, 0.07), rgba(31, 199, 182, 0) 70%);
+  transition: opacity 0.5s, border-color 0.3s;
+}
+
+.gpt-chat.hidden {
+  display: none;
+}
+
+.gpt-chat.asking {
+  border-color: rgba(31, 199, 182, 0.6);
+}
+
+.gpt-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.gpt-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(31, 199, 182, 0.55);
+  border-radius: 50%;
+  color: var(--teal);
+  font-family: var(--f-mono);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: -0.04em;
+}
+
+.gpt-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.gpt-title b {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.gpt-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gpt-meter {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.gpt-meter-label {
+  font-family: var(--f-label);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.gpt-meter-bar {
+  width: 46px;
+  height: 4px;
+  overflow: hidden;
+  background: rgba(236, 228, 212, 0.12);
+}
+
+.gpt-meter-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--teal);
+  transition: width 0.6s var(--ease-out), background 0.3s;
+}
+
+.gpt-chat.ctx-high .gpt-meter-fill {
+  background: var(--red);
+}
+
+.gpt-chat.ctx-high .gpt-meter-val {
+  color: var(--red);
+}
+
+.gpt-log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+.gpt-msg {
+  max-width: 94%;
+  font-size: 13px;
+  line-height: 1.42;
+  animation: fadein 0.25s ease;
+}
+
+.gpt-msg.gpt-gpt {
+  align-self: flex-start;
+  color: var(--bone);
+}
+
+.gpt-msg.gpt-you {
+  align-self: flex-end;
+  padding: 3px 9px;
+  border-radius: 11px;
+  background: rgba(236, 228, 212, 0.09);
+  color: var(--bone-2);
+  font-family: var(--f-mono);
+  font-size: 12px;
+}
+
+.gpt-who {
+  margin-right: 6px;
+  font-family: var(--f-label);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.gpt-msg.gpt-note {
+  align-self: stretch;
+  max-width: none;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--gold);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.gpt-thought {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.gpt-msg.streaming .gpt-text::after {
+  content: '';
+  display: inline-block;
+  width: 0.5em;
+  height: 0.95em;
+  margin-left: 2px;
+  vertical-align: -0.1em;
+  background: var(--teal);
+  animation: gpt-caret 0.8s steps(1) infinite;
+}
+
+@keyframes gpt-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.gpt-typing {
+  display: flex;
+  gap: 4px;
+  padding: 6px 2px;
+}
+
+.gpt-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bone-2);
+  animation: gpt-dot 1.1s ease-in-out infinite;
+}
+
+.gpt-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.gpt-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes gpt-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.gpt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gpt-actions:empty {
+  display: none;
+}
+
+.gpt-btn {
+  padding: 7px 11px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--bone);
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.gpt-btn:hover {
+  border-color: var(--bone-2);
+}
+
+.gpt-btn.primary {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.gpt-btn.primary:hover {
+  background: rgba(31, 199, 182, 0.12);
+}
+
+/* The side panel makes room for the chat: the tension graph goes. */
+.hud.gpt-on .panel .tension {
+  display: none;
+}
+
+/* Phones and tablets in portrait: the chat takes the top of the dock under the board. */
+.hud.kind-stack.gpt-on:not(.rail):not(.nodock) {
+  --gch: min(calc(var(--dh) * 0.55), 176px);
+}
+
+.hud.kind-stack:not(.rail):not(.nodock) .gpt-chat {
+  position: absolute;
+  top: var(--dy);
+  left: var(--bx);
+  width: var(--bs);
+  height: var(--gch);
+  min-height: 0;
+  max-height: none;
+  padding: 7px 9px 8px;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud.kind-stack:not(.compact):not(.rail):not(.nodock) .gpt-chat {
+  width: calc(var(--bs) - var(--aw) - 20px);
+}
+
+.hud.kind-stack.gpt-on:not(.rail):not(.nodock) .panel .moves-wrap {
+  top: calc(var(--dy) + var(--gch) + 6px);
+  height: calc(var(--dh) - var(--gch) - 6px);
+}
+
+/* Short phones (one-line move rail), no dock, phones in landscape: a bubble over
+   the top of the board that fades when idle. */
+.hud.kind-stack.rail .gpt-chat,
+.hud.kind-stack.nodock .gpt-chat,
+.hud.kind-flank .gpt-chat {
+  position: absolute;
+  z-index: 6;
+  top: calc(var(--by) + 6px);
+  left: calc(var(--bx) + 6px);
+  width: calc(var(--bs) - 12px);
+  min-height: 0;
+  max-height: calc(var(--bs) * 0.4);
+  padding: 7px 9px 8px;
+  gap: 6px;
+  border-color: var(--line-2);
+  background: rgba(10, 9, 8, 0.86);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.hud.kind-stack.rail .gpt-chat.idle,
+.hud.kind-stack.nodock .gpt-chat.idle,
+.hud.kind-flank .gpt-chat.idle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud.kind-stack.rail .gpt-log > .gpt-msg:not(:nth-last-child(-n + 3)),
+.hud.kind-stack.nodock .gpt-log > .gpt-msg:not(:nth-last-child(-n + 3)),
+.hud.kind-flank .gpt-log > .gpt-msg:not(:nth-last-child(-n + 3)) {
+  display: none;
+}
+
+.hud.kind-stack .gpt-sub,
+.hud.kind-flank .gpt-sub {
+  display: none;
+}
+
+.hud.kind-stack .gpt-msg,
+.hud.kind-flank .gpt-msg {
+  font-size: 12.5px;
+}
+
+/* The analysis of a finished game takes the panel and the dock. */
+.hud.an-on .gpt-chat {
+  display: none;
+}
+
+/* Cinematics hide the HUD; the chat goes with it. */
+.hud.cut .gpt-chat {
+  opacity: 0;
+}
+
+/* --- Move list: moves that broke the rules, checks that were not ------ */
+
+.move.gpt-illegal {
+  color: #ff8a80;
+  text-decoration: underline wavy rgba(255, 59, 47, 0.75);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.move.gpt-claim {
+  text-decoration: underline dotted var(--gold);
+  text-underline-offset: 3px;
+}
+
+.move.gpt-illegal.gpt-claim {
+  text-decoration: underline wavy rgba(255, 59, 47, 0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gpt-typing span,
+  .gpt-msg.streaming .gpt-text::after {
+    animation: none;
+  }
+}

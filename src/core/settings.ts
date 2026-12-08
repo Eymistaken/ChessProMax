@@ -8,7 +8,7 @@ export type Quality = 'auto' | 'low' | 'medium' | 'high';
 export type VerdictMode = 'live' | 'end' | 'off';
 export type FaceToFace = 'auto' | 'on' | 'off';
 export type JudgeLevel = 'light' | 'balanced' | 'strong' | 'deep';
-export type Opponent = 'human' | 'ai';
+export type Opponent = 'human' | 'ai' | 'gpt';
 
 export interface FxToggles {
   camera: boolean;

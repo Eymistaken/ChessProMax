@@ -1,5 +1,6 @@
 import { Chess, type Move, type Square as CjsSquare } from 'chess.js';
 import type { Classification, Color, MoveVerdict, PieceType } from '../analysis/types.ts';
+import type { GptPlyInfo } from '../gpt/brain.ts';
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -85,16 +86,20 @@ export interface PlyRecord {
   primary?: string;
   /** Story card shown (or prepared) for this move. */
   card?: { title: string; line?: string; sub?: string };
+  /** The ChatGPT opponent's move: whether it broke the rules, and how. */
+  gpt?: GptPlyInfo;
 }
 
 /**
- * Who plays the other side: a second person on this device, Stockfish, a
+/**
+ * Who plays the other side: a second person on this device, the computer
+ * (Stockfish, or the ChatGPT parody: persona 'gpt', Stockfish underneath), a
  * player on Lichess (`color` is this player's side), or nobody here at all
  * (a Lichess TV game being watched).
  */
 export type OpponentSpec =
   | { kind: 'human' }
-  | { kind: 'ai'; level: number; color: Color }
+  | { kind: 'ai'; level: number; color: Color; persona?: 'gpt' }
   | {
       kind: 'lichess';
       gameId: string;
@@ -122,6 +127,21 @@ export interface SavedGame {
   plies: PlyRecord[];
   clocks: { w: number; b: number };
   result: GameResult | null;
+  /** The ChatGPT opponent's state of mind (see gpt/brain.ts). */
+  gpt?: unknown;
+}
+
+/** A move that broke the rules: the position after it is written over the board. */
+export interface ForcedInput {
+  from: string;
+  to: string;
+  piece: PieceType;
+  san: string;
+  fenAfter: string;
+  /** A piece of the other side it removed (its own pieces it removes do not count as captures). */
+  captured?: PieceType;
+  promotion?: PieceType;
+  gpt: GptPlyInfo;
 }
 
 export interface MoveInput {
@@ -202,6 +222,8 @@ export class Game {
   opponent: OpponentSpec = { kind: 'human' };
   /** Championship position this game started from, if any. */
   challenge: string | null = null;
+  /** The ChatGPT opponent's state, saved with the game. */
+  gptState: unknown = null;
 
   /** performance.now() when the running clock last started counting. */
   private runningSince: number | null = null;
@@ -480,6 +502,64 @@ export class Game {
     return { move: mv, ply, rookMove, epCaptureSquare, result };
   }
 
+  /**
+   * A move that breaks the rules (the ChatGPT opponent): the new position is
+   * loaded as it is. Clocks run as for any move; the result is checked by the
+   * rules on the new position.
+   */
+  forceMove(input: ForcedInput, now = performance.now()): { ply: PlyRecord; result: GameResult | null } | null {
+    if (this.result) return null;
+    const fenBefore = this.chess.fen();
+    const mover = this.turn;
+    try {
+      this.chess.load(input.fenAfter);
+    } catch {
+      return null;
+    }
+    let clockBeforeMs: number | undefined;
+    let clockAfterMs: number | undefined;
+    let spentMs: number | undefined;
+    if (this.tc) {
+      const running = this.runningSince !== null;
+      clockBeforeMs = this.clocks[mover];
+      if (running) {
+        spentMs = now - (this.runningSince as number);
+        this.clocks[mover] -= spentMs;
+        this.runningSince = null;
+        this.clocks[mover] += this.tc.incrementMs;
+      }
+      clockAfterMs = this.clocks[mover];
+    }
+    const ply: PlyRecord = {
+      uci: input.from + input.to + (input.promotion ?? ''),
+      san: input.san,
+      color: mover,
+      from: input.from,
+      to: input.to,
+      piece: input.piece,
+      captured: input.captured,
+      promotion: input.promotion,
+      fenBefore,
+      fenAfter: this.chess.fen(),
+      clockBeforeMs,
+      clockAfterMs,
+      spentMs,
+      gpt: input.gpt,
+    };
+    this.plies.push(ply);
+    const result = this.detectRuleEnd(mover);
+    if (result) this.finish(result, false);
+    else this.syncRunning(now);
+    this.emit('move');
+    if (result) this.emit('end');
+    return { ply, result };
+  }
+
+  /** Some move of this game broke the rules (chess.js no longer has the whole history). */
+  get hasForced(): boolean {
+    return this.plies.some((p) => p.gpt?.illegal);
+  }
+
   private detectRuleEnd(mover: Color): GameResult | null {
     const c = this.chess;
     if (c.isCheckmate()) return { winner: mover, reason: 'checkmate' };
@@ -524,12 +604,27 @@ export class Game {
     if (!this.plies.length) return null;
     this.stopRunning();
     const ply = this.plies.pop()!;
-    this.chess.undo();
+    // After a rule-breaking move chess.js only knows the moves since then:
+    // the game is replayed from the start, so its history (PGN, repetitions) stays whole.
+    if (ply.gpt?.illegal || this.hasForced || !this.chess.undo()) this.replay();
     if (this.tc && ply.clockBeforeMs !== undefined) this.clocks[ply.color] = ply.clockBeforeMs;
     this.result = null;
     this.syncRunning();
     this.emit('undo');
     return ply;
+  }
+
+  /** Rebuilds the chess.js state from the start position and the plies (rule-breaking ones are loaded as positions). */
+  private replay(): void {
+    this.chess.load(this.startFen);
+    for (const p of this.plies) {
+      try {
+        if (p.gpt?.illegal) this.chess.load(p.fenAfter);
+        else this.chess.move({ from: p.from, to: p.to, promotion: p.promotion ?? 'q' });
+      } catch {
+        this.chess.load(p.fenAfter);
+      }
+    }
   }
 
   serialize(): SavedGame {
@@ -548,18 +643,27 @@ export class Game {
       result: this.result,
       opponent: this.opponent,
       ...(this.challenge ? { challenge: this.challenge } : {}),
+      ...(this.gptState ? { gpt: this.gptState } : {}),
     };
   }
 
   static restore(saved: SavedGame): Game {
     const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id, opponent: saved.opponent, challenge: saved.challenge ?? null });
     g.createdAt = saved.createdAt;
+    g.gptState = saved.gpt ?? null;
     for (const p of saved.plies) {
       try {
-        g.chess.move({ from: p.from, to: p.to, promotion: p.promotion ?? 'q' });
+        if (p.gpt?.illegal) g.chess.load(p.fenAfter);
+        else g.chess.move({ from: p.from, to: p.to, promotion: p.promotion ?? 'q' });
         g.plies.push(p);
       } catch {
-        break;
+        // A move that no longer replays: its saved position still stands, if it is one.
+        try {
+          g.chess.load(p.fenAfter);
+          g.plies.push(p);
+        } catch {
+          break;
+        }
       }
     }
     if (saved.tc) g.clocks = { ...saved.clocks };
@@ -577,7 +681,24 @@ export class Game {
     this.chess.setHeader('Black', this.names.b || 'Black');
     if (this.tc) this.chess.setHeader('TimeControl', `${this.tc.initialMs / 1000}+${this.tc.incrementMs / 1000}`);
     const r = this.result;
-    this.chess.setHeader('Result', !r ? '*' : r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2');
-    return this.chess.pgn();
+    const res = !r ? '*' : r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2';
+    this.chess.setHeader('Result', res);
+    if (!this.hasForced && this.chess.history().length === this.plies.length) return this.chess.pgn();
+    // Moves that broke the rules cannot be replayed by a PGN reader: the
+    // movetext is written out by hand, each such move marked in a comment.
+    // (chess.js marks every loaded position as a set-up start: those headers are not this game's.)
+    const head = Object.entries(this.chess.getHeaders())
+      .filter(([k]) => k !== 'SetUp' && k !== 'FEN')
+      .map(([k, v]) => `[${k} "${String(v).replace(/"/g, "'")}"]`);
+    if (this.startFen !== START_FEN) head.push(`[SetUp "1"]`, `[FEN "${this.startFen}"]`);
+    const parts: string[] = [];
+    this.plies.forEach((p, i) => {
+      const no = Number(p.fenBefore.split(' ')[5]) || Math.floor(i / 2) + 1;
+      if (p.color === 'w') parts.push(`${no}.`);
+      else if (i === 0 || this.plies[i - 1].color === 'b') parts.push(`${no}...`);
+      parts.push(p.san + (p.gpt?.illegal ? ' {illegal}' : ''));
+    });
+    parts.push(res);
+    return `${head.join('\n')}\n\n${parts.join(' ')}\n`;
   }
 }

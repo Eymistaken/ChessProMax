@@ -113,6 +113,9 @@ export class Review {
       const acc = accuracyFor(game.plies, c);
       const counts = new Map<Classification, number>();
       for (const p of game.plies) if (p.color === c && p.classification) counts.set(p.classification, (counts.get(p.classification) ?? 0) + 1);
+      // The ChatGPT opponent's rule-breaking moves get a line of their own.
+      const gptSide = game.opponent.kind === 'ai' && game.opponent.persona === 'gpt' && game.opponent.color === c;
+      const illegal = game.plies.filter((p) => p.color === c && p.gpt?.illegal).length;
       return h(
         'div',
         { class: `rv-col rv-${c}` },
@@ -130,6 +133,9 @@ export class Review {
               h('b', {}, String(counts.get(k) ?? 0)),
             ),
           ),
+          gptSide
+            ? h('li', { class: 'rv-illegal' + (illegal ? '' : ' zero') }, h('i', { class: 'cls', style: '--c:#ff3b2f' }, '✗'), h('span', {}, t('gptIllegalCount')), h('b', {}, String(illegal)))
+            : null,
         ),
       );
     };

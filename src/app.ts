@@ -51,6 +51,10 @@ import { LichessBanner } from './ui/lichessBanner.ts';
 import { OnlineBar } from './ui/onlineBar.ts';
 import { ChatPanel } from './ui/chatPanel.ts';
 import { openExternal } from './ui/external.ts';
+import { GptBrain, animOf, restoreState, type ForcedMove, type GameLite, type GptPlan, type TalkKey } from './gpt/brain.ts';
+import { say } from './gpt/lines.ts';
+import { GptChat } from './gpt/chat.ts';
+import { playFakeCheck, playFakeMate, playForced, playOffboard, playRegenerate } from './gpt/anim.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
 
@@ -145,7 +149,7 @@ export class App {
   private reelClose: HTMLElement | null = null;
   /** Piece biographies for the story layer. */
   private chron: Chronicle | null = null;
-  private plyStory: ApplyResult[] = [];
+  private plyStory: (ApplyResult | undefined)[] = [];
   private introduced = new Set<string>();
   /** Stockfish opponent (its own engine worker, separate from the move judge). */
   private bot = new Bot();
@@ -194,6 +198,14 @@ export class App {
   private evalHidden = false;
   /** The next step forward in the history plays the move's whole cinematic (analysis of a Lichess game). */
   private cinematicStep = false;
+  /** The ChatGPT opponent of the current game (null in other games). */
+  private gpt: GptBrain | null = null;
+  private gptChat = new GptChat();
+  /** Its turn is running (thinking, talking or arguing). */
+  private gptTurn = false;
+  private gptRetry = { ply: -1, n: 0 };
+  /** Bumped for every new game: a turn still finishing from the previous game leaves the new one alone. */
+  private gptEpoch = 0;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -796,6 +808,12 @@ export class App {
     const forward = to > from;
     const ply = g.plies[forward ? from : to];
     if (!ply) return;
+    if (ply.gpt?.illegal) {
+      // A rule-breaking move: its own animation forward, a rewind back.
+      if (forward && ply.gpt.anim) await playForced({ fx: this.fx, board: this.board }, ply.gpt.anim, this.positionAt(g, to).board(), { quick: true });
+      else audio.play('reverse', { gain: 0.4 });
+      return;
+    }
     await this.animatePly(ply, forward);
   }
 
@@ -1077,8 +1095,8 @@ export class App {
     const ex = this.explore;
     if (!ex) {
       const base = this.analysisPly(g);
-      // The move the game went on with: just step forward in the game.
-      if (g.plies[base]?.uci === mv.uci) {
+      // The move the game went on with: just step forward in the game (not a rule-breaking one that looks the same).
+      if (g.plies[base]?.uci === mv.uci && !g.plies[base].gpt?.illegal) {
         this.navTo(base + 1);
         return;
       }
@@ -1191,6 +1209,7 @@ export class App {
   /** Lets the computer move when it is its turn (after every animation of the previous move). */
   private async playBot(g: Game): Promise<void> {
     if (this.game !== g || g.isOver || g.aiColor !== g.turn || this.mode !== 'game') return;
+    if (this.isGpt(g)) return this.playGpt(g);
     const ply = g.plies.length;
     const stale = () => this.game !== g || g.isOver || g.plies.length !== ply || this.mode !== 'game';
     const started = performance.now();
@@ -1213,6 +1232,274 @@ export class App {
       if (stale()) return;
     }
     await this.applyMove({ from: mv.from, to: mv.to, promotion: mv.promotion as PieceType | undefined });
+  }
+
+  // ------------------------------------------------------------------
+  // The ChatGPT opponent: a parody. Stockfish plays a language model that
+  // slowly loses track of the board (gpt/brain.ts); its rule-breaking moves
+  // are written over the position (Game.forceMove) and get their own
+  // animations (gpt/anim.ts). It talks in the chat (gpt/chat.ts).
+  // ------------------------------------------------------------------
+
+  private isGpt(g: Game | null = this.game): boolean {
+    return !!g && g.opponent.kind === 'ai' && g.opponent.persona === 'gpt';
+  }
+
+  /** A new game (or none): its brain (restored with a saved game), a fresh chat. */
+  private setupGpt(g: Game | null): void {
+    this.gptChat.reset();
+    this.gptEpoch++;
+    this.gptTurn = false;
+    this.gptRetry = { ply: -1, n: 0 };
+    if (!g || !this.isGpt(g)) {
+      this.gpt = null;
+      this.gptChat.show(false);
+      this.hud?.attachChat(this.gptChat.el, false);
+      return;
+    }
+    this.gpt = new GptBrain(g.gptState ? restoreState(g.gptState) : undefined);
+    g.gptState = this.gpt.state;
+    this.hud.attachChat(this.gptChat.el, true);
+    this.hud.layout(this.stage.physLayout);
+    this.gptChat.show(true);
+    this.gptChat.setContext(this.gpt.context);
+    this.gptChat.note(t('gptChatNote'));
+  }
+
+  private gptLite(g: Game): GameLite {
+    return { fen: g.fen, startFen: g.startFen, plies: g.plies, gptColor: g.aiColor! };
+  }
+
+  /** One of its lines, streamed into the chat. */
+  private async gptSay(g: Game, key: TalkKey, vars?: Record<string, string | number>, o: { thoughtMs?: number } = {}): Promise<void> {
+    if (this.game !== g || !this.gpt) return;
+    await this.gptChat.say(say({ key, vars }, settings.get().lang), o);
+  }
+
+  /** Its turn: maybe an argument about the player's move, then its move (legal or not) and what it says about it. */
+  private async playGpt(g: Game): Promise<void> {
+    const brain = this.gpt;
+    if (!brain || this.gptTurn) return;
+    const epoch = this.gptEpoch;
+    this.gptTurn = true;
+    try {
+      await this.gptTurnInner(g, brain);
+    } catch (err) {
+      console.error('[gpt]', err);
+    } finally {
+      if (this.gptEpoch === epoch) {
+        this.gptTurn = false;
+        this.gptChat.typing(false);
+        this.hud.setThinking(null);
+      }
+    }
+    if (this.gptEpoch !== epoch) return;
+    // A turn that ended without a move (an interrupted argument) is picked up again, a few times at most.
+    const key = g.plies.length;
+    this.gptRetry = this.gptRetry.ply === key ? { ply: key, n: this.gptRetry.n + 1 } : { ply: key, n: 0 };
+    if (this.gptRetry.n < 3 && this.game === g && !g.isOver && g.aiColor === g.turn && this.mode === 'game' && !this.gptTurn && this.gpt === brain) {
+      window.setTimeout(() => {
+        if (this.game === g && !g.isOver && g.aiColor === g.turn && !this.gptTurn) void this.playGpt(g);
+      }, 400);
+    }
+  }
+
+  private async gptTurnInner(g: Game, brain: GptBrain): Promise<void> {
+    const ply = g.plies.length;
+    const stale = () => this.game !== g || g.isOver || g.plies.length !== ply || this.mode !== 'game' || this.gpt !== brain || g.aiColor !== g.turn;
+    const lang = settings.get().lang;
+    const chat = this.gptChat;
+    const me = g.aiColor!;
+    const ctx = { fx: this.fx, board: this.board };
+    let started = performance.now();
+    const free = async (minMs = 0): Promise<boolean> => {
+      while (performance.now() - started < minMs || g.isPaused || this.modal || this.director.busy || this.moveBusy > 0 || this.turning) {
+        await clock.wait(80, false);
+        if (stale()) return false;
+      }
+      return !stale();
+    };
+    if (!(await free())) return;
+    // Its thinking starts once the player's move has played out.
+    started = performance.now();
+    this.hud.setThinking(me);
+    chat.typing(true);
+
+    // It may not accept the player's (legal) move.
+    const obj = brain.objection(this.gptLite(g));
+    if (obj) {
+      this.persist();
+      if (!(await free(650))) return;
+      g.holdClock();
+      try {
+        audio.play('notify', { gain: 0.5 });
+        await chat.say(say({ key: obj.key, vars: obj.vars }, lang));
+        if (stale()) return;
+        if (obj.mode === 'revert') {
+          const f = brain.revertMove(this.gptLite(g));
+          if (f) {
+            chat.setContext(brain.context);
+            await this.applyGptForced(g, f, {});
+            void this.gptSay(g, 'revert', { piece: f.piece, to: f.to });
+            return;
+          }
+        } else {
+          const ans = await chat.ask([
+            { label: t('gptItsLegal'), value: 'legal', kind: 'primary' },
+            { label: t('gptTakeBack'), value: 'undo' },
+          ]);
+          if (stale() || ans === null) return;
+          chat.user(ans === 'legal' ? t('gptItsLegal') : t('gptTakeBack'));
+          if (ans === 'undo') {
+            this.analyzer.stop();
+            g.undo();
+            this.afterUndo(g);
+            await chat.say(say({ key: 'takebackAck' }, lang));
+            return;
+          }
+          chat.typing(true);
+          await chat.say(say({ key: 'concede', vars: obj.vars }, lang));
+          if (stale()) return;
+        }
+      } finally {
+        g.releaseClock();
+      }
+      chat.setContext(brain.context);
+      chat.typing(true);
+      started = performance.now();
+    }
+
+    // Its move: the brain asks Stockfish (about the board it believes in).
+    this.bot.maxTimeMs = this.botBudget(g);
+    const plan = await brain.plan(this.gptLite(g), { lines: (fen, o) => this.bot.lines(fen, o) });
+    if (!plan || stale()) return;
+    chat.setContext(brain.context);
+    // On a short clock it types fast and does not linger (its own time is running).
+    const hurry = g.isTimed && g.timeLeft(me) < 45_000;
+    if (!(await free(hurry ? 120 : 420 + Math.random() * 680))) return;
+    const thought = performance.now() - started;
+    const talk = plan.talk.map((x) => say(x, lang)).filter(Boolean);
+    for (let i = 0; i < talk.length; i++) {
+      if (i > 0) chat.typing(true);
+      await chat.say(talk[i], { thoughtMs: i === 0 ? thought : undefined, fast: hurry });
+      if (stale()) return;
+    }
+    if (!(await free())) return;
+    this.leaveHistory();
+    if (plan.regenerate) {
+      const alt = plan.regenerate;
+      await this.enqueue(() => playRegenerate(ctx, alt.from, alt.to));
+      if (stale()) return;
+    }
+    const toSq = plan.forced ? plan.forced.to : plan.legal!.to;
+    if (plan.legal) {
+      const m = plan.legal;
+      if (plan.offboard) {
+        const bad = plan.offboard;
+        await this.enqueue(() => playOffboard(ctx, m.from, bad));
+        if (stale()) return;
+      }
+      await this.applyMove({ from: m.from, to: m.to, promotion: m.promotion });
+      const last = g.plies[ply];
+      if (last && last.color === me) last.gpt = { kind: 'legal', ...(plan.claim ? { claim: plan.claim } : {}) };
+      if (plan.claim) this.refreshHud();
+    } else if (plan.forced) {
+      await this.applyGptForced(g, plan.forced, plan);
+    }
+    if (this.game !== g) return;
+    // What it claims about the move, once the move has played out.
+    if (plan.claim) {
+      const claim = plan.claim;
+      void this.enqueue(async () => {
+        if (this.game !== g) return;
+        const king = g.kingSquare(me === 'w' ? 'b' : 'w');
+        if (!king) return;
+        if (claim === 'check') await playFakeCheck(ctx, toSq, king);
+        else await playFakeMate(ctx, king, t('gptMate'));
+      });
+    }
+    chat.typing(false);
+    this.hud.setThinking(null);
+    for (const x of plan.after) {
+      if (this.game !== g) return;
+      await chat.say(say(x, lang));
+    }
+    this.persist();
+  }
+
+  /** Plays one of its rule-breaking moves: the position is written over, then animated. */
+  private async applyGptForced(g: Game, f: ForcedMove, plan: Pick<GptPlan, 'claim' | 'offboard'>): Promise<void> {
+    const me = g.aiColor!;
+    this.leaveHistory();
+    const res = g.forceMove({
+      from: f.from,
+      to: f.to,
+      piece: f.piece,
+      san: f.san,
+      fenAfter: f.fenAfter,
+      captured: f.captured && f.captured.color !== me ? f.captured.type : undefined,
+      gpt: { illegal: true, kind: f.kind, ...(plan.claim ? { claim: plan.claim } : {}), anim: animOf(f) },
+    });
+    if (!res) {
+      this.board.sync(g.chess.board());
+      return;
+    }
+    const plyIndex = g.plies.length - 1;
+    res.ply.drama = f.kind === 'pass' ? 20 : 72;
+    this.moveBusy++;
+    const holdClock = settings.get().pauseClockDuringFx && g.isTimed;
+    if (holdClock) g.holdClock();
+    try {
+      this.input.refresh();
+      this.director.resetLowTime(me);
+      // The piece biographies start over from the new position.
+      try {
+        this.chron = new Chronicle(f.fenAfter);
+      } catch {
+        this.chron = null;
+      }
+      this.plyStory[plyIndex] = undefined;
+      this.refreshHud();
+      this.persist();
+      await this.enqueue(async () => {
+        if (this.game !== g) return;
+        const ctx = { fx: this.fx, board: this.board };
+        if (plan.offboard && f.realFrom) await playOffboard(ctx, f.realFrom, plan.offboard);
+        await playForced(ctx, animOf(f), g.chess.board());
+        if (this.game !== g) return;
+        this.shownPly = this.settledPly = plyIndex + 1;
+        this.board.setLastMove([f.from, f.to]);
+        this.updateCheck();
+        if (this.viewPly === null) this.hud.updateMaterial(g);
+        else this.queueHistoryRender();
+      });
+    } finally {
+      this.moveBusy = Math.max(0, this.moveBusy - 1);
+      if (holdClock) g.releaseClock();
+      this.input.refresh();
+    }
+    if (res.result) void this.onGameEnd();
+    else this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+  }
+
+  /** Its last word when the game is over. */
+  private gptGameOver(g: Game): void {
+    const r = g.result;
+    const me = g.aiColor;
+    if (!r || !me) return;
+    if (r.reason === 'checkmate' && r.winner && r.winner !== me) {
+      // It names a square it believes its king could still go to.
+      const k = g.kingSquare(me) ?? (me === 'w' ? 'e1' : 'e8');
+      const f = k.charCodeAt(0) - 97;
+      const rk = Number(k[1]);
+      const near: string[] = [];
+      for (let df = -1; df <= 1; df++) for (let dr = -1; dr <= 1; dr++) {
+        const nf = f + df;
+        const nr = rk + dr;
+        if ((df || dr) && nf >= 0 && nf < 8 && nr >= 1 && nr <= 8) near.push(String.fromCharCode(97 + nf) + nr);
+      }
+      void this.gptSay(g, 'mated', { sq: near[Math.floor(Math.random() * near.length)] ?? k });
+    }
   }
 
   private buildHud(): void {
@@ -1239,6 +1526,8 @@ export class App {
     if (old) {
       old.root.remove();
     }
+    this.gptChat.relabel();
+    this.hud.attachChat(this.gptChat.el, !!this.gpt);
     this.hud.layout(this.stage.physLayout);
     this.hud.show(this.mode === 'game');
     this.syncHudOrientation();
@@ -1380,6 +1669,7 @@ export class App {
   showMenu(): void {
     this.leaveLichess();
     this.replayToken++;
+    this.setupGpt(null);
     this.closeAnalysis();
     // The analysis engine is only needed after a game: free its worker.
     this.analyst.dispose();
@@ -1450,11 +1740,12 @@ export class App {
     this.botThink = null;
     if (opponent.kind === 'ai') {
       this.bot.preload();
-      const bot = `STOCKFISH ${opponent.level}`;
+      const bot = opponent.persona === 'gpt' ? 'ChatGPT' : `STOCKFISH ${opponent.level}`;
       names = opponent.color === 'w' ? { w: bot, b: names.b || names.w || t('you') } : { w: names.w || t('you'), b: bot };
     }
     const g = new Game({ tc, names, opponent, startFen: from?.startFen, challenge: from?.challenge });
     this.game = g;
+    this.setupGpt(g);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -1481,6 +1772,7 @@ export class App {
     }
     g.setPaused(false);
     this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    if (this.isGpt(g)) await this.gptSay(g, 'hello', { color: colorName(g.aiColor!).toLocaleLowerCase(settings.get().lang === 'tr' ? 'tr-TR' : 'en-US') });
     if (g.aiColor === g.turn) void this.playBot(g);
   }
 
@@ -1524,6 +1816,7 @@ export class App {
     this.bot.cancel();
     this.botThink = null;
     this.game = g;
+    this.setupGpt(g);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -1650,7 +1943,8 @@ export class App {
     // Every move plays on the live board: browsing ends here (queued before the move's animation).
     this.leaveHistory();
     const fenBefore = g.fen;
-    const history = g.plies.map((p) => p.uci);
+    // After a rule-breaking move the moves no longer replay: the history goes by positions.
+    const history = g.hasForced ? g.plies.map((p) => p.fenBefore) : g.plies.map((p) => p.uci);
     const applied = g.move(input);
     if (!applied) {
       this.board.sync(g.chess.board());
@@ -1695,7 +1989,8 @@ export class App {
     let gateOpen!: () => void;
     const gate = new Promise<void>((res) => (gateOpen = res));
     const botNext = !applied.result && g.aiColor === g.turn;
-    if (botNext) {
+    if (this.isGpt(g) && applied.ply.color !== g.aiColor) this.gptChat.user(applied.ply.san);
+    if (botNext && !this.isGpt(g)) {
       this.bot.maxTimeMs = this.botBudget(g);
       this.botThink = this.bot.think(g.fen, this.aiLevel(g));
     }
@@ -1797,6 +2092,12 @@ export class App {
     try {
       this.chron = new Chronicle(g.startFen);
       for (const p of g.plies) {
+        if (p.gpt?.illegal) {
+          // The biographies start over from the position the rules were broken into.
+          this.chron = new Chronicle(p.fenAfter);
+          this.plyStory.push(undefined);
+          continue;
+        }
         const res = this.chron.apply(p.uci);
         this.plyStory.push(res);
         this.introduced.add(res.actor.id);
@@ -1946,7 +2247,8 @@ export class App {
     // A championship position won against the computer counts as solved at that level.
     const human = this.humanColor(g);
     if (g.challenge && human && g.result.winner === human && g.opponent.kind === 'ai') void markSolved(g.challenge, g.opponent.level);
-    const missing = g.plies.filter((p) => !p.verdict).length;
+    if (this.isGpt(g)) this.gptGameOver(g);
+    const missing = g.plies.filter((p) => !p.verdict && !p.gpt?.illegal).length;
     this.review.open(g, settings.get().lang, this.analyzer.failed ? 0 : missing);
     if (missing && !this.analyzer.failed) {
       await this.completeAnalysis(g);
@@ -1963,10 +2265,12 @@ export class App {
     const rescore = g.isOnline;
     for (let i = 0; i < g.plies.length; i++) {
       const p = g.plies[i];
-      if (p.verdict && !rescore) continue;
+      if ((p.verdict && !rescore) || p.gpt?.illegal) continue;
       if (this.game !== g) return;
       try {
-        const facts = this.analyzer.facts(p.fenBefore, p.uci, g.plies.slice(0, i).map((x) => x.uci));
+        // After a rule-breaking move (ChatGPT mode) the moves no longer replay: the history goes by positions.
+        const before = g.plies.slice(0, i);
+        const facts = this.analyzer.facts(p.fenBefore, p.uci, before.some((x) => x.gpt?.illegal) ? before.map((x) => x.fenBefore) : before.map((x) => x.uci));
         if (!p.verdict) {
           const v = await this.analyzer.verdict(facts, { timeMs: 350 });
           if (v.basis !== 'none') {
@@ -2015,6 +2319,12 @@ export class App {
     this.bot.cancel();
     this.botThink = null;
     for (let i = 0; i < undoCount; i++) g.undo();
+    this.afterUndo(g);
+    if (g.aiColor === g.turn) void this.playBot(g);
+  }
+
+  /** The board, the HUD and the engines follow the game back after plies were taken back. */
+  private afterUndo(g: Game): void {
     this.applyView();
     this.resetStory(g);
     this.fx.reset();
@@ -2030,7 +2340,6 @@ export class App {
     audio.play('reverse', { gain: 0.6 });
     void this.fx.rgbSplit(8, 260);
     this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
-    if (g.aiColor === g.turn) void this.playBot(g);
   }
 
   private async offerDraw(): Promise<void> {
@@ -2039,6 +2348,19 @@ export class App {
     if (!g || g.isOver || g.isSpectating) return;
     this.leaveHistory();
     if (!this.inputEnabled()) return;
+    if (g.aiColor && this.isGpt(g)) {
+      // It takes a draw only when it is far behind (and says it was winning).
+      const m = g.material();
+      const behind = m[g.aiColor === 'w' ? 'b' : 'w'] - m[g.aiColor];
+      if (behind < 6 || g.plies.length < 16) {
+        void this.gptSay(g, 'drawNo');
+        return;
+      }
+      void this.gptSay(g, 'drawYes');
+      g.agreeDraw();
+      void this.onGameEnd();
+      return;
+    }
     if (g.aiColor) {
       // The computer takes a draw only when it is not better.
       const aiWin = g.aiColor === 'w' ? this.hud.evalWhite : 100 - this.hud.evalWhite;
@@ -2073,7 +2395,7 @@ export class App {
     this.modal = true;
     const human: Color | null = g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
     const ans = human
-      ? await ask(t('resign'), t('resignAskAi'), [
+      ? await ask(t('resign'), t(this.isGpt(g) ? 'resignAskGpt' : 'resignAskAi'), [
           { label: t('cancel'), value: 'cancel', kind: 'ghost' },
           { label: t('resign'), value: human, kind: 'danger' },
         ])
@@ -2085,6 +2407,7 @@ export class App {
     this.modal = false;
     if ((ans !== 'w' && ans !== 'b') || this.game !== g || g.isOver) return;
     g.resign(ans);
+    if (this.isGpt(g)) void this.gptSay(g, 'resigned');
     void this.onGameEnd();
   }
 
@@ -2173,7 +2496,7 @@ export class App {
     if (g.opponent.kind === 'ai') {
       const ai = g.opponent.color;
       const human = ai === 'w' ? g.names.b : g.names.w;
-      void this.startGame(g.tc, { w: human, b: human }, { kind: 'ai', level: g.opponent.level, color: ai === 'w' ? 'b' : 'w' });
+      void this.startGame(g.tc, { w: human, b: human }, { kind: 'ai', level: g.opponent.level, color: ai === 'w' ? 'b' : 'w', persona: g.opponent.persona });
       return;
     }
     void this.startGame(g.tc, { w: g.names.b, b: g.names.w });
@@ -2467,6 +2790,7 @@ export class App {
     this.cancelPremove();
     st.game = g;
     this.game = g;
+    this.setupGpt(null);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -2838,6 +3162,7 @@ export class App {
     this.cancelPremove();
     this.fx.reset();
     this.game = g;
+    this.setupGpt(null);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -2997,7 +3322,7 @@ export class App {
     this.setLayout('cinema');
     this.showReelButton();
     this.fx.reset();
-    const scored = g.plies.map((p, i) => ({ i, d: (p.drama ?? 0) + (p.verdict && verdictIsBig(p.verdict) ? 25 : 0) }));
+    const scored = g.plies.map((p, i) => ({ i, d: (p.drama ?? 0) + (p.verdict && verdictIsBig(p.verdict) ? 25 : 0) + (p.gpt?.illegal && p.gpt.kind !== 'pass' ? 30 : 0) }));
     let picks = scored.filter((x) => x.d >= 40).sort((a, b) => b.d - a.d).slice(0, 7);
     if (picks.length < 3) picks = [...scored].sort((a, b) => b.d - a.d).slice(0, Math.min(4, scored.length));
     const lastIdx = g.plies.length - 1;
@@ -3015,6 +3340,11 @@ export class App {
         this.director.clearBadge();
         await this.fx.caption(`${p.fenBefore.split(' ')[5] ?? Math.floor(pk.i / 2) + 1}${p.color === 'w' ? '.' : '...'} ${p.san}`, 'subtitle', { color: C.bone, accent: C.gold, hold: 650, size: 1.5, sub: (p.color === 'w' ? g.names.w || t('white') : g.names.b || t('black')).toUpperCase() });
         if (token !== this.replayToken) break;
+        if (p.gpt?.illegal) {
+          if (p.gpt.anim) await playForced({ fx: this.fx, board: this.board }, p.gpt.anim, new Chess(p.fenAfter).board());
+          await clock.wait(500, false);
+          continue;
+        }
         const applied = tmp.move({ from: p.from, to: p.to, promotion: p.promotion });
         if (!applied) continue;
         const facts = this.analyzer.facts(p.fenBefore, p.uci);

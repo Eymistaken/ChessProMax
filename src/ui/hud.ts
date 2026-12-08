@@ -113,7 +113,20 @@ function renderMoves(el: HTMLElement, plies: PlyRecord[], showVerdicts: boolean,
         row.appendChild(h('span', { class: 'move' + (i < 0 ? ' move-skip' : '') }, i < 0 ? '…' : ''));
         continue;
       }
-      const cell = h('span', { class: 'move' + (i === cursor ? ' last' : '') + (i > cursor ? ' ahead' : ''), 'data-ply': i, role: 'button' }, p.san);
+      const illegal = !!p.gpt?.illegal;
+      const claim = p.gpt?.claim === 'check' || p.gpt?.claim === 'mate';
+      const mateClaim = p.gpt?.claim === 'mate';
+      const cell = h(
+        'span',
+        {
+          class: 'move' + (i === cursor ? ' last' : '') + (i > cursor ? ' ahead' : '') + (illegal ? ' gpt-illegal' : '') + (claim ? ' gpt-claim' : ''),
+          'data-ply': i,
+          role: 'button',
+          title: illegal ? t('gptIllegal') : mateClaim ? t('gptClaimMate') : claim ? t('gptClaim') : undefined,
+        },
+        // What it claimed: "+" for a check that was not there, "#" for a mate that was not.
+        mateClaim ? p.san.replace(/[+#]$/, '') + '#' : p.san + (claim && !/[+#]$/.test(p.san) ? '+' : ''),
+      );
       if (showVerdicts && p.classification && p.classification !== 'good') {
         const c = p.classification;
         cell.appendChild(h('i', { class: `cls cls-${c}`, style: `--c:${hex(CLASS_COLOR[c])}`, title: c }, CLASS_SYMBOL[c]));
@@ -243,6 +256,7 @@ export class Hud {
   private actions: HTMLElement;
   private status: HTMLElement;
   private sheet: HTMLElement;
+  private panelMid: HTMLElement;
   private sheetMoves: HTMLElement;
   private sheetTension: SVGSVGElement;
   private sheetTensionVal: HTMLElement;
@@ -306,20 +320,15 @@ export class Hud {
       btn('more', t('gameMenu'), 'more', () => this.toggleSheet(), 'act-more'),
     );
     this.status = h('div', { class: 'engine-status' });
-    this.panel = h(
-      'aside',
-      { class: 'panel' },
-      this.cards.b.el,
-      h(
+    this.panelMid = h(
         'div',
         { class: 'panel-mid' },
         h('div', { class: 'tension' }, h('div', { class: 'tension-head' }, h('span', { class: 'label' }, t('tension')), this.tensionVal), this.tensionSvg),
         this.anPanel.el,
         h('div', { class: 'moves-wrap' }, h('div', { class: 'label' }, t('moves')), this.movesEl, this.nav.el),
         this.actions,
-      ),
-      this.cards.w.el,
-    );
+      );
+    this.panel = h('aside', { class: 'panel' }, this.cards.b.el, this.panelMid, this.cards.w.el);
 
     // Phone sheet: full move list, tension and the secondary actions.
     this.sheetMoves = h('div', { class: 'moves sheet-moves', role: 'list', 'data-empty': t('noMoves'), onclick: jump });
@@ -367,6 +376,12 @@ export class Hud {
     );
     this.root = h('div', { class: 'hud' }, this.evalBar, this.panel, this.status, this.sheet);
     parent.appendChild(this.root);
+  }
+
+  /** Puts an extra block (the ChatGPT chat) at the top of the panel, under the opponent's card. */
+  attachChat(el: HTMLElement | null, on: boolean): void {
+    if (el && el.parentElement !== this.panelMid) this.panelMid.insertBefore(el, this.panelMid.firstChild);
+    this.root.classList.toggle('gpt-on', on);
   }
 
   show(on: boolean): void {

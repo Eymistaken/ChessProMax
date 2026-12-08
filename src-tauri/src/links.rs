@@ -1,0 +1,281 @@
+//! Links that leave the game, and the Lichess sign-in on desktop.
+//!
+//! `open_url` opens a page in the player's own browser: on Linux through
+//! xdg-open, with the AppImage's private libraries and settings taken out of
+//! the browser's environment (a browser started with the AppImage's
+//! LD_LIBRARY_PATH or GTK modules can crash or look wrong); on Windows
+//! through the system's URL handler; on Android through UpdatePlugin.kt.
+//!
+//! Sign-in on desktop: Lichess only sends the browser back to an http(s)
+//! address, and the desktop window lives at tauri://localhost. So
+//! `oauth_listen` opens a one-shot listener on 127.0.0.1 (a free port) that
+//! answers the browser's return with a short "you can go back to the game"
+//! page and keeps the query (code and state) for `oauth_poll`. The page
+//! checks the state and trades the code for a token itself.
+
+use tauri::AppHandle;
+
+/// Pages the game opens: Lichess and the project's GitHub page. Development
+/// builds also allow a local stand-in for Lichess (tests).
+fn allowed_url(url: &str) -> bool {
+    if url.len() > 2048 || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '\'' || c == '`') {
+        return false;
+    }
+    if url.starts_with("https://lichess.org/") || url.starts_with("https://github.com/Eymistaken/ChessProMax") {
+        return true;
+    }
+    cfg!(debug_assertions) && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"))
+}
+
+#[tauri::command]
+pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !allowed_url(&url) {
+        return Err("this link is not allowed".into());
+    }
+    #[cfg(target_os = "android")]
+    return crate::update::android_open_url(&app, url).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        desktop::open(&url)
+    }
+}
+
+#[tauri::command]
+pub fn oauth_listen(app: AppHandle) -> Result<u16, String> {
+    #[cfg(desktop)]
+    return oauth::listen(app);
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Err("unsupported".into())
+    }
+}
+
+/// The query Lichess sent the browser back with (`code=…&state=…` or
+/// `error=…`), once; `None` while the player is still on Lichess.
+#[tauri::command]
+pub fn oauth_poll() -> Option<String> {
+    #[cfg(desktop)]
+    return oauth::poll();
+    #[cfg(mobile)]
+    None
+}
+
+#[tauri::command]
+pub fn oauth_cancel() {
+    #[cfg(desktop)]
+    oauth::cancel();
+}
+
+#[cfg(not(target_os = "android"))]
+mod desktop {
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "linux")]
+    fn clean_env(cmd: &mut Command) {
+        // Variables the AppImage's start script (and its GTK and GStreamer
+        // hooks) set for the game itself.
+        const APPIMAGE_VARS: &[&str] = &[
+            "APPDIR",
+            "APPIMAGE",
+            "ARGV0",
+            "OWD",
+            "LD_PRELOAD",
+            "GDK_BACKEND",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GDK_PIXBUF_MODULEDIR",
+            "GIO_EXTRA_MODULES",
+            "GIO_MODULE_DIR",
+            "GSETTINGS_SCHEMA_DIR",
+            "GTK_DATA_PREFIX",
+            "GTK_EXE_PREFIX",
+            "GTK_IM_MODULE_FILE",
+            "GTK_PATH",
+            "GTK_THEME",
+            "GST_PLUGIN_PATH",
+            "GST_PLUGIN_PATH_1_0",
+            "GST_PLUGIN_SCANNER",
+            "GST_PLUGIN_SCANNER_1_0",
+            "GST_PLUGIN_SYSTEM_PATH",
+            "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "GST_REGISTRY",
+            "GST_REGISTRY_1_0",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PERLLIB",
+            "QT_PLUGIN_PATH",
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+        ];
+        let appdir = match std::env::var("APPDIR") {
+            Ok(d) if !d.is_empty() => d,
+            _ => return,
+        };
+        // Lists of paths (PATH, LD_LIBRARY_PATH, XDG_DATA_DIRS…): keep the
+        // system's entries, drop the AppImage's.
+        for (key, value) in std::env::vars_os() {
+            let value = value.to_string_lossy();
+            if !value.contains(appdir.as_str()) {
+                continue;
+            }
+            let kept: Vec<&str> = value
+                .split(':')
+                .filter(|p| !p.is_empty() && !p.starts_with(appdir.as_str()))
+                .collect();
+            if kept.is_empty() {
+                cmd.env_remove(&key);
+            } else {
+                cmd.env(&key, kept.join(":"));
+            }
+        }
+        for key in APPIMAGE_VARS {
+            cmd.env_remove(key);
+        }
+    }
+
+    fn spawn(mut cmd: Command) -> std::io::Result<()> {
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        // Reap it so it does not stay behind as a zombie.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn open(url: &str) -> Result<(), String> {
+        let mut last = String::from("no opener found");
+        for (prog, args) in [("xdg-open", &[][..]), ("gio", &["open"][..])] {
+            let mut cmd = Command::new(prog);
+            cmd.args(args).arg(url);
+            clean_env(&mut cmd);
+            match spawn(cmd) {
+                Ok(()) => return Ok(()),
+                Err(e) => last = format!("{prog}: {e}"),
+            }
+        }
+        Err(last)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn open(url: &str) -> Result<(), String> {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = Command::new("rundll32");
+        cmd.args(["url.dll,FileProtocolHandler", url]).creation_flags(CREATE_NO_WINDOW);
+        spawn(cmd).map_err(|e| e.to_string())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn open(url: &str) -> Result<(), String> {
+        let mut cmd = Command::new("open");
+        cmd.arg(url);
+        spawn(cmd).map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    pub fn open(_url: &str) -> Result<(), String> {
+        Err("unsupported".into())
+    }
+}
+
+#[cfg(desktop)]
+mod oauth {
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use tauri::{AppHandle, Manager as _};
+
+    /// Each `listen` starts a new generation; an older listener stops.
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    static RESULT: Mutex<Option<String>> = Mutex::new(None);
+
+    const WAIT: Duration = Duration::from_secs(10 * 60);
+
+    const PAGE: &str = r#"<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessProMax</title>
+<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#0a0908;color:#efe7d6;font:16px/1.5 system-ui,sans-serif;text-align:center}
+main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;line-height:1}h1{font-size:1.4em;margin:.6em 0 .3em}p{margin:.2em 0;color:#b9b0a0}</style></head>
+<body><main><b>&#9822;</b><h1>ChessProMax</h1><p>Lichess hesabın bağlandı. Bu sekmeyi kapatıp oyuna dönebilirsin.</p><p>Your Lichess account is linked. You can close this tab and go back to the game.</p></main></body></html>"#;
+
+    pub fn listen(app: AppHandle) -> Result<u16, String> {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + WAIT;
+            while Instant::now() < deadline && GENERATION.load(Ordering::SeqCst) == gen {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if let Some(query) = answer(stream) {
+                            if GENERATION.load(Ordering::SeqCst) == gen {
+                                *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(query);
+                                if let Some(w) = app.get_webview_window("main") {
+                                    let _ = w.unminimize();
+                                    let _ = w.set_focus();
+                                }
+                            }
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(120)),
+                    Err(_) => std::thread::sleep(Duration::from_millis(250)),
+                }
+            }
+        });
+        Ok(port)
+    }
+
+    /// Reads one request. Returns the query when it is Lichess's return
+    /// (anything else, like the browser asking for a favicon, gets a 404).
+    fn answer(mut stream: TcpStream) -> Option<String> {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut buf = Vec::with_capacity(2048);
+        let mut chunk = [0u8; 1024];
+        while buf.len() < 16 * 1024 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        let head = String::from_utf8_lossy(&buf);
+        let line = head.lines().next().unwrap_or("");
+        let mut parts = line.split(' ');
+        let method = parts.next().unwrap_or("");
+        let target = parts.next().unwrap_or("");
+        let query = target.strip_prefix("/?").map(str::to_owned);
+        let ours = method == "GET"
+            && query
+                .as_deref()
+                .map_or(false, |q| q.split('&').any(|kv| kv.starts_with("code=") || kv.starts_with("error=")));
+        let reply = if ours {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
+                PAGE.len(),
+                PAGE
+            )
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        };
+        let _ = stream.write_all(reply.as_bytes());
+        let _ = stream.flush();
+        if ours {
+            query
+        } else {
+            None
+        }
+    }
+
+    pub fn poll() -> Option<String> {
+        RESULT.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub fn cancel() {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}

@@ -1,0 +1,2435 @@
+/*
+ * Lichess: the lobby page in the menu's composer (src/ui/lichessLobby.ts),
+ * the invite banners (lichessBanner.ts), the strip over the board in an
+ * online game or on TV (onlineBar.ts), the chat drawer (chatPanel.ts), the
+ * HUD's online/TV modes (hud.ts) and the menu's invite badge (menu.ts).
+ *
+ * Same language as main.css: thin lines, square corners, uppercase Oswald
+ * labels, gold for "yours / now", red for live and danger, teal for online.
+ *
+ * Stacking (see main.css): hud 10 < .lx-bar 15 < #screens 20 < .lx-chat-wrap 30
+ * < review 40 < skip pill 45 < drawer 50 < .lx-banners 52 < curtain 55 < modal 60 < toast 80.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Shared bits                                                         */
+/* ------------------------------------------------------------------ */
+
+/* The knight mark beside "Lichess" (lobby title, banners). */
+.lx-logo {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.02em;
+  height: 1.02em;
+  border: 1px solid rgba(245, 184, 61, 0.5);
+  color: var(--gold);
+  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', var(--f-serif), serif;
+  font-size: 0.72em;
+  font-weight: 400;
+  line-height: 1;
+  font-variant-emoji: text;
+}
+
+/* Presence dot: grey = offline, teal = online, gold = playing. */
+.lx-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-2);
+  vertical-align: middle;
+}
+
+.lx-dot.on {
+  background: var(--teal);
+  box-shadow: 0 0 0 3px rgba(31, 199, 182, 0.14);
+}
+
+.lx-dot.busy {
+  background: var(--gold);
+  box-shadow: 0 0 0 3px rgba(245, 184, 61, 0.14);
+}
+
+/* Count bubble (lobby tabs). */
+.lx-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--gold);
+  color: var(--ink);
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+/* Small label above a group of controls (like .ng-label). */
+.lx-sub {
+  margin: 18px 0 8px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Name / phrase chip (people you follow, chat phrases). */
+.lx-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-family: var(--f-body);
+  font-size: 13.5px;
+  color: var(--bone-2);
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.lx-chip em {
+  font-style: normal;
+  font-family: var(--f-label);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+}
+
+.lx-chip.online {
+  border-color: var(--line-2);
+  color: var(--bone);
+}
+
+.lx-chip:hover {
+  border-color: var(--bone-2);
+  background: rgba(236, 228, 212, 0.06);
+  color: var(--bone);
+}
+
+.lx-chip:active {
+  background: rgba(236, 228, 212, 0.1);
+}
+
+/* Live badge: red pulsing dot + LIVE (strip over the board, TV cards). */
+.lx-live,
+.lx-tv-live {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid rgba(255, 59, 47, 0.5);
+  background: rgba(255, 59, 47, 0.12);
+  color: #ff6a60;
+  font-family: var(--f-label);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.lx-live i,
+.lx-tv-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  animation: lx-live 1.6s ease-out infinite;
+}
+
+/* Small ring spinner (strip over the board). */
+.lx-spin {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--line-2);
+  border-top-color: var(--gold);
+  border-radius: 50%;
+  animation: lx-spin 0.8s linear infinite;
+}
+
+/* Large spinner: a ring when empty (browser sign-in), three bars when it has <i>s (waiting). */
+.lx-spinner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 18px;
+}
+
+.lx-spinner:empty {
+  width: 48px;
+  height: 48px;
+  border: 2px solid var(--line);
+  border-top-color: var(--gold);
+  border-radius: 50%;
+  animation: lx-spin 0.9s linear infinite;
+}
+
+.lx-spinner i {
+  width: 6px;
+  height: 30px;
+  background: var(--gold);
+  transform-origin: 50% 100%;
+  animation: lx-bars 1.05s ease-in-out infinite;
+}
+
+.lx-spinner i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.lx-spinner i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes lx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lx-bars {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes lx-live {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 47, 0.6);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px rgba(255, 59, 47, 0);
+  }
+}
+
+@keyframes lx-pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+@keyframes lx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes lx-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 184, 61, 0.45);
+  }
+  60% {
+    box-shadow: 0 0 0 7px rgba(245, 184, 61, 0);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Lobby: the page inside the composer                                 */
+/* ------------------------------------------------------------------ */
+
+.lx {
+  --lx-px: clamp(20px, 3.4vh, 32px);
+  --lx-pl: var(--lx-px);
+  --lx-pr: var(--lx-px);
+}
+
+/* Head, tabs, then the panel, which scrolls (lichessLobby.ts resets its scrollTop). */
+.lx > .composer-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.lx-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.34em;
+  min-width: 0;
+}
+
+.lx-status {
+  min-width: 0;
+  margin: 0 12px 0 auto;
+  font-family: var(--f-label);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--bone-2);
+}
+
+.lx-status:empty,
+.lx-status.link-off {
+  display: none;
+}
+
+.lx-status > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lx-status.link-online .lx-dot {
+  background: var(--teal);
+  box-shadow: 0 0 0 3px rgba(31, 199, 182, 0.16);
+}
+
+.lx-status.link-connecting .lx-dot {
+  background: var(--gold);
+  animation: breathe 1.2s ease-in-out infinite;
+}
+
+.lx-status.link-retrying {
+  color: #ff8a80;
+}
+
+.lx-status.link-retrying .lx-dot {
+  background: var(--red);
+  animation: breathe 0.9s ease-in-out infinite;
+}
+
+/* --- Tabs ------------------------------------------------------------ */
+
+.lx-tabs {
+  flex: none;
+  display: flex;
+  padding: 0 var(--lx-pr) 0 var(--lx-pl);
+  border-bottom: 1px solid var(--line);
+}
+
+.lx-tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 6px;
+  border: none;
+  background: transparent;
+  font-family: var(--f-label);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.18s, background 0.18s;
+}
+
+.lx-tab::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--gold);
+  transform: scaleX(0);
+  transition: transform 0.32s var(--ease-out);
+}
+
+.lx-tab:hover {
+  color: var(--bone-2);
+  background: rgba(236, 228, 212, 0.03);
+}
+
+.lx-tab.on {
+  color: var(--bone);
+}
+
+.lx-tab.on::after {
+  transform: none;
+}
+
+/* --- Panel ------------------------------------------------------------ */
+
+.lx-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 20px var(--lx-pr) calc(28px + var(--sab)) var(--lx-pl);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+.lx h3 {
+  margin: 0;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--bone);
+}
+
+.lx p {
+  margin: 0;
+}
+
+/* Text inputs: main.css styles text/number only; the token field is a password field. */
+.lx input[type='password'] {
+  min-height: 48px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: rgba(236, 228, 212, 0.04);
+  color: var(--bone);
+  font-family: var(--f-mono);
+  font-size: 15px;
+}
+
+.lx input[type='password']:focus {
+  border-color: var(--gold);
+  outline: none;
+}
+
+.lx input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* A row of secondary buttons (open again, copy the link…). */
+.lx-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.lx-row .btn,
+.lx-wait .btn,
+.lx-cancel {
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+
+.lx-row .btn.ghost,
+.lx-wait .btn.ghost {
+  border-color: var(--line);
+}
+
+.lx-row .btn.ghost:hover,
+.lx-wait .btn.ghost:hover {
+  border-color: var(--line-2);
+}
+
+/* Fair-play note at the foot of a page. */
+.lx p.lx-fair {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: left;
+}
+
+/* --- Sign in ---------------------------------------------------------- */
+
+.lx-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.lx-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 22px;
+}
+
+.lx-hero-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 78px;
+  margin-bottom: 18px;
+  border: 1px solid rgba(245, 184, 61, 0.45);
+  background: radial-gradient(circle at 50% 40%, rgba(245, 184, 61, 0.14), rgba(245, 184, 61, 0) 70%);
+  color: var(--gold);
+  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', var(--f-serif), serif;
+  font-size: 46px;
+  line-height: 1;
+  font-variant-emoji: text;
+}
+
+/* Gold corner ticks. */
+.lx-hero-glyph::before,
+.lx-hero-glyph::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--gold);
+}
+
+.lx-hero-glyph::before {
+  left: -4px;
+  top: -4px;
+  border-right: none;
+  border-bottom: none;
+}
+
+.lx-hero-glyph::after {
+  right: -4px;
+  bottom: -4px;
+  border-left: none;
+  border-top: none;
+}
+
+.lx-hero h3 {
+  font-size: clamp(28px, 4vh, 36px);
+}
+
+.lx-hero p {
+  max-width: 46ch;
+  margin-top: 10px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--bone-2);
+}
+
+.lx-signin .btn.big {
+  max-width: 420px;
+}
+
+.lx p.lx-hint {
+  max-width: 44ch;
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.lx-token-toggle {
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 6px;
+  font-family: var(--f-label);
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color 0.15s;
+}
+
+.lx-token-toggle:hover {
+  color: var(--bone);
+}
+
+.lx-token {
+  display: grid;
+  gap: 0;
+  width: 100%;
+  margin-top: 6px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: rgba(236, 228, 212, 0.025);
+  text-align: left;
+  animation: lx-rise 0.3s var(--ease-out);
+}
+
+.lx-token[hidden] {
+  display: none;
+}
+
+.lx-token > p {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--bone-2);
+}
+
+.lx-token .lx-row {
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+
+.lx-token-row {
+  flex-wrap: nowrap;
+}
+
+.lx-token-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lx-token-row .btn {
+  flex: none;
+  min-height: 48px;
+}
+
+.lx-browser .lx-hero {
+  margin-bottom: 6px;
+}
+
+.lx-cancel {
+  margin-top: 14px;
+}
+
+/* --- Account strip ------------------------------------------------------ */
+
+.lx-account {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 18px;
+  margin-bottom: 14px;
+  padding: 12px 14px 12px 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(245, 184, 61, 0.07), rgba(245, 184, 61, 0) 62%);
+}
+
+.lx-account::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  background: var(--gold);
+}
+
+.lx-acc-name {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lx-acc-name small,
+.lx-perf small {
+  font-family: var(--f-label);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lx-acc-name b {
+  overflow: hidden;
+  font-family: var(--f-label);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--bone);
+}
+
+.lx-acc-name em,
+.lx-sug em,
+.lx-inv-name em,
+.lx-tv-player em {
+  font-style: normal;
+  color: var(--gold);
+}
+
+.lx-perfs {
+  display: flex;
+}
+
+.lx-perf {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 14px;
+  border-left: 1px solid var(--line);
+}
+
+.lx-perf small {
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+}
+
+.lx-perf b {
+  font-family: var(--f-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--bone);
+}
+
+.lx-signout {
+  min-height: 40px;
+  padding: 0 4px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lx-signout:hover {
+  color: var(--red);
+}
+
+/* --- Play: friend and random-opponent cards ------------------------------ */
+
+.lx-play {
+  display: grid;
+  gap: 14px;
+}
+
+.lx-card {
+  position: relative;
+  min-width: 0;
+  padding: 18px 18px 20px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--line-2);
+  background: linear-gradient(180deg, rgba(236, 228, 212, 0.04), rgba(236, 228, 212, 0.008));
+}
+
+.lx-friend {
+  border-top-color: var(--gold);
+}
+
+.lx-seek {
+  border-top-color: var(--teal);
+}
+
+.lx-card > header p {
+  max-width: 56ch;
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--bone-2);
+}
+
+/* Username with an "@" and the suggestion list under it. */
+.lx-user {
+  position: relative;
+  margin-top: 16px;
+}
+
+.lx-user::before {
+  content: '@';
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--f-mono);
+  font-size: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.lx-user .lx-user-in {
+  padding-left: 34px;
+  font-size: 16px;
+}
+
+.lx-suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 1px);
+  z-index: 5;
+  display: none;
+  max-height: 290px;
+  overflow-y: auto;
+  border: 1px solid var(--line-2);
+  border-top-color: var(--gold);
+  background: #100e0d;
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.6);
+}
+
+.lx-suggest.on {
+  display: block;
+  animation: lx-rise 0.18s var(--ease-out);
+}
+
+.lx-sug {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: none;
+  border-bottom: 1px solid rgba(236, 228, 212, 0.06);
+  background: transparent;
+  font-family: var(--f-body);
+  font-size: 15px;
+  text-align: left;
+  color: var(--bone);
+}
+
+.lx-sug:last-child {
+  border-bottom: none;
+}
+
+.lx-sug:hover,
+.lx-sug:focus-visible {
+  background: rgba(245, 184, 61, 0.1);
+}
+
+.lx-sug em {
+  font-family: var(--f-label);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.lx-follow:empty {
+  display: none;
+}
+
+.lx-follow .lx-sub {
+  margin-top: 14px;
+}
+
+.lx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Clocks: reuse .tc-groups / .tc-chip, a little tighter. */
+.lx .tc-groups {
+  gap: 10px 14px;
+}
+
+.lx .tc-group-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lx .tc-chip {
+  gap: 0;
+  align-content: center;
+}
+
+.lx .tc-chip small {
+  font-family: var(--f-label);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.1;
+  opacity: 0.7;
+}
+
+.lx-opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0 14px;
+}
+
+.lx-opts .seg {
+  display: flex;
+  width: 100%;
+}
+
+.lx-opts .seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.lx-send,
+.lx-find {
+  margin-top: 20px;
+}
+
+.lx-find {
+  border-color: rgba(31, 199, 182, 0.55);
+}
+
+.lx-find:hover {
+  border-color: var(--teal);
+  background: rgba(31, 199, 182, 0.08);
+}
+
+/* --- Waiting: invite sent / searching ------------------------------------ */
+
+.lx-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 34px 22px 26px;
+  border-top-color: var(--gold);
+  text-align: center;
+  animation: lx-rise 0.4s var(--ease-out);
+}
+
+.lx-kicker {
+  margin-bottom: 8px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.lx-wait h3 {
+  font-size: clamp(26px, 4vh, 34px);
+}
+
+.lx-wait > p {
+  max-width: 46ch;
+  margin-top: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--bone-2);
+}
+
+.lx-wait > p.lx-wait-meta {
+  margin-top: 10px;
+  padding: 3px 10px;
+  border: 1px solid var(--line-2);
+  font-family: var(--f-mono);
+  font-size: 12.5px;
+  color: var(--bone);
+}
+
+.lx-elapsed {
+  display: block;
+  margin: 14px 0 4px;
+  font-family: var(--f-mono);
+  font-size: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--bone);
+}
+
+.lx-wait > .btn {
+  margin-top: 18px;
+}
+
+.lx-share {
+  width: 100%;
+  max-width: 460px;
+  flex-wrap: nowrap;
+  margin-top: 18px;
+}
+
+.lx-share code {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  min-height: 44px;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 1px dashed var(--line-2);
+  font-family: var(--f-mono);
+  font-size: 12.5px;
+  line-height: 42px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--bone-2);
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.lx-share .btn {
+  flex: none;
+}
+
+/* --- Empty and loading states ------------------------------------------- */
+
+.lx-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 52px 20px;
+  text-align: center;
+  font-family: var(--f-label);
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--bone-2);
+}
+
+.lx-empty-glyph {
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', var(--f-serif), serif;
+  font-size: 30px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-emoji: text;
+}
+
+.lx-empty p {
+  font-size: 14px;
+  color: var(--bone-2);
+}
+
+.lx-empty small {
+  max-width: 40ch;
+  font-family: var(--f-body);
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.lx-loading {
+  margin: 0;
+  padding: 44px 0;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+.lx-list {
+  display: grid;
+  gap: 8px;
+}
+
+/* --- Invite card (lobby list and banner) ---------------------------------- */
+
+.lx-invite {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 14px 16px 14px 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(245, 184, 61, 0.07), rgba(245, 184, 61, 0) 58%);
+  transition: opacity 0.2s, border-color 0.2s;
+}
+
+.lx-invite::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  background: var(--gold);
+}
+
+.lx-inv-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lx-inv-name {
+  font-family: var(--f-label);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  color: var(--bone);
+}
+
+.lx-inv-what {
+  font-size: 13px;
+  color: var(--bone-2);
+}
+
+.lx-inv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 2px;
+  margin-top: 4px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lx-inv-meta > span + span::before {
+  content: '·';
+  margin: 0 8px;
+  color: var(--line-2);
+}
+
+.lx-inv-meta > span:first-child {
+  font-family: var(--f-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--bone);
+}
+
+.lx-inv-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #ff8a80;
+}
+
+.lx-inv-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.lx-inv-actions .btn {
+  min-height: 44px;
+  padding: 10px 18px;
+  font-size: 12.5px;
+  letter-spacing: 0.14em;
+}
+
+.lx-inv-actions .btn.ghost {
+  border-color: var(--line);
+}
+
+.lx-invite.unplayable {
+  background: none;
+}
+
+.lx-invite.unplayable::before {
+  background: var(--line-2);
+}
+
+.lx-invite.unplayable .lx-inv-name {
+  color: var(--bone-2);
+}
+
+.lx-invite.busy {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.lx-invite.busy .lx-inv-actions {
+  animation: breathe 1.1s ease-in-out infinite;
+}
+
+/* Banner: the banner draws the frame, the answers share one row. */
+.lx-invite.compact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 14px 14px;
+  border: none;
+  background: none;
+}
+
+.lx-invite.compact::before {
+  display: none;
+}
+
+.lx-invite.compact .lx-inv-name {
+  font-size: 16px;
+}
+
+.lx-invite.compact .lx-inv-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.lx-invite.compact .lx-inv-actions .btn {
+  padding: 8px 10px;
+}
+
+/* --- Games in progress ---------------------------------------------------- */
+
+.lx-game {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 16px 10px 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.lx-game:hover {
+  border-color: var(--line-2);
+  background: rgba(236, 228, 212, 0.035);
+}
+
+.lx-game.my-turn {
+  border-color: rgba(245, 184, 61, 0.55);
+  background: rgba(245, 184, 61, 0.06);
+}
+
+.lx-game.my-turn:hover {
+  border-color: var(--gold);
+}
+
+.lx-game-board {
+  width: 100%;
+}
+
+span.lx-game-board {
+  display: block;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  background: repeating-conic-gradient(rgba(236, 228, 212, 0.07) 0 25%, transparent 0 50%) 0 0 / 25% 25%;
+}
+
+.lx-game-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lx-game-text b {
+  overflow: hidden;
+  font-family: var(--f-label);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--bone);
+}
+
+.lx-game-text small {
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lx-turn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--f-label);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lx-turn::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-2);
+}
+
+.lx-game.my-turn .lx-turn {
+  color: var(--gold);
+}
+
+.lx-game.my-turn .lx-turn::before {
+  background: var(--gold);
+  animation: think-pulse 1.2s ease-in-out infinite;
+}
+
+.lx-game-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--f-label);
+  font-size: 11.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--bone-2);
+  transition: color 0.15s;
+}
+
+.lx-game:hover .lx-game-go,
+.lx-game.my-turn .lx-game-go {
+  color: var(--gold);
+}
+
+/* --- TV ----------------------------------------------------------------- */
+
+.lx-tv-head {
+  margin-bottom: 16px;
+}
+
+.lx-tv-head p {
+  max-width: 58ch;
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--bone-2);
+}
+
+.lx-tv {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lx-tv > .lx-empty,
+.lx-tv > .lx-loading {
+  grid-column: 1 / -1;
+}
+
+.lx-tv-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  min-height: 128px;
+  padding: 12px 14px 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: linear-gradient(160deg, rgba(236, 228, 212, 0.05), rgba(236, 228, 212, 0.008) 62%);
+  text-align: left;
+  transition: border-color 0.2s, background 0.2s;
+  animation: lx-rise 0.5s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 55ms + 40ms);
+}
+
+.lx-tv-card:hover {
+  border-color: var(--line-2);
+  background: linear-gradient(160deg, rgba(236, 228, 212, 0.08), rgba(236, 228, 212, 0.02) 62%);
+}
+
+.lx-tv-live {
+  font-size: 9.5px;
+}
+
+.lx-tv-name {
+  margin-top: 4px;
+  font-family: var(--f-display);
+  font-size: 26px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--bone);
+}
+
+.lx-tv-player {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--bone-2);
+}
+
+.lx-tv-player em {
+  font-family: var(--f-label);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.lx-tv-player small {
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.lx-tv-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color 0.18s, transform 0.25s var(--ease-out);
+}
+
+.lx-tv-card:hover .lx-tv-go,
+.lx-tv-card:focus-visible .lx-tv-go {
+  color: var(--gold);
+  transform: translateX(4px);
+}
+
+/* The top channel leads, full width. */
+.lx-tv-card[data-channel='best'] {
+  grid-column: 1 / -1;
+  min-height: 150px;
+  border-color: rgba(245, 184, 61, 0.42);
+  background:
+    radial-gradient(ellipse at 100% 100%, rgba(245, 184, 61, 0.14), rgba(245, 184, 61, 0) 60%),
+    linear-gradient(160deg, rgba(236, 228, 212, 0.05), rgba(236, 228, 212, 0.01) 62%);
+}
+
+.lx-tv-card[data-channel='best']:hover {
+  border-color: var(--gold);
+}
+
+.lx-tv-card[data-channel='best'] .lx-tv-name {
+  font-size: clamp(34px, 5vh, 46px);
+}
+
+.lx-tv-card[data-channel='best'] .lx-tv-player {
+  font-size: 14px;
+  color: var(--bone);
+}
+
+.lx-tv-card[data-channel='best'] .lx-tv-go {
+  color: var(--gold);
+}
+
+.lx-tv-card[data-channel='best']::after {
+  content: '♞';
+  position: absolute;
+  right: 10px;
+  bottom: -22px;
+  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', var(--f-serif), serif;
+  font-size: 140px;
+  line-height: 1;
+  color: rgba(245, 184, 61, 0.07);
+  font-variant-emoji: text;
+  pointer-events: none;
+}
+
+/* --- Lobby on the desktop: a fixed-height panel, the content scrolls ------ */
+
+@media (min-width: 601px) and (min-height: 540px) {
+  .composer-inner.lx {
+    display: flex;
+    flex-direction: column;
+    width: min(680px, 100%);
+    height: min(800px, 94vh);
+    padding: 0;
+    overflow: hidden;
+  }
+  .lx > .lx-head {
+    flex: none;
+    padding: var(--lx-px) calc(var(--lx-px) - 10px) 14px var(--lx-px);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Invite banners                                                      */
+/* ------------------------------------------------------------------ */
+
+.lx-banners {
+  position: fixed;
+  top: calc(var(--sat) + clamp(12px, 2.4vh, 24px));
+  right: calc(var(--sar) + clamp(12px, 2vw, 28px));
+  z-index: 52;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(370px, calc(100vw - var(--sal) - var(--sar) - 24px));
+  pointer-events: none;
+}
+
+.lx-banner {
+  border: 1px solid var(--line-2);
+  border-top: 2px solid var(--gold);
+  background: rgba(13, 11, 10, 0.96);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transform: translateX(36px);
+  transition: opacity 0.3s var(--ease-out), transform 0.42s var(--ease-out);
+}
+
+.lx-banner.in {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.lx-banner.out {
+  opacity: 0;
+  transform: translateX(36px);
+  pointer-events: none;
+  transition-duration: 0.26s;
+}
+
+.lx-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 4px 0 14px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.lx-banner-head .lx-logo {
+  width: 20px;
+  height: 20px;
+  font-size: 13px;
+}
+
+.lx-banner-head .icon-btn {
+  width: 40px;
+  height: 40px;
+  margin-left: auto;
+  border: none;
+  color: var(--muted);
+}
+
+.lx-banner-head .icon-btn:hover {
+  background: none;
+  color: var(--bone);
+}
+
+.lx-banner-body {
+  display: grid;
+  gap: 12px;
+  padding: 2px 14px 14px;
+}
+
+.lx-banner-body p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--bone);
+}
+
+.lx-banner-body .btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Strip over the board (online game, TV)                              */
+/* ------------------------------------------------------------------ */
+
+.lx-bar {
+  position: fixed;
+  top: calc(var(--sat) + max(14px, 3vh) + 8px);
+  left: 50%;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - var(--sal) - var(--sar) - 24px));
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -8px);
+  transition: opacity 0.25s ease, transform 0.35s var(--ease-out), visibility 0s linear 0.35s;
+}
+
+.lx-bar.on {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition-delay: 0s;
+}
+
+.lx-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 42px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--line-2);
+  background: rgba(13, 11, 10, 0.93);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  font-family: var(--f-body);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--bone);
+  pointer-events: auto;
+}
+
+.lx-bar-row > span:first-child:not(.lx-live) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lx-bar-row svg {
+  flex: none;
+  color: var(--gold);
+}
+
+.lx-bar-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.lx-bar-row > .btn {
+  margin-left: auto;
+}
+
+.lx-bar .btn {
+  min-height: 34px;
+  padding: 6px 14px;
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+}
+
+.lx-bar .btn.ghost {
+  border-color: var(--line);
+}
+
+.lx-bar-tv {
+  padding-right: 14px;
+  border-left-color: var(--red);
+  font-family: var(--f-label);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--bone-2);
+}
+
+.lx-bar-tv.lost {
+  border-left-color: var(--muted);
+}
+
+.lx-bar-tv.lost .lx-live {
+  border-color: var(--line-2);
+  background: none;
+  color: var(--muted);
+}
+
+.lx-bar-tv.lost .lx-live i {
+  background: var(--muted);
+  animation: none;
+}
+
+.lx-bar-lost {
+  padding-right: 14px;
+  border-left-color: var(--red);
+}
+
+.lx-bar-offer {
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, rgba(245, 184, 61, 0.12), rgba(13, 11, 10, 0.93) 60%), rgba(13, 11, 10, 0.93);
+}
+
+.lx-bar-pending {
+  padding-right: 14px;
+  color: var(--bone-2);
+}
+
+.lx-bar-pending::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: breathe 1.2s ease-in-out infinite;
+}
+
+.lx-bar-claim {
+  border-left-color: var(--teal);
+}
+
+.lx-bar-gone {
+  border-left-color: var(--red);
+}
+
+/* The game sheet (phones) has the stage while it is open. */
+body:has(.hud.sheet-open) .lx-bar {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Desktop and landscape tablets: centred over the board (the side panel shifts it left). */
+@media (min-aspect-ratio: 112/100) and (min-height: 540px) {
+  .lx-bar {
+    left: calc(50% - (clamp(270px, 23vw, 440px) - 20px) / 2);
+  }
+}
+
+/* Phones on their side: over the board's top edge. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .lx-bar {
+    top: calc(var(--sat) + 10px);
+    max-width: min(460px, calc(100vw - var(--sal) - var(--sar) - 24px));
+  }
+}
+
+/* Portrait: under Black's strip and the eval bar, over the top of the board. */
+@media (max-aspect-ratio: 112/100) {
+  .lx-bar {
+    top: calc(var(--sat) + max(16px, 3vw) + clamp(64px, 6.2vh, 84px) + 34px);
+  }
+}
+
+@media (max-aspect-ratio: 112/100) and (max-width: 600px) {
+  .lx-bar {
+    top: calc(var(--sat) + 6px + clamp(52px, 15vw, 62px) + 30px);
+    width: calc(100vw - var(--sal) - var(--sar) - 16px);
+    max-width: none;
+    gap: 4px;
+  }
+  .lx-bar-row {
+    min-height: 40px;
+    padding: 5px 6px 5px 10px;
+    font-size: 12.5px;
+  }
+  .lx-bar-tv,
+  .lx-bar-lost,
+  .lx-bar-pending {
+    padding-right: 10px;
+  }
+  .lx-bar-tv {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+  }
+  .lx-bar .btn {
+    min-height: 40px;
+    padding: 6px 12px;
+    letter-spacing: 0.1em;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Chat: a drawer on the right (a sheet from the bottom on phones)     */
+/* ------------------------------------------------------------------ */
+
+/* The wrapper lets the board take clicks; only the drawer itself is live. */
+.lx-chat-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  visibility: hidden;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0);
+  transition: background 0.25s ease, visibility 0s linear 0.36s;
+}
+
+.lx-chat-wrap.open {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.lx-chat {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(350px, 100vw);
+  display: flex;
+  flex-direction: column;
+  padding: var(--sat) var(--sar) var(--sab) 0;
+  border-left: 1px solid var(--line);
+  background: #0f0d0c;
+  box-shadow: -30px 0 80px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  transform: translateX(calc(100% + 40px));
+  transition: transform 0.36s var(--ease-out);
+}
+
+.lx-chat-wrap.open .lx-chat {
+  transform: none;
+}
+
+.lx-chat-head {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 6px 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lx-chat-head > svg {
+  flex: none;
+  color: var(--gold);
+}
+
+.lx-chat-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: 24px;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lx-chat-head .icon-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: none;
+  color: var(--bone-2);
+}
+
+.lx-chat-head .icon-btn:hover {
+  color: var(--bone);
+}
+
+.lx-chat-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+.lx-chat-line {
+  align-self: flex-start;
+  max-width: 86%;
+  margin: 0;
+  padding: 7px 11px 8px;
+  border: 1px solid var(--line);
+  background: rgba(236, 228, 212, 0.04);
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--bone);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.lx-chat-line:last-child {
+  animation: lx-rise 0.22s var(--ease-out);
+}
+
+.lx-chat-line b {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--f-label);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lx-chat-line span {
+  overflow-wrap: anywhere;
+}
+
+.lx-chat-line.mine {
+  align-self: flex-end;
+  border-color: rgba(245, 184, 61, 0.35);
+  background: rgba(245, 184, 61, 0.1);
+}
+
+.lx-chat-line.mine b {
+  text-align: right;
+  color: var(--gold);
+}
+
+.lx-chat-line.system {
+  align-self: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-style: italic;
+  text-align: center;
+  color: var(--muted);
+}
+
+.lx-chat-empty {
+  margin: auto 0;
+  padding: 30px 10px;
+  font-family: var(--f-label);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+}
+
+.lx-chat-quick {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 0;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+  touch-action: pan-x pan-y;
+  scrollbar-width: none;
+}
+
+.lx-chat-quick::-webkit-scrollbar {
+  display: none;
+}
+
+.lx-chat-form {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 14px;
+}
+
+.lx-chat-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 46px;
+}
+
+.lx-chat-form .btn {
+  flex: none;
+  min-height: 46px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+}
+
+/* Phones (portrait): a sheet over a dim backdrop; a tap on the backdrop closes it. */
+@media (max-aspect-ratio: 112/100) and (max-width: 600px) {
+  .lx-chat-wrap.open {
+    pointer-events: auto;
+    background: rgba(0, 0, 0, 0.6);
+  }
+  .lx-chat {
+    top: auto;
+    left: 0;
+    width: auto;
+    height: 70vh;
+    height: 70dvh;
+    padding: 0 var(--sar) var(--sab) var(--sal);
+    border-left: none;
+    border-top: 1px solid var(--line-2);
+    box-shadow: 0 -30px 80px rgba(0, 0, 0, 0.5);
+    transform: translateY(calc(100% + 40px));
+  }
+  .lx-chat-head {
+    padding-top: 18px;
+  }
+  /* Grip, as on the game sheet. */
+  .lx-chat-head::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 7px;
+    width: 40px;
+    height: 3px;
+    margin-left: -20px;
+    background: var(--line-2);
+  }
+  .lx-chat-head h2 {
+    font-size: 26px;
+  }
+  .lx-chip {
+    min-height: 40px;
+  }
+}
+
+/* Phones on their side: a narrower drawer, the board stays in view. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .lx-chat {
+    width: min(340px, 48vw);
+  }
+  .lx-chat-head {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .lx-chat-head h2 {
+    font-size: 21px;
+  }
+  .lx-chat-list {
+    padding: 10px 14px;
+  }
+  .lx-chat-form {
+    padding-bottom: 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* HUD: Lichess game and Lichess TV                                    */
+/* ------------------------------------------------------------------ */
+
+.act[data-action='chat'],
+.act[data-action='channels'],
+.act[data-action='lichess'] {
+  display: none;
+}
+
+/* Online: no pause (the clock runs on Lichess); the chat instead. */
+.hud.mode-online .act[data-action='pause'] {
+  display: none;
+}
+
+.hud.mode-online .act[data-action='chat'],
+.hud.mode-online.over .act[data-action='chat'] {
+  display: flex;
+}
+
+/* TV: only watching. */
+.hud.mode-tv .act[data-action='takeback'],
+.hud.mode-tv .act[data-action='draw'],
+.hud.mode-tv .act[data-action='resign'],
+.hud.mode-tv .act[data-action='pause'],
+.hud.mode-tv .act.act-review,
+.hud.mode-tv.over .act.act-review {
+  display: none;
+}
+
+.hud.mode-tv .act[data-action='channels'],
+.hud.mode-tv .act[data-action='lichess'] {
+  display: flex;
+}
+
+/* Unread chat lines: a gold count on the icon's corner. */
+.act[data-action='chat'] {
+  position: relative;
+}
+
+.act[data-action='chat'].unread {
+  color: var(--gold);
+}
+
+.act[data-action='chat'].unread::after {
+  content: attr(data-unread);
+  position: absolute;
+  top: calc(50% - 26px);
+  left: calc(50% + 3px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--gold);
+  box-shadow: 0 0 0 2px var(--ink);
+  color: var(--ink);
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+  animation: lx-pop 0.3s var(--ease-out);
+}
+
+/* 4-column grid (desktop side panel, tablet dock): keep the rows even.
+   Online, game over: review across the top, chat + settings, full screen, menu below.
+   TV: channels and Lichess two wide each, then the three app buttons. */
+.hud.kind-side.mode-online.over .act.act-review,
+.hud.kind-stack:not(.compact).mode-online.over .act.act-review {
+  grid-column: 1 / -1;
+}
+
+.hud.kind-side.mode-tv .act[data-action='channels'],
+.hud.kind-side.mode-tv .act[data-action='lichess'],
+.hud.kind-stack:not(.compact).mode-tv .act[data-action='channels'],
+.hud.kind-stack:not(.compact).mode-tv .act[data-action='lichess'] {
+  grid-column: span 2;
+}
+
+/* Phones on their side (2-column grid): review and chat share a row after the game. */
+.hud.kind-flank.mode-online.over .act.act-review {
+  grid-column: auto;
+}
+
+/* The phone sheet's "Open on Lichess" only means something online or on TV. */
+.sheet-act.act-lichess {
+  display: none;
+}
+
+.hud.mode-online .sheet-act.act-lichess,
+.hud.mode-tv .sheet-act.act-lichess {
+  display: flex;
+}
+
+.sheet-act.act-lichess span {
+  max-width: 100%;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.sheet-act.act-lichess svg {
+  color: var(--gold);
+}
+
+/* ------------------------------------------------------------------ */
+/* Title menu: invites waiting on the Lichess item                     */
+/* ------------------------------------------------------------------ */
+
+/* An extra column so the count sits right after the meta line. */
+.menu-item[data-action='lichess'] {
+  grid-template-columns: 3.4em auto 1fr;
+}
+
+.menu-item[data-action='lichess'] .mi-label {
+  grid-column: 2 / -1;
+}
+
+.menu-item[data-action='lichess'] .mi-meta {
+  grid-column: 2;
+}
+
+.mi-badge {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: start;
+  align-self: end;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 12px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--gold);
+  color: var(--ink);
+  font-family: var(--f-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  animation: lx-pop 0.35s var(--ease-out), lx-glow 2.4s ease-in-out 0.4s infinite;
+}
+
+@media (max-aspect-ratio: 112/100) {
+  .menu-item[data-action='lichess'] {
+    grid-template-columns: 2.8em auto 1fr;
+  }
+}
+
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .menu-item[data-action='lichess'] {
+    grid-template-columns: 2.6em auto 1fr;
+  }
+  .mi-badge {
+    min-width: 18px;
+    height: 18px;
+    font-size: 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Tablets and narrow windows                                          */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  /* main.css widens the last clock group's chips for the new-game page; here the last group
+     is the correspondence one with four chips, so only two-chip groups go wide. */
+  .lx .tc-group:last-child .tc-chip {
+    grid-column: auto;
+  }
+  .lx .tc-row .tc-chip:first-child:nth-last-child(2),
+  .lx .tc-row .tc-chip:first-child:nth-last-child(2) ~ .tc-chip {
+    grid-column: span 2;
+  }
+  .lx .tc-group-label {
+    white-space: normal;
+    line-height: 1.25;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phones (portrait) and short landscape                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 600px), (max-height: 539px) {
+  .lx {
+    --lx-pl: max(20px, calc(var(--sal) + 16px), calc((100% - 680px) / 2));
+    --lx-pr: max(20px, calc(var(--sar) + 16px), calc((100% - 680px) / 2));
+  }
+  .lx-head h2 {
+    font-size: 30px;
+  }
+  .lx-status {
+    max-width: 38vw;
+    margin-right: 6px;
+    letter-spacing: 0.14em;
+  }
+  .lx-tab {
+    min-height: 46px;
+    padding: 8px 2px;
+    font-size: 11.5px;
+    letter-spacing: 0.12em;
+  }
+  .lx-panel {
+    padding-top: 16px;
+  }
+  .lx-card {
+    padding: 16px 14px 16px;
+  }
+  .lx h3 {
+    font-size: 24px;
+  }
+  .lx-hero-glyph {
+    width: 66px;
+    height: 66px;
+    font-size: 38px;
+  }
+  .lx-hero h3 {
+    font-size: 28px;
+  }
+  .lx-hero p {
+    font-size: 14px;
+  }
+  /* Account: name and sign-out, the ratings below. */
+  .lx-account {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 10px 12px 16px;
+  }
+  .lx-perfs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .lx-perf {
+    flex: 1 1 0;
+    justify-items: start;
+    padding: 0 10px;
+  }
+  .lx-perf:first-child {
+    padding-left: 0;
+    border-left: none;
+  }
+
+  /* People you follow: one row that scrolls sideways. */
+  .lx-chips {
+    flex-wrap: nowrap;
+    margin: 0 calc(-1 * 14px);
+    padding: 0 14px 2px;
+    overflow-x: auto;
+    touch-action: pan-x pan-y;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent);
+    mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent);
+  }
+  .lx-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .lx-chip {
+    min-height: 40px;
+  }
+  .lx-signout,
+  .lx-token-toggle {
+    min-height: 44px;
+  }
+
+  .lx-wait {
+    padding: 28px 16px 22px;
+  }
+  .lx-elapsed {
+    font-size: 36px;
+  }
+
+  /* Invites: the answers on their own row, full width. */
+  .lx-invite {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 12px 12px 16px;
+  }
+  .lx-inv-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .lx-inv-actions .btn {
+    padding: 8px 10px;
+  }
+
+  .lx-game {
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 8px 12px 8px 8px;
+  }
+  .lx-game-text b {
+    font-size: 14.5px;
+  }
+  .lx-game-go {
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+  }
+
+  .lx-tv {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lx-tv-card {
+    min-height: 112px;
+    padding: 10px 12px;
+  }
+  .lx-tv-name {
+    font-size: 22px;
+  }
+  .lx-tv-card[data-channel='best'] {
+    min-height: 132px;
+  }
+  .lx-tv-card[data-channel='best'] .lx-tv-name {
+    font-size: 36px;
+  }
+}
+
+/* Short landscape: the panel is short, so the hero gets out of the way. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  .lx-head h2 {
+    font-size: 26px;
+  }
+  .lx-tab {
+    min-height: 42px;
+  }
+  .lx-hero {
+    margin-bottom: 14px;
+  }
+  .lx-hero-glyph {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 10px;
+    font-size: 30px;
+  }
+  .lx-hero h3 {
+    font-size: 24px;
+  }
+  .lx-tv {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Banners on phones: full width at the top, they drop in. */
+@media (max-width: 600px) {
+  .lx-banners {
+    top: calc(var(--sat) + 8px);
+    left: calc(var(--sal) + 8px);
+    right: calc(var(--sar) + 8px);
+    width: auto;
+    gap: 8px;
+  }
+  .lx-banner,
+  .lx-banner.out {
+    transform: translateY(-18px);
+  }
+  .lx-banner.in {
+    transform: none;
+  }
+}
+
+/* Touch screens: nothing to tap under 40px. */
+html.is-touch .lx-chip,
+html.is-touch .lx-bar .btn,
+html.is-touch .lx-signout,
+html.is-touch .lx-token-toggle {
+  min-height: 40px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Holiday look (xmas.css frosts the other panels the same way)        */
+/* ------------------------------------------------------------------ */
+
+html.xmas .lx-chat,
+html.xmas .lx-banner,
+html.xmas .lx-suggest {
+  background: linear-gradient(180deg, rgba(16, 24, 42, 0.97), rgba(9, 14, 26, 0.97));
+}
+
+html.xmas .lx-bar-row:not(.lx-bar-offer) {
+  background: rgba(9, 14, 26, 0.93);
+}
+
+/* ------------------------------------------------------------------ */
+/* Photosensitive mode and reduced motion                              */
+/* ------------------------------------------------------------------ */
+
+/* No blinking: steady dots and badges (spinners keep turning, they only rotate). */
+html.calm .lx-live i,
+html.calm .lx-tv-live i,
+html.calm .lx-status .lx-dot,
+html.calm .lx-bar-pending::before,
+html.calm .lx-game.my-turn .lx-turn::before,
+html.calm .lx-loading,
+html.calm .lx-invite.busy .lx-inv-actions,
+html.calm .mi-badge,
+html.calm .act[data-action='chat'].unread::after {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-tab::after,
+  .lx-banner,
+  .lx-bar,
+  .lx-chat,
+  .lx-chat-wrap,
+  .lx-tv-go {
+    transition: none;
+  }
+  .lx-tv-card,
+  .lx-token,
+  .lx-suggest.on,
+  .lx-wait,
+  .lx-chat-line:last-child,
+  .mi-badge,
+  .act[data-action='chat'].unread::after,
+  .lx-live i,
+  .lx-tv-live i {
+    animation: none;
+  }
+  .lx-spinner i {
+    animation-duration: 2s;
+  }
+}

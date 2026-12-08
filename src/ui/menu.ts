@@ -17,6 +17,10 @@ export interface MenuHandlers {
   settings(): void;
   credits(): void;
   quit(): void;
+  /** Lichess: play online, invites, TV (the page opens in the composer). */
+  lichess(): void;
+  /** Something else takes the composer (the Lichess page lets go of it). */
+  composerTaken(): void;
 }
 
 function tcLabel(tc: TimeControl | null): string {
@@ -94,6 +98,7 @@ export class Menu {
       items.push({ action: 'resume', label: t('continue'), meta: `${tcLabel(saved.tc)} · ${t('moveN', { n })} · ${who} ${t('vs')} ${who2}`, fn: () => this.hnd.resume(), primary: true });
     }
     items.push({ action: 'new', label: t('newGame'), fn: () => this.openComposer() });
+    items.push({ action: 'lichess', label: 'Lichess', meta: this.lichessMeta.text, fn: () => this.hnd.lichess() });
     items.push({ action: 'champions', label: t('champMode'), meta: t('champMenuMeta'), fn: () => this.openChampions() });
     items.push({ action: 'settings', label: t('settings'), fn: () => this.hnd.settings() });
     items.push({ action: 'credits', label: t('credits'), fn: () => this.hnd.credits() });
@@ -116,6 +121,7 @@ export class Menu {
           h('span', { class: 'mi-num' }, String(i + 1).padStart(2, '0')),
           h('span', { class: 'mi-label' }, it.label),
           it.meta ? h('span', { class: 'mi-meta' }, it.meta) : null,
+          it.action === 'lichess' && this.lichessMeta.badge ? h('b', { class: 'mi-badge' }, String(this.lichessMeta.badge)) : null,
         ),
       ),
     );
@@ -127,8 +133,32 @@ export class Menu {
     });
   }
 
+  private lichessMeta: { text: string; badge: number } = { text: '', badge: 0 };
+
+  /** The Lichess item's line (account, invites waiting). */
+  setLichessMeta(text: string, badge: number): void {
+    this.lichessMeta = { text, badge };
+    const item = this.list.querySelector<HTMLElement>('[data-action="lichess"]');
+    if (!item) return;
+    let meta = item.querySelector<HTMLElement>('.mi-meta');
+    if (!meta) item.appendChild((meta = h('span', { class: 'mi-meta' })));
+    meta.textContent = text;
+    let b = item.querySelector<HTMLElement>('.mi-badge');
+    if (badge && !b) item.appendChild((b = h('b', { class: 'mi-badge' })));
+    if (b) {
+      if (badge) b.textContent = String(badge);
+      else b.remove();
+    }
+  }
+
+  /** The composer panel (the Lichess page renders into it). */
+  get composerEl(): HTMLElement {
+    return this.composer;
+  }
+
   /** World Championship positions: pick one, a Stockfish level and a clock. */
   private openChampions(): void {
+    this.hnd.composerTaken();
     renderChampionPicker(
       this.composer,
       () => this.composer.classList.remove('open'),
@@ -138,6 +168,7 @@ export class Menu {
   }
 
   private openComposer(): void {
+    this.hnd.composerTaken();
     const s = settings.get();
     const names = { w: s.names.w, b: s.names.b };
     const groups: { key: 'bullet' | 'blitz' | 'rapid' | 'classical'; label: string }[] = [

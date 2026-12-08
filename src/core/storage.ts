@@ -27,6 +27,13 @@ async function getInvoke(): Promise<InvokeFn | null> {
   return invokeFn;
 }
 
+/** Calls an app command (desktop and Android builds). Throws on the website. */
+export async function invokeApp<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const inv = await getInvoke();
+  if (!inv) throw new Error('not in the app');
+  return inv<T>(cmd, args);
+}
+
 function lsGet(key: string): string | null {
   try {
     return localStorage.getItem(LS_PREFIX + key);

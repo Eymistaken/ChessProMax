@@ -2,6 +2,7 @@ import type { Color, PieceType, PositionEval, Score } from '../analysis/types.ts
 import type { Game, PlyRecord } from '../core/game.ts';
 import type { Layout } from '../render/stage.ts';
 import { settings } from '../core/settings.ts';
+import { lt } from '../online/strings.ts';
 import { t } from '../core/i18n.ts';
 import { h, clear, icon, fmtClock } from './dom.ts';
 import { CLASS_COLOR, CLASS_SYMBOL, hex } from '../fx/palette.ts';
@@ -43,7 +44,16 @@ export interface HudActions {
   menu(): void;
   fullscreen(): void;
   pause(): void;
+  /** Lichess game: the chat with the opponent. */
+  chat(): void;
+  /** Lichess TV: the channel list. */
+  channels(): void;
+  /** Lichess game or TV: the game on lichess.org. */
+  lichess(): void;
 }
+
+/** Local game, a Lichess game, or Lichess TV (only watching). */
+export type HudMode = 'local' | 'online' | 'tv';
 
 function scoreLabel(s: Score | undefined): string {
   if (!s) return '0.0';
@@ -247,6 +257,8 @@ export class Hud {
   private sheetNav: MoveNav;
   private lastLayout: Layout | null = null;
   private visible = false;
+  private chatBtn!: HTMLElement;
+  private resignLabel: HTMLElement | null = null;
   /** Stockfish's lines for the shown position of a finished game (panel and phone sheet). */
   private anPanel = new AnalysisView();
   private anSheet = new AnalysisView('sheet-analysis');
@@ -279,6 +291,9 @@ export class Hud {
         btn('draw', t('offerDraw'), 'draw', () => act.draw()),
         btn('flag', t('resign'), 'resign', () => act.resign(), 'act-danger'),
         btn('pause', t('pause'), 'pause', () => act.pause()),
+        (this.chatBtn = btn('chat', lt('chat'), 'chat', () => act.chat(), 'act-online')),
+        btn('tv', lt('tvChannels'), 'channels', () => act.channels(), 'act-tv'),
+        btn('external', 'Lichess', 'lichess', () => act.lichess(), 'act-tv'),
         btn('review', t('review'), 'review', () => act.review(), 'act-review'),
       ),
       h(
@@ -343,6 +358,7 @@ export class Hud {
         h(
           'div',
           { class: 'sheet-actions' },
+          h('button', { class: 'sheet-act act-lichess', 'data-action': 'lichess', onclick: () => { this.closeSheet(); act.lichess(); } }, icon('external', 20), h('span', {}, lt('openOnLichess'))),
           sheetBtn('gear', t('settings'), 'settings', () => act.settings()),
           sheetBtn('full', t('fullscreen'), 'fullscreen', () => act.fullscreen()),
           sheetBtn('home', t('home'), 'menu', () => act.menu()),
@@ -530,6 +546,30 @@ export class Hud {
   setMaterial(caps: { w: PieceType[]; b: PieceType[] }, diff: number): void {
     this.cards.w.setCaptures(caps.w, diff);
     this.cards.b.setCaptures(caps.b, -diff);
+  }
+
+  /** Local game, Lichess game or Lichess TV: which game actions show. */
+  setMode(mode: HudMode): void {
+    const cl = this.root.classList;
+    cl.toggle('mode-online', mode === 'online');
+    cl.toggle('mode-tv', mode === 'tv');
+    if (mode !== 'online') this.setChatUnread(0);
+  }
+
+  /** Unread chat lines (a dot on the chat button). */
+  setChatUnread(n: number): void {
+    this.chatBtn.classList.toggle('unread', n > 0);
+    this.chatBtn.dataset.unread = n > 9 ? '9+' : String(n);
+  }
+
+  /** Online: before the second move "resign" aborts the game instead. */
+  setResignLabel(text: string): void {
+    const b = this.actions.querySelector<HTMLElement>('.act[data-action="resign"]');
+    const span = b?.querySelector('span');
+    if (!b || !span) return;
+    span.textContent = text;
+    b.title = text;
+    b.setAttribute('aria-label', text);
   }
 
   /** The game is over: the game actions make way for a review button. */

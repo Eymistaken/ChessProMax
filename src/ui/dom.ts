@@ -60,6 +60,10 @@ const ICONS: Record<string, string> = {
   board: '<rect x="4" y="4" width="16" height="16" rx="1" /><path d="M4 12h16M12 4v16" /><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" fill-opacity="0.35" stroke="none" />',
   lines: '<path d="M3 6h7M3 11h5M3 16h8" /><circle cx="15.5" cy="10.5" r="4.5" /><path d="m18.8 13.8 3 3" />',
   review: '<path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 14 4-4 3 3 5-6" />',
+  chat: '<path d="M4 5h16v11H9l-5 4z" /><path d="M8 9.5h8M8 12.5h5" />',
+  tv: '<rect x="3" y="6" width="18" height="13" rx="1.5" /><path d="m8 2.5 4 3.5 4-3.5" /><circle cx="17.5" cy="10" r="1" fill="currentColor" stroke="none" />',
+  external: '<path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />',
+  knight: '<path d="M7 20h11" /><path d="M8.5 20c0-4 2.5-5.5 3-8-1.5.5-3 1.3-4.3 2.6L5 12.4c1.2-3.6 3.3-6.5 6.3-8.4l1.2 1.6c3.5.7 5.5 3.8 5.5 8.2V20" /><circle cx="12.2" cy="8.3" r=".8" fill="currentColor" stroke="none" />',
 };
 
 export function icon(name: keyof typeof ICONS | string, size = 22): SVGSVGElement {

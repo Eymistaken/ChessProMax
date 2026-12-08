@@ -39,6 +39,15 @@ export const TIME_CONTROLS: TimeControl[] = [
 
 export type ResultReason =
   | 'checkmate'
+  /** Online: the game was called off before both players moved. */
+  | 'aborted'
+  /** Online: the opponent left and the victory was claimed. */
+  | 'abandoned'
+  /** Online: a player did not make the first move in time. */
+  | 'noStart'
+  /** Online: Lichess ended the game (fair play). */
+  | 'cheat'
+  | 'unknown'
   | 'resign'
   | 'timeout'
   | 'timeout-insufficient'
@@ -78,8 +87,26 @@ export interface PlyRecord {
   card?: { title: string; line?: string; sub?: string };
 }
 
-/** Who plays the other side: a second person on this device, or Stockfish. */
-export type OpponentSpec = { kind: 'human' } | { kind: 'ai'; level: number; color: Color };
+/**
+ * Who plays the other side: a second person on this device, Stockfish, a
+ * player on Lichess (`color` is this player's side), or nobody here at all
+ * (a Lichess TV game being watched).
+ */
+export type OpponentSpec =
+  | { kind: 'human' }
+  | { kind: 'ai'; level: number; color: Color }
+  | {
+      kind: 'lichess';
+      gameId: string;
+      color: Color;
+      rated: boolean;
+      speed: string;
+      /** The opponent's Lichess username. */
+      opponent: string;
+      /** Days per move for correspondence games. */
+      days?: number;
+    }
+  | { kind: 'tv'; channel: string; gameId: string; orientation: Color };
 
 export interface SavedGame {
   v: 1;
@@ -223,13 +250,66 @@ export class Game {
     return this.opponent.kind === 'ai' ? this.opponent.color : null;
   }
 
+  /** Whether `color` is played on this device. */
+  isLocal(color: Color): boolean {
+    const o = this.opponent;
+    if (o.kind === 'ai') return color !== o.color;
+    if (o.kind === 'lichess') return color === o.color;
+    if (o.kind === 'tv') return false;
+    return true;
+  }
+
+  /** Against Stockfish or on Lichess: the side played here (null for two players on one device, or TV). */
+  get localColor(): Color | null {
+    const o = this.opponent;
+    if (o.kind === 'ai') return o.color === 'w' ? 'b' : 'w';
+    if (o.kind === 'lichess') return o.color;
+    return null;
+  }
+
+  /** A game on Lichess against a person. */
+  get isOnline(): boolean {
+    return this.opponent.kind === 'lichess';
+  }
+
+  /** A Lichess TV game: this device only watches. */
+  get isSpectating(): boolean {
+    return this.opponent.kind === 'tv';
+  }
+
+  /** The clocks come from a server (Lichess): they never pause and only the server ends the game on time. */
+  get externalClock(): boolean {
+    return this.opponent.kind === 'lichess' || this.opponent.kind === 'tv';
+  }
+
   get isTimed(): boolean {
     return this.tc !== null;
   }
 
   /** Clocks run only after both sides made their first move. */
   private clockShouldRun(): boolean {
+    if (this.externalClock) return this.isTimed && !this.result && this.serverRunning;
     return this.isTimed && !this.result && !this.paused && this.plies.length >= 2;
+  }
+
+  /** The server says the side to move's clock is running. */
+  private serverRunning = false;
+
+  /**
+   * Sets both clocks from the server (ms left) and whether the side to move's
+   * clock runs; between two updates the running clock counts down locally.
+   */
+  setServerClocks(w: number, b: number, running: boolean, now = performance.now()): void {
+    this.clocks = { w: Math.max(0, w), b: Math.max(0, b) };
+    this.serverRunning = running;
+    this.runningSince = running && this.isTimed && !this.result ? now : null;
+    this.emit('clock');
+  }
+
+  /** Ends the game with a result decided elsewhere (the server). */
+  finishWith(result: GameResult): void {
+    if (this.result) return;
+    this.finish(result);
   }
 
   private syncRunning(now = performance.now()): void {
@@ -273,6 +353,7 @@ export class Game {
 
   /** Temporarily stop charging time (cinematics). Nestable. */
   holdClock(): void {
+    if (this.externalClock) return;
     if (this.holdDepth === 0) {
       this.syncRunning();
       this.holdStartedAt = performance.now();
@@ -282,14 +363,14 @@ export class Game {
   }
 
   releaseClock(): void {
-    if (this.holdDepth === 0) return;
+    if (this.externalClock || this.holdDepth === 0) return;
     this.holdDepth--;
     this.syncRunning();
   }
 
   /** Called every frame; detects flag falls. Returns true if the game just ended. */
   tick(now = performance.now()): boolean {
-    if (!this.tc || this.result || this.runningSince === null) return false;
+    if (!this.tc || this.result || this.runningSince === null || this.externalClock) return false;
     const color = this.turn;
     if (this.timeLeft(color, now) <= 0) {
       this.clocks[color] = 0;
@@ -403,6 +484,8 @@ export class Game {
     const c = this.chess;
     if (c.isCheckmate()) return { winner: mover, reason: 'checkmate' };
     if (c.isStalemate()) return { winner: null, reason: 'stalemate' };
+    // On Lichess the server decides (and announces) the other draws.
+    if (this.externalClock) return null;
     if (c.isInsufficientMaterial()) return { winner: null, reason: 'insufficient' };
     if (c.isThreefoldRepetition()) return { winner: null, reason: 'threefold' };
     if (c.isDrawByFiftyMoves()) return { winner: null, reason: 'fifty-move' };

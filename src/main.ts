@@ -10,6 +10,7 @@ import '@fontsource/jetbrains-mono/700.css';
 import './styles/main.css';
 import './styles/platform.css';
 import './styles/xmas.css';
+import './styles/lichess.css';
 import { App } from './app.ts';
 import { markDocument } from './core/platform.ts';
 

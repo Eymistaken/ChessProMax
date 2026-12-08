@@ -31,6 +31,11 @@ class InstallArgs {
   var size: Long = 0
 }
 
+@InvokeArg
+class OpenUrlArgs {
+  var url: String = ""
+}
+
 /**
  * In-app update for the Android app (see src-tauri/src/update.rs and
  * src/core/updater.ts).
@@ -159,6 +164,23 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
           }
         }
       }
+    }
+  }
+
+  /** Opens an https page (Lichess) in the phone's browser. */
+  @Command
+  fun openUrl(invoke: Invoke) {
+    val args = invoke.parseArgs(OpenUrlArgs::class.java)
+    if (!args.url.startsWith("https://")) {
+      invoke.reject("only https links")
+      return
+    }
+    try {
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(args.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      activity.startActivity(intent)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: "no browser")
     }
   }
 

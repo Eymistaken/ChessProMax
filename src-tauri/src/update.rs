@@ -107,6 +107,12 @@ pub async fn update_android_status(app: AppHandle) -> Result<serde_json::Value, 
     }
 }
 
+/// Opens a link in the phone's browser (UpdatePlugin.kt `openUrl`).
+#[cfg(target_os = "android")]
+pub async fn android_open_url(app: &AppHandle, url: String) -> Result<(), String> {
+    android::open_url(app, url).await
+}
+
 /// Registers what the update commands need (call from the builder).
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("cpm-update")
@@ -402,5 +408,9 @@ mod android {
 
     pub async fn status(app: &AppHandle) -> Result<serde_json::Value, String> {
         run(app, "status", serde_json::json!({})).await
+    }
+
+    pub async fn open_url(app: &AppHandle, url: String) -> Result<(), String> {
+        run(app, "openUrl", serde_json::json!({ "url": url })).await.map(|_| ())
     }
 }

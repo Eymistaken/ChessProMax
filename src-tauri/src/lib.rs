@@ -1,3 +1,4 @@
+mod links;
 mod update;
 
 use std::fs;
@@ -264,7 +265,11 @@ pub fn run() {
             update::update_download,
             update::update_restart,
             update::update_android_install,
-            update::update_android_status
+            update::update_android_status,
+            links::open_url,
+            links::oauth_listen,
+            links::oauth_poll,
+            links::oauth_cancel
         ])
         .setup(|app| {
             #[cfg(target_os = "linux")]

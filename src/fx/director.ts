@@ -86,6 +86,8 @@ export class Director {
   private lastShotPly = -10;
   private lowTimeAnnounced: Record<Color, boolean> = { w: false, b: false };
   musicOn = true;
+  /** Highest cinematic level for live moves (online games on a clock keep them short). */
+  maxLevel = 5;
   /** Debug: the next move plays this cinematic (consumed by playMove). */
   preview: CinemaPreview | null = null;
 
@@ -276,7 +278,8 @@ export class Director {
     const capSq = applied.epCaptureSquare ?? (facts.captured ? to : null);
     const captured = capSq ? board.detach(capSq) : undefined;
     const rook = applied.rookMove ? board.pieceAt(applied.rookMove.from) : undefined;
-    const level = p.forceLevel ?? this.computeLevel(p.drama, facts);
+    // Live online games cap the cinematics (the opponent's clock keeps running); replays never are.
+    const level = Math.min(p.replay ? 5 : this.maxLevel, p.forceLevel ?? this.computeLevel(p.drama, facts));
     this.levels.push(level);
     if (this.levels.length > 12) this.levels.shift();
     const scene: MoveScene = {
@@ -647,7 +650,7 @@ export class Director {
         const loser: Color = result.winner === 'w' ? 'b' : 'w';
         const ks = kingSq(loser);
         await timeoutFinale(fx, ks ? fx.center(ks) : null);
-      } else if (result.reason === 'resign' && result.winner) {
+      } else if ((result.reason === 'resign' || result.reason === 'abandoned' || result.reason === 'noStart' || result.reason === 'cheat' || result.reason === 'unknown') && result.winner) {
         const loser: Color = result.winner === 'w' ? 'b' : 'w';
         const ks = kingSq(loser);
         await resignFinale(fx, ks ? fx.center(ks) : null, ks ? this.board.pieceAt(ks) : undefined);

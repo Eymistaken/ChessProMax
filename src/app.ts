@@ -5,7 +5,7 @@ import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
 import { Analyst, terminalState } from './analysis/lines.ts';
 import { DEFAULT_ENGINE, engineInitTimeoutMs, engineModel, engineTransport, installedEngines, type EngineId } from './analysis/engines.ts';
 import { winPercent } from './analysis/score.ts';
-import { Game, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
+import { Game, START_FEN, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
 import { settings, type Settings } from './core/settings.ts';
 import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
 import { t, colorName } from './core/i18n.ts';
@@ -39,6 +39,18 @@ import { Winter } from './fx/winter/index.ts';
 import { UiSnow } from './ui/uiSnow.ts';
 import { applyXmasDecor } from './ui/xmasDecor.ts';
 import { captionSeason } from './fx/captions.ts';
+import { lichess } from './online/session.ts';
+import { api, completeLogin, stream, LICHESS, LichessError, type EventGame, type ExportedGame, type GameFullJson, type GameStateJson, type StreamHandle, type TvMessage } from './online/lichess.ts';
+import { GameLink, isFinished, movesOf } from './online/gameLink.ts';
+import { completeFen, playerLabel, resultOf, timeControlOf, tvLabel } from './online/mapping.ts';
+import { diffMoves, findPath, normalizeMoves, samePosition } from './online/sync.ts';
+import { fairFacts } from './online/fairplay.ts';
+import { lt, type LKey } from './online/strings.ts';
+import { LichessLobby, type LobbyTab } from './ui/lichessLobby.ts';
+import { LichessBanner } from './ui/lichessBanner.ts';
+import { OnlineBar } from './ui/onlineBar.ts';
+import { ChatPanel } from './ui/chatPanel.ts';
+import { openExternal } from './ui/external.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
 
@@ -54,6 +66,40 @@ interface ExploreMove {
   promotion?: PieceType;
   fenBefore: string;
   fenAfter: string;
+}
+
+/** The Lichess game on the board (Board API). */
+interface OnlineState {
+  gameId: string;
+  link: GameLink;
+  /** This player's side. */
+  me: Color;
+  opponent: string;
+  /** Set once the first gameFull built the game. */
+  game: Game | null;
+  full: GameFullJson | null;
+  /** performance.now() of moves sent from here, by ply index (not echoed by the server yet). */
+  sent: Map<number, number>;
+  /** Clock and rules of the game, for a rematch. */
+  rematch: { limit?: number; inc?: number; days?: number; label: string; rated: boolean } | null;
+  /** The newest state that came while the game was being set up. */
+  latest: GameStateJson | null;
+  settingUp: boolean;
+}
+
+/** Lichess TV on the board. */
+interface TvState {
+  channel: string;
+  stream: StreamHandle | null;
+  retry: number;
+  gameId: string | null;
+  /** TV messages are handled one after the other (setting up a game fetches its moves first). */
+  chain: Promise<void>;
+  /** The signed-in player plays in the game shown: the engine stays off. */
+  self: boolean;
+  /** Moves applied whose animations have not finished. */
+  behind: number;
+  token: number;
 }
 
 /** Depth of the analysis board (finished games) for each analysis depth setting. */
@@ -134,6 +180,18 @@ export class App {
   winter!: Winter;
   /** Snow on the menus and buttons in the New Year season. */
   private uiSnow = new UiSnow();
+  /** Lichess: the page in the menu, invite cards, the strip over the board and the chat. */
+  private lobby!: LichessLobby;
+  private banner!: LichessBanner;
+  private bar!: OnlineBar;
+  private chat!: ChatPanel;
+  private online: OnlineState | null = null;
+  private tv: TvState | null = null;
+  private tvToken = 0;
+  /** The eval bar is off while a Lichess game is on (fair play). */
+  private evalHidden = false;
+  /** The next step forward in the history plays the move's whole cinematic (analysis of a Lichess game). */
+  private cinematicStep = false;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -176,6 +234,7 @@ export class App {
       rematch: () => this.rematch(),
       next: () => this.nextChampionship(),
       home: () => this.showMenu(),
+      lichess: () => this.openOnLichess(),
     });
     this.skipPill = new SkipPill(() => this.director.skip());
     this.buildHud();
@@ -186,7 +245,24 @@ export class App {
       settings: () => openSettings(),
       credits: () => openCredits(),
       quit: () => void this.quit(),
+      lichess: () => this.showLobby(),
+      composerTaken: () => this.lobby?.hide(),
     });
+    this.lobby = new LichessLobby(this.menu.composerEl, {
+      play: (id) => void this.openLichessGame(id),
+      watch: (channel) => void this.watchTv(channel),
+      close: () => this.menu.composerEl.classList.remove('open'),
+    });
+    this.bar = new OnlineBar();
+    this.chat = new ChatPanel(
+      (text) => this.sendChat(text),
+      (n) => this.hud.setChatUnread(n),
+    );
+    this.banner = new LichessBanner({ play: (id) => void this.openLichessGame(id), quiet: () => this.lobby.isOpen });
+    lichess.on(() => this.syncLichessMeta());
+    lichess.onGameStart((g) => this.onLichessGameStart(g));
+    this.syncLichessMeta();
+    void lichess.start();
     this.input = new BoardInput(this.stage, this.board, {
       enabled: () => this.inputEnabled() || this.premoveMode() || this.analysisInput(),
       canPick: (sq) => {
@@ -264,6 +340,17 @@ export class App {
     if (isTauri && settings.get().fullscreen) void setFullscreen(true);
     document.getElementById('boot')?.classList.add('done');
     setTimeout(() => document.getElementById('boot')?.remove(), 900);
+
+    // Back from Lichess's sign-in page (website and Android): finish the login.
+    const login = await completeLogin().catch(() => ({ kind: 'none' }) as const);
+    if (login.kind !== 'none') {
+      if (login.kind === 'ok') toast(lt('signedIn', { name: login.auth.username }));
+      else if (login.kind === 'denied') toast(lt('signInDenied'));
+      else toast(lt('signInFailed', { msg: login.message }), 3600);
+      this.showMenu();
+      this.showLobby('play');
+      return;
+    }
 
     const saved = await loadJSON<SavedGame>(SAVE_KEY);
     if (saved && saved.v === 1 && !saved.result && saved.plies.length > 0) {
@@ -349,8 +436,8 @@ export class App {
       this.board.redrawHighlights();
     }
     if (!all && has('pieceSet')) void this.board.setPieceSet(s.pieceSet).then(() => this.game && this.hud.updateMaterial(this.game));
-    if (has('showEvalBar') && this.stage.showEval !== s.showEvalBar) {
-      this.stage.showEval = s.showEvalBar;
+    if (has('showEvalBar') && this.stage.showEval !== (s.showEvalBar && !this.evalHidden)) {
+      this.stage.showEval = s.showEvalBar && !this.evalHidden;
       this.stage.relayout(true);
     }
     if (has('quality')) this.applyQuality(this.pickQuality(s.quality));
@@ -480,6 +567,8 @@ export class App {
     let rotated = false;
     if (g && this.mode === 'game') {
       if (g.opponent.kind === 'ai') flipped = g.opponent.color === 'w';
+      else if (g.opponent.kind === 'lichess') flipped = g.opponent.color === 'b';
+      else if (g.opponent.kind === 'tv') flipped = g.opponent.orientation === 'b';
       else if (this.faceToFace(g)) flipped = rotated = g.turn === 'b';
     }
     this.setView(flipped, rotated);
@@ -499,7 +588,7 @@ export class App {
 
   /** The human's color in a game against the computer (null in two-player games). */
   private humanColor(g: Game): Color | null {
-    return g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
+    return g.localColor;
   }
 
   /** The player may pick up pieces now, but only to queue a premove. */
@@ -606,6 +695,10 @@ export class App {
     }
     const at = this.viewPly ?? g.plies.length;
     const to = step === 'first' ? 0 : step === 'prev' ? at - 1 : step === 'next' ? at + 1 : g.plies.length;
+    // Analysis of a Lichess game (its effects were off while it was played): one step forward plays the move's cinematic.
+    const analysis = g.isOver && g.externalClock && this.mode === 'game' && !this.endScene;
+    if (analysis && this.director.busy) this.director.skip();
+    this.cinematicStep = analysis && step === 'next';
     this.navTo(to);
   }
 
@@ -660,12 +753,40 @@ export class App {
     const want = Math.min(this.viewPly ?? this.settledPly, this.settledPly);
     const from = this.shownPly;
     if (want !== from) {
-      if (from >= 0 && Math.abs(want - from) === 1) await this.stepAnimation(g, from, want);
+      const cinematic = this.cinematicStep && want === from + 1 && g.isOver;
+      this.cinematicStep = false;
+      if (cinematic) await this.playAnalysisStep(g, from);
+      else if (from >= 0 && Math.abs(want - from) === 1) await this.stepAnimation(g, from, want);
       if (this.game !== g) return;
       this.board.sync(this.positionAt(g, want).board());
       this.shownPly = want;
     }
     this.paintPosition(g, want);
+  }
+
+  /**
+   * Analysis of a Lichess game: the move after `i` plies with its whole
+   * cinematic (tactics, verdict), as it would have played in a local game.
+   */
+  private async playAnalysisStep(g: Game, i: number): Promise<void> {
+    const p = g.plies[i];
+    if (!p) return;
+    try {
+      const tmp = new Game({ tc: null, startFen: p.fenBefore });
+      const applied = tmp.move({ from: p.from, to: p.to, promotion: p.promotion });
+      if (!applied) return;
+      const facts = this.analyzer.facts(p.fenBefore, p.uci, g.plies.slice(0, i).map((x) => x.uci));
+      const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: g.plies.slice(Math.max(0, i - 8), i).map((x) => x.drama ?? 0) });
+      this.moveBusy++;
+      try {
+        await this.director.playMove({ facts, drama, applied, replay: true, card: p.card });
+        if (p.verdict && settings.get().verdicts !== 'off' && this.game === g) await this.director.playVerdict(p.verdict, facts, true, 'live');
+      } finally {
+        this.moveBusy--;
+      }
+    } catch (err) {
+      console.warn('[analysis step]', err);
+    }
   }
 
   /** Slides the pieces one ply forward or back, with the move's sound. */
@@ -1108,7 +1229,11 @@ export class App {
       menu: () => void this.toMenu(),
       fullscreen: () => void this.toggleFullscreen(),
       pause: () => void this.pause(),
+      chat: () => this.chat.toggle(),
+      channels: () => this.showLobby('tv'),
+      lichess: () => this.openOnLichess(),
     });
+    this.hud.setMode(this.mode === 'game' && this.game?.isOnline ? 'online' : this.mode === 'game' && this.game?.isSpectating ? 'tv' : 'local');
     if (old) {
       old.root.remove();
     }
@@ -1200,7 +1325,7 @@ export class App {
       !this.modal &&
       !this.turning &&
       this.viewPly === null &&
-      g.turn !== g.aiColor
+      g.isLocal(g.turn)
     );
   }
 
@@ -1241,6 +1366,7 @@ export class App {
   // ------------------------------------------------------------------
 
   showMenu(): void {
+    this.leaveLichess();
     this.replayToken++;
     this.closeAnalysis();
     // The analysis engine is only needed after a game: free its worker.
@@ -1257,6 +1383,7 @@ export class App {
     this.director.clearBadge();
     this.applySettings(settings.get(), ['masterVolume']);
     this.syncSeason();
+    this.syncLichessMeta();
     void loadJSON<SavedGame>(SAVE_KEY).then((saved) => this.menu.show(saved));
     this.board.setLastMove(null);
     this.board.setCheck(null);
@@ -1301,6 +1428,7 @@ export class App {
     opponent: OpponentSpec = { kind: 'human' },
     from: { startFen: string; challenge: string; intro: string } | null = null,
   ): Promise<void> {
+    this.leaveLichess();
     this.menu.hide();
     await this.stopAttract();
     this.review.close();
@@ -1370,6 +1498,7 @@ export class App {
   }
 
   async resumeSaved(saved?: SavedGame | null): Promise<void> {
+    this.leaveLichess();
     await this.stopAttract();
     const data = saved ?? (await loadJSON<SavedGame>(SAVE_KEY));
     if (!data) {
@@ -1432,12 +1561,13 @@ export class App {
   }
 
   private persist(): void {
-    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame) return;
+    // Lichess games live on Lichess: the saved local game stays as it was.
+    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame || this.game.externalClock) return;
     saveJSONSoon(SAVE_KEY, this.game.serialize(), 300);
   }
 
   private persistNow(): void {
-    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame) return;
+    if (!this.game || this.mode === 'replay' || this.demo || this.game === this.demoGame || this.game.externalClock) return;
     void saveJSON(SAVE_KEY, this.game.serialize());
   }
 
@@ -1498,7 +1628,12 @@ export class App {
     };
   }
 
-  private async applyMove(input: MoveInput): Promise<void> {
+  /**
+   * Plays a move on the board. `remote`: it came from Lichess (the opponent's
+   * move, or a TV move); `quick`: no cinematic (catching up); `onSettled`:
+   * called once its animations are over.
+   */
+  private async applyMove(input: MoveInput, opts: { remote?: boolean; quick?: boolean; onSettled?: () => void } = {}): Promise<void> {
     const g = this.game!;
     // Every move plays on the live board: browsing ends here (queued before the move's animation).
     this.leaveHistory();
@@ -1513,8 +1648,8 @@ export class App {
     // The clock does not run while the move plays out (animations, verdict, the board turning).
     const holdClock = settings.get().pauseClockDuringFx && g.isTimed;
     if (holdClock) g.holdClock();
-    if (applied.ply.color === g.aiColor) {
-      // The computer moved: a piece the player picked up for a premove stays in hand.
+    if (opts.remote || applied.ply.color === g.aiColor) {
+      // The computer (or the Lichess opponent) moved: a piece the player picked up for a premove stays in hand.
       this.input.refresh();
     } else {
       this.input.clearSelection();
@@ -1528,16 +1663,22 @@ export class App {
       console.error('[facts]', err);
       facts = this.fallbackFacts(applied, fenBefore, g.plies.length);
     }
-    const drama = this.analyzer.drama(facts, null, this.dramaCtx(g, facts.color));
+    // Lichess game: the move goes to the server at once, before any animation.
+    if (g.isOnline && !opts.remote) this.onlineSend(g, applied.ply.uci);
+    // Fair play: in a live Lichess game the effects only show what the move did
+    // (checks, captures…), never what the engine sees (forks, pins, verdicts).
+    const fair = this.fairPlay(g);
+    const shown = fair ? fairFacts(facts) : facts;
+    const drama = this.analyzer.drama(shown, null, this.dramaCtx(g, facts.color));
     applied.ply.drama = drama.score;
     applied.ply.primary = drama.primary;
-    const story = this.storyFor(facts, drama.score, applied.ply.uci, g.plies.length - 1);
+    const story = this.storyFor(shown, drama.score, applied.ply.uci, g.plies.length - 1);
     if (story.card) applied.ply.card = story.card;
     this.refreshHud();
     this.persist();
     const plyIndex = g.plies.length - 1;
     const judge = JUDGE_LEVELS[settings.get().judge] ?? JUDGE_LEVELS.balanced;
-    const verdictP = this.analyzer.failed ? null : this.analyzer.verdict(facts, { timeMs: judge.verdictTimeMs });
+    const verdictP = fair || this.analyzer.failed ? null : this.analyzer.verdict(facts, { timeMs: judge.verdictTimeMs });
     // Opens once the verdict's animation (if any) is queued, so whatever follows plays after it.
     let gateOpen!: () => void;
     const gate = new Promise<void>((res) => (gateOpen = res));
@@ -1549,7 +1690,7 @@ export class App {
     const faceToFace = this.faceToFace(g);
 
     const seq = this.enqueue(async () => {
-      await this.director.playMove({ facts, drama, applied, card: story.card, intro: story.intro });
+      await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: opts.quick ? 0 : undefined });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
       this.shownPly = this.settledPly = plyIndex + 1;
@@ -1573,6 +1714,7 @@ export class App {
     });
     void post.finally(() => {
       this.moveBusy = Math.max(0, this.moveBusy - 1);
+      opts.onSettled?.();
       this.input.refresh();
       if (holdClock) g.releaseClock();
       if (applied.result) void this.onGameEnd();
@@ -1613,8 +1755,16 @@ export class App {
         });
     } else {
       gateOpen();
-      if (!applied.result) this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
+      if (!applied.result && !fair) this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
     }
+    if (g.isOnline) this.onlineAfterMove(g);
+  }
+
+  /** No engine on the board: a live Lichess game, or a TV game the player is playing in. */
+  private fairPlay(g: Game): boolean {
+    if (g.isOnline) return !g.isOver;
+    if (g.isSpectating) return !!this.tv?.self;
+    return false;
   }
 
   // ------------------------------------------------------------------
@@ -1734,6 +1884,23 @@ export class App {
     this.analyzer.stop();
     this.cancelPremove();
     this.input.reset();
+    if (g.externalClock) {
+      // The game is over on Lichess: offers go, the engine and the full cinematics come back.
+      this.bar.offer('draw', null);
+      this.bar.offer('takeback', null);
+      this.bar.setPending(null);
+      this.bar.setGone(null, () => {});
+      this.bar.setClaimDraw(null);
+      this.director.maxLevel = 5;
+      this.setEvalHidden(false);
+    }
+    if (g.result.reason === 'aborted') {
+      // Nothing was played: no ending and no review.
+      toast(lt('aborted'), 2600);
+      this.showMenu();
+      this.lobby.show('play');
+      return;
+    }
     this.hud.setEvalFinal(g.result.winner);
     this.persistNow();
     if (!restored) {
@@ -1749,6 +1916,11 @@ export class App {
     }
     if (this.game !== g) return;
     this.refreshHud();
+    // Lichess TV goes on with the next game by itself.
+    if (g.isSpectating) {
+      toast(lt('tvGameOver'), 3500);
+      return;
+    }
     // A championship position won against the computer counts as solved at that level.
     const human = this.humanColor(g);
     if (g.challenge && human && g.result.winner === human && g.opponent.kind === 'ai') void markSolved(g.challenge, g.opponent.level);
@@ -1764,16 +1936,27 @@ export class App {
   }
 
   private async completeAnalysis(g: Game): Promise<void> {
+    // A Lichess game was played without the tactics: score every move again
+    // with everything the engine sees, so the highlights find the real moments.
+    const rescore = g.isOnline;
     for (let i = 0; i < g.plies.length; i++) {
       const p = g.plies[i];
-      if (p.verdict) continue;
+      if (p.verdict && !rescore) continue;
       if (this.game !== g) return;
       try {
         const facts = this.analyzer.facts(p.fenBefore, p.uci, g.plies.slice(0, i).map((x) => x.uci));
-        const v = await this.analyzer.verdict(facts, { timeMs: 350 });
-        if (v.basis === 'none') continue;
-        p.verdict = v;
-        p.classification = v.classification;
+        if (!p.verdict) {
+          const v = await this.analyzer.verdict(facts, { timeMs: 350 });
+          if (v.basis !== 'none') {
+            p.verdict = v;
+            p.classification = v.classification;
+          }
+        }
+        if (rescore) {
+          const d = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: g.plies.slice(Math.max(0, i - 8), i).map((x) => x.drama ?? 0) });
+          p.drama = Math.max(p.drama ?? 0, d.score);
+          p.primary = d.primary;
+        }
       } catch {
         /* keep going */
       }
@@ -1787,7 +1970,8 @@ export class App {
 
   private async takeback(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver || !g.canUndo()) return;
+    if (g?.isOnline) return this.onlineRequest('takeback');
+    if (!g || g.isOver || !g.canUndo() || g.isSpectating) return;
     this.leaveHistory();
     if (!this.inputEnabled()) return;
     const last = g.plies[g.plies.length - 1];
@@ -1829,7 +2013,8 @@ export class App {
 
   private async offerDraw(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver) return;
+    if (g?.isOnline) return this.onlineRequest('draw');
+    if (!g || g.isOver || g.isSpectating) return;
     this.leaveHistory();
     if (!this.inputEnabled()) return;
     if (g.aiColor) {
@@ -1859,7 +2044,8 @@ export class App {
 
   private async resign(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver) return;
+    if (g?.isOnline) return this.onlineResign();
+    if (!g || g.isOver || g.isSpectating) return;
     this.leaveHistory();
     if (!this.inputEnabled()) return;
     this.modal = true;
@@ -1882,7 +2068,8 @@ export class App {
 
   private async pause(): Promise<void> {
     const g = this.game;
-    if (!g || g.isOver || this.mode !== 'game' || this.modal) return;
+    // A Lichess clock never stops.
+    if (!g || g.isOver || this.mode !== 'game' || this.modal || g.externalClock) return;
     g.setPaused(true);
     this.persistNow();
     this.modal = true;
@@ -1902,13 +2089,30 @@ export class App {
   }
 
   private async autoPause(): Promise<void> {
-    if (this.mode === 'game' && this.game && !this.game.isOver && !this.modal && this.game.plies.length >= 2) await this.pause();
+    if (this.mode === 'game' && this.game && !this.game.isOver && !this.modal && !this.game.externalClock && this.game.plies.length >= 2) await this.pause();
     else this.persistNow();
   }
 
   private async toMenu(): Promise<void> {
     const g = this.game;
-    if (g && !g.isOver && g.plies.length > 0) {
+    if (g?.isSpectating) {
+      this.showMenu();
+      this.lobby.show('tv');
+      return;
+    }
+    if (g?.isOnline && !g.isOver) {
+      this.modal = true;
+      const ans = await ask(lt('leaveTitle'), lt('leaveAsk'), [
+        { label: t('cancel'), value: 'no', kind: 'ghost' },
+        { label: lt('leave'), value: 'yes', kind: 'primary' },
+      ]);
+      this.modal = false;
+      if (ans !== 'yes' || this.game !== g) return;
+      this.showMenu();
+      this.lobby.show('games');
+      return;
+    }
+    if (g && !g.isOver && g.plies.length > 0 && !g.externalClock) {
       this.modal = true;
       g.setPaused(true);
       const ans = await ask(t('menu'), t('leaveAsk'), [
@@ -1933,6 +2137,10 @@ export class App {
   private rematch(): void {
     const g = this.game;
     if (!g) return;
+    if (g.opponent.kind === 'lichess') {
+      this.onlineRematch(g);
+      return;
+    }
     // A championship position: the same position again, same level and clock.
     const champ = championById(g.challenge);
     if (champ) {
@@ -2057,12 +2265,14 @@ export class App {
       press(veil.querySelector('.curtain-extra'));
       return;
     }
+    if (this.chat.isOpen) return this.chat.close();
     if (this.mode === 'replay') return this.stopHighlights();
     // The menu's background demo keeps the director busy, so only skip in a game.
     if (this.mode === 'game' && this.director.busy) return this.director.skip();
     if (this.mode === 'game' && this.viewPly !== null) return this.leaveHistory();
     if (this.mode === 'game') {
-      if (this.game && !this.game.isOver && !this.review.isOpen) void this.pause();
+      if (this.game?.externalClock) void this.toMenu();
+      else if (this.game && !this.game.isOver && !this.review.isOpen) void this.pause();
       else this.showMenu();
       return;
     }
@@ -2075,6 +2285,621 @@ export class App {
       { label: t('quit'), value: 'quit', kind: 'danger' },
     ]);
     if (ans === 'quit') await this.quit();
+  }
+
+  // ------------------------------------------------------------------
+  // Lichess: games against people (Board API) and Lichess TV. The board
+  // follows the server: every state carries the whole move list, which is
+  // compared with the board's (new moves, a takeback, or a full resync).
+  // ------------------------------------------------------------------
+
+  /** The Lichess page in the menu. */
+  private showLobby(tab?: LobbyTab): void {
+    if (this.mode !== 'menu') this.showMenu();
+    this.banner.clear();
+    this.lobby.show(tab);
+  }
+
+  private syncLichessMeta(): void {
+    const name = lichess.auth?.username;
+    this.menu.setLichessMeta(name ? lt('lichessMetaIn', { name }) : lt('lichessMeta'), lichess.signedIn ? lichess.incoming.length : 0);
+  }
+
+  /** A game started on Lichess: open it if the player asked for it here, otherwise offer it. */
+  private onLichessGameStart(g: EventGame): void {
+    const claimed = lichess.claim(g);
+    if (this.online?.gameId === g.gameId) return;
+    if (g.compat && !g.compat.board) return;
+    if (g.variant && g.variant.key !== 'standard' && g.variant.key !== 'fromPosition') return;
+    if (claimed) {
+      void this.openLichessGame(g.gameId);
+      return;
+    }
+    // On connecting, Lichess first lists the games already in progress: those are in the lobby.
+    if (lichess.justConnected) return;
+    this.banner.gameStarted(g);
+  }
+
+  /** Leaves the Lichess game or TV on the board (the game itself goes on on Lichess). */
+  private leaveLichess(): void {
+    if (this.online) {
+      this.online.link.close();
+      this.online = null;
+    }
+    this.stopTv();
+    this.bar?.reset();
+    this.chat?.close();
+    this.hud?.setMode('local');
+    this.hud?.setResignLabel(t('resign'));
+    if (this.director) this.director.maxLevel = 5;
+    this.setEvalHidden(false);
+  }
+
+  /** The eval bar goes away while a Lichess game is played (and comes back after). */
+  private setEvalHidden(hidden: boolean): void {
+    if (this.evalHidden === hidden) return;
+    this.evalHidden = hidden;
+    const want = settings.get().showEvalBar && !hidden;
+    if (this.stage.showEval !== want) {
+      this.stage.showEval = want;
+      this.stage.relayout(true);
+    }
+  }
+
+  private openOnLichess(): void {
+    const o = this.game?.opponent;
+    if (o?.kind === 'lichess') void openExternal(`${LICHESS}/${o.gameId}${o.color === 'b' ? '/black' : ''}`);
+    else if (o?.kind === 'tv') void openExternal(`${LICHESS}/${o.gameId}${o.orientation === 'b' ? '/black' : ''}`);
+  }
+
+  /** Connects to one of the player's Lichess games; the board takes it over with the first full state. */
+  private async openLichessGame(gameId: string): Promise<void> {
+    if (this.online?.gameId === gameId) return;
+    if (!lichess.signedIn) {
+      this.showLobby('play');
+      return;
+    }
+    this.lobby.gameOpened();
+    this.banner.clear();
+    if (this.mode === 'replay') this.stopHighlights();
+    this.leaveLichess();
+    const st: OnlineState = { gameId, link: null as unknown as GameLink, me: 'w', opponent: '', game: null, full: null, sent: new Map(), rematch: null, latest: null, settingUp: false };
+    st.link = new GameLink(gameId, {
+      full: (f) => this.onlineFull(st, f),
+      state: (x) => this.onlineState(st, x),
+      chat: (c) => {
+        if (this.online !== st || c.room !== 'player') return;
+        const user = c.username;
+        this.chat.add({ user, text: c.text, mine: user.toLowerCase() === lichess.me, system: user.toLowerCase() === 'lichess' });
+      },
+      gone: (o) => {
+        if (this.online !== st || !st.game || st.game.isOver) return;
+        this.bar.setGone(o.gone ? (o.claimWinInSeconds ?? 0) : null, () => void api.claimVictory(st.gameId).catch(() => toast(lt('offerFailed'))));
+      },
+      link: (l) => {
+        if (this.online === st && st.game) this.bar.setLink(l);
+      },
+    });
+    this.online = st;
+    toast(lt('connecting'), 1800);
+    st.link.open();
+    window.setTimeout(() => {
+      if (this.online === st && !st.game) {
+        toast(lt('connectFailed'), 3200);
+        this.leaveLichess();
+        if (this.mode === 'menu') this.lobby.show('games');
+      }
+    }, 20_000);
+  }
+
+  private onlineFull(st: OnlineState, full: GameFullJson): void {
+    if (this.online !== st) return;
+    st.full = full;
+    if (!st.game && !st.settingUp) void this.onlineSetup(st, full);
+    else this.onlineState(st, full.state);
+  }
+
+  /** First full state: build the game (moves already played go straight onto the board) and take the board. */
+  private async onlineSetup(st: OnlineState, full: GameFullJson): Promise<void> {
+    const me = lichess.me;
+    const color: Color | null = full.white.id === me ? 'w' : full.black.id === me ? 'b' : null;
+    if (!color || (full.variant.key !== 'standard' && full.variant.key !== 'fromPosition')) {
+      toast(color ? lt('unplayableVariant', { variant: full.variant.name }) : lt('connectFailed'), 3600);
+      this.leaveLichess();
+      return;
+    }
+    st.settingUp = true;
+    st.me = color;
+    const opp = color === 'w' ? full.black : full.white;
+    st.opponent = opp.aiLevel ? `Stockfish ${opp.aiLevel}` : (opp.name ?? opp.id ?? '?');
+    const startFen = !full.initialFen || full.initialFen === 'startpos' ? START_FEN : completeFen(full.initialFen);
+    const tc = timeControlOf(full.clock);
+    const days = full.daysPerTurn;
+    st.rematch = full.clock
+      ? { limit: full.clock.initial / 1000, inc: full.clock.increment / 1000, label: tc?.id ?? '', rated: full.rated }
+      : days
+        ? { days, label: lt('days', { n: days }), rated: full.rated }
+        : { label: lt('untimed'), rated: full.rated };
+    const names = { w: playerLabel(full.white, t('white')), b: playerLabel(full.black, t('black')) };
+    const g = new Game({ tc, names, startFen, opponent: { kind: 'lichess', gameId: full.id, color, rated: full.rated, speed: full.speed, opponent: st.opponent, days } });
+    for (const u of normalizeMoves(startFen, movesOf(full.state.moves))) {
+      if (!g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined })) break;
+    }
+
+    this.menu.hide();
+    this.menu.composerEl.classList.remove('open');
+    await this.stopAttract();
+    if (this.online !== st) return;
+    this.review.close();
+    this.closeAnalysis();
+    this.closeReelButton();
+    this.fx.reset();
+    this.bot.cancel();
+    this.botThink = null;
+    st.game = g;
+    this.game = g;
+    this.mode = 'game';
+    this.applyView();
+    this.resetStory(g);
+    this.applySettings(settings.get(), ['masterVolume']);
+    this.director.newGame();
+    // On a clock the opponent's time runs during every cinematic: keep them short.
+    this.director.maxLevel = tc ? 2 : 5;
+    this.setEvalHidden(true);
+    this.board.setPosition(g.chess.board());
+    this.winter.freshSnow();
+    this.shownPly = this.settledPly = g.plies.length;
+    this.endScene = false;
+    this.resetBoardState();
+    const last = g.plies[g.plies.length - 1];
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    this.updateCheck();
+    this.hud.resetEval();
+    this.hud.setMode('online');
+    this.refreshHud();
+    this.hud.show(true);
+    this.chat.reset(st.opponent);
+    this.bar.reset();
+    this.bar.setLink('live');
+    g.setPaused(false);
+    st.settingUp = false;
+    this.onlineAfterMove(g);
+    if (g.plies.length === 0 && !isFinished(full.state.status)) {
+      const mode = full.rated ? lt('ratedShort') : lt('casualShort');
+      const clockLabel = tc ? tc.id : days ? lt('days', { n: days }) : lt('untimed');
+      void this.enqueue(async () => {
+        if (this.game !== g) return;
+        await this.director.playIntro({ w: names.w.toUpperCase(), b: names.b.toUpperCase() }, lt('intro', { tc: clockLabel, mode }).toUpperCase());
+      });
+    } else {
+      this.director.pickMusic(0.1);
+    }
+    const latest = st.latest ?? full.state;
+    st.latest = null;
+    this.onlineState(st, latest);
+  }
+
+  /** A state from Lichess: moves, clocks, offers, and the end of the game. */
+  private onlineState(st: OnlineState, s: GameStateJson): void {
+    if (this.online !== st) return;
+    if (!st.game || st.settingUp) {
+      st.latest = s;
+      return;
+    }
+    if (this.game !== st.game) return;
+    if (!st.game.isOver) this.onlineSync(st, normalizeMoves(st.game.startFen, movesOf(s.moves)));
+    const g = st.game;
+    const finished = isFinished(s.status);
+    if (g.tc && !g.isOver) g.setServerClocks(s.wtime, s.btime, !finished && movesOf(s.moves).length >= 2);
+    const opp: Color = st.me === 'w' ? 'b' : 'w';
+    const flag = (c: Color, what: 'draw' | 'takeback') => !!(c === 'w' ? (what === 'draw' ? s.wdraw : s.wtakeback) : what === 'draw' ? s.bdraw : s.btakeback);
+    const live = !g.isOver && !finished;
+    this.bar.offer('draw', live && flag(opp, 'draw') ? (yes) => void api.draw(st.gameId, yes).catch(() => toast(lt('offerFailed'))) : null);
+    this.bar.offer('takeback', live && flag(opp, 'takeback') ? (yes) => void api.takeback(st.gameId, yes).catch(() => toast(lt('offerFailed'))) : null);
+    this.bar.setPending(live && flag(st.me, 'draw') ? 'draw' : live && flag(st.me, 'takeback') ? 'takeback' : null);
+    if (finished && !g.isOver) {
+      const res = resultOf(s.status, s.winner, g.fen);
+      if (res) {
+        if (g.tc) g.setServerClocks(s.wtime, s.btime, false);
+        g.finishWith(res);
+        void this.onGameEnd();
+      }
+    }
+  }
+
+  /** Brings the board's moves in line with the server's. */
+  private onlineSync(st: OnlineState, remote: string[]): void {
+    for (let guard = 0; guard < 4; guard++) {
+      const g = st.game!;
+      const local = g.plies.map((p) => p.uci);
+      // Moves sent from here in the last seconds may not be in the server's list yet.
+      const now = performance.now();
+      let inFlight = 0;
+      for (let i = local.length - 1; i >= 0 && now - (st.sent.get(i) ?? -Infinity) < 8000; i--) inFlight++;
+      const d = diffMoves(local, remote, inFlight);
+      if (d.kind === 'same') return;
+      if (d.kind === 'append') {
+        d.moves.forEach((u, i) => this.onlineApply(st, g, u, i < d.moves.length - 1));
+        return;
+      }
+      if (d.kind === 'rewind') {
+        this.onlineRewind(st, g, d.to);
+        continue;
+      }
+      this.onlineRebuild(st, remote);
+      return;
+    }
+  }
+
+  /** A move from Lichess; a premove waiting for it is played the same instant. */
+  private onlineApply(st: OnlineState, g: Game, uci: string, quick: boolean): void {
+    if (g.isOver || this.game !== g) return;
+    void this.applyMove({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] as PieceType | undefined }, { remote: true, quick });
+    const pm = this.premove;
+    if (quick || !pm || g.isOver || !g.isLocal(g.turn)) return;
+    this.cancelPremove();
+    if (!g.isLegal(pm.from, pm.to)) {
+      this.input.refresh();
+      return;
+    }
+    this.input.reset();
+    void this.applyMove({ from: pm.from, to: pm.to, promotion: g.needsPromotion(pm.from, pm.to) ? 'q' : undefined });
+  }
+
+  /** A takeback went through on Lichess: back to `to` plies. */
+  private onlineRewind(st: OnlineState, g: Game, to: number): void {
+    this.director.skip();
+    this.cancelPremove();
+    while (g.plies.length > to) g.undo();
+    for (const k of [...st.sent.keys()]) if (k >= to) st.sent.delete(k);
+    this.resetStory(g);
+    audio.play('reverse', { gain: 0.6 });
+    this.refreshHud();
+    this.queueBoardReset(g);
+    void this.fx.rgbSplit(8, 260);
+  }
+
+  /** The move lists disagree: the game is built again from the server's moves. */
+  private onlineRebuild(st: OnlineState, remote: string[]): void {
+    const old = st.game!;
+    const g = new Game({ tc: old.tc, names: old.names, startFen: old.startFen, opponent: old.opponent });
+    for (const u of remote) if (!g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined })) break;
+    g.setPaused(false);
+    st.game = g;
+    st.sent.clear();
+    this.game = g;
+    this.director.skip();
+    this.cancelPremove();
+    this.resetStory(g);
+    this.refreshHud();
+    this.queueBoardReset(g);
+  }
+
+  /** Puts the board on the game's position once the moves already queued have played. */
+  private queueBoardReset(g: Game): void {
+    void this.enqueue(async () => {
+      if (this.game !== g) return;
+      this.fx.reset();
+      this.director.clearBadge();
+      this.board.setPosition(g.chess.board());
+      this.shownPly = this.settledPly = g.plies.length;
+      this.resetBoardState();
+      const prev = g.plies[g.plies.length - 1];
+      this.board.setLastMove(prev ? [prev.from, prev.to] : null);
+      this.updateCheck();
+      this.refreshHud();
+    });
+  }
+
+  /** Sends the player's move; a refused move brings the whole game back from Lichess. */
+  private onlineSend(g: Game, uci: string): void {
+    const st = this.online;
+    if (!st || st.game !== g) return;
+    st.sent.set(g.plies.length - 1, performance.now());
+    void st.link.move(uci).then((ok) => {
+      if (ok || this.online !== st || st.game !== g || g.isOver) return;
+      toast(lt('moveRefused'), 2600);
+      st.sent.clear();
+      st.link.refresh();
+    });
+  }
+
+  /** After every move of a Lichess game: the resign button's meaning and a claimable draw. */
+  private onlineAfterMove(g: Game): void {
+    const st = this.online;
+    if (!st || st.game !== g) return;
+    this.hud.setResignLabel(g.plies.length < 2 ? lt('abortGame') : t('resign'));
+    const claimable = !g.isOver && (g.chess.isThreefoldRepetition() || g.chess.isDrawByFiftyMoves());
+    this.bar.setClaimDraw(claimable ? () => void api.claimDraw(st.gameId).catch(() => toast(lt('offerFailed'))) : null);
+  }
+
+  /** Offers a draw or asks for a takeback (the opponent answers on their side). */
+  private async onlineRequest(kind: 'draw' | 'takeback'): Promise<void> {
+    const st = this.online;
+    const g = this.game;
+    if (!st || !g || st.game !== g || g.isOver) return;
+    if (kind === 'takeback' && !g.plies.some((p) => p.color === st.me)) return;
+    try {
+      await (kind === 'draw' ? api.draw(st.gameId, true) : api.takeback(st.gameId, true));
+      toast(kind === 'draw' ? lt('drawSent') : lt('takebackSent'));
+      if (this.online === st) this.bar.setPending(kind);
+    } catch {
+      toast(lt('offerFailed'));
+    }
+  }
+
+  /** Resigns (before both sides moved, Lichess aborts the game instead). */
+  private async onlineResign(): Promise<void> {
+    const st = this.online;
+    const g = this.game;
+    if (!st || !g || st.game !== g || g.isOver || this.modal) return;
+    const abort = g.plies.length < 2;
+    this.modal = true;
+    const ans = await ask(abort ? lt('abortGame') : t('resign'), abort ? lt('abortAsk') : lt('resignAsk'), [
+      { label: t('cancel'), value: 'no', kind: 'ghost' },
+      { label: abort ? lt('abortGame') : t('resign'), value: 'yes', kind: 'danger' },
+    ]);
+    this.modal = false;
+    if (ans !== 'yes' || this.online !== st || g.isOver) return;
+    try {
+      await (abort ? api.abort(st.gameId) : api.resign(st.gameId));
+    } catch {
+      toast(lt('offerFailed'));
+    }
+  }
+
+  private sendChat(text: string): void {
+    const st = this.online;
+    if (!st) return;
+    void api.chat(st.gameId, text).catch(() => toast(lt('offerFailed')));
+  }
+
+  /** Rematch: a new invite to the same player with the colors swapped. */
+  private onlineRematch(g: Game): void {
+    const o = g.opponent;
+    if (o.kind !== 'lichess') return;
+    if (/^stockfish /i.test(o.opponent)) {
+      void this.openOnLichess();
+      return;
+    }
+    const r =
+      this.online?.game === g && this.online.rematch
+        ? this.online.rematch
+        : { limit: g.tc ? g.tc.initialMs / 1000 : undefined, inc: g.tc ? g.tc.incrementMs / 1000 : undefined, days: o.days, label: g.tc?.id ?? lt('untimed'), rated: o.rated };
+    this.showMenu();
+    this.lobby.show('play');
+    this.lobby.challenge({
+      username: o.opponent,
+      clock: { limit: r.limit, inc: r.inc, days: r.days, label: r.label },
+      color: o.color === 'w' ? 'black' : 'white',
+      rated: r.rated,
+      fen: g.startFen !== START_FEN ? g.startFen : undefined,
+    });
+  }
+
+  // --- Lichess TV ---------------------------------------------------
+
+  private channelName(channel: string): string {
+    const key = `ch_${channel}` as LKey;
+    const name = lt(key);
+    return name === key ? channel : name;
+  }
+
+  /** Watches a Lichess TV channel: every move with the full cinematics, the engine on. */
+  private async watchTv(channel: string): Promise<void> {
+    this.lobby.hide();
+    this.banner.clear();
+    if (this.mode === 'replay') this.stopHighlights();
+    this.leaveLichess();
+    const st: TvState = { channel, stream: null, retry: 0, gameId: null, chain: Promise.resolve(), self: false, behind: 0, token: ++this.tvToken };
+    this.tv = st;
+    toast(lt('connecting'), 1800);
+    this.tvConnect(st);
+  }
+
+  private tvConnect(st: TvState): void {
+    if (this.tv !== st) return;
+    const path = st.channel === 'best' ? '/api/tv/feed' : `/api/tv/${st.channel}/feed`;
+    // The feed has no keep-alive: a long silence (a slow classical game) just reconnects, which resends the position.
+    const handle: StreamHandle = stream<TvMessage>(
+      path,
+      (m) => {
+        if (this.tv !== st || st.stream !== handle) return;
+        st.chain = st.chain.then(() => this.tvMessage(st, m)).catch((err) => console.warn('[tv]', err));
+      },
+      {
+        auth: false,
+        stallMs: 90_000,
+        onOpen: () => {
+          if (this.tv !== st) return;
+          st.retry = 0;
+          if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
+        },
+      },
+    );
+    st.stream = handle;
+    handle.done.then(
+      () => this.tvRetry(st, handle),
+      (err: unknown) => this.tvRetry(st, handle, (err as LichessError)?.status === 429 ? 61_000 : undefined),
+    );
+  }
+
+  private tvRetry(st: TvState, handle: StreamHandle, ms?: number): void {
+    if (this.tv !== st || st.stream !== handle) return;
+    st.stream = null;
+    if (!st.gameId && st.retry >= 2) {
+      toast(lt('tvFailed'), 3200);
+      this.stopTv();
+      if (this.mode === 'menu') this.lobby.show('tv');
+      return;
+    }
+    if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: true });
+    const wait = ms ?? Math.min(20_000, 1500 * 2 ** st.retry++);
+    window.setTimeout(() => this.tvConnect(st), wait);
+  }
+
+  private stopTv(): void {
+    const st = this.tv;
+    if (!st) return;
+    this.tv = null;
+    st.stream?.close();
+    st.stream = null;
+  }
+
+  private async tvMessage(st: TvState, m: TvMessage): Promise<void> {
+    if (this.tv !== st) return;
+    if (m.t === 'featured') await this.tvFeatured(st, m.d);
+    else if (m.t === 'fen') this.tvFen(st, m.d);
+  }
+
+  /** The game on the channel (on connecting, and whenever TV moves on to another game). */
+  private async tvFeatured(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d']): Promise<void> {
+    const fen = completeFen(d.fen);
+    const g = this.game;
+    if (g && g.opponent.kind === 'tv' && g.opponent.gameId === d.id && st.gameId === d.id) {
+      // The same game again (a reconnection): catch up.
+      this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
+      if (!g.isOver) this.tvCatchUp(st, g, fen);
+      return;
+    }
+    // The game before ended (resignation, time, a draw): play its ending first.
+    if (st.gameId && g && g.opponent.kind === 'tv' && g.opponent.gameId === st.gameId && !g.isOver) {
+      const ex = await api.exportGame(st.gameId).catch(() => null);
+      if (this.tv !== st || this.game !== g) return;
+      const res = ex?.status ? resultOf(ex.status, ex.winner, g.fen) : null;
+      if (res && !g.isOver) {
+        g.finishWith(res);
+        await this.onGameEnd();
+        if (this.tv !== st) return;
+        await this.idle(1200, () => this.tv === st);
+      }
+    }
+    await this.tvSetup(st, d, fen);
+  }
+
+  /** Builds a TV game: its moves so far (from the game export), then the live position. */
+  private async tvSetup(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d'], fen: string): Promise<void> {
+    st.gameId = d.id;
+    st.behind = 0;
+    const ex = await api.exportGame(d.id).catch(() => null);
+    if (this.tv !== st || st.gameId !== d.id) return;
+    const white = d.players.find((p) => p.color === 'white');
+    const black = d.players.find((p) => p.color === 'black');
+    const me = lichess.me;
+    st.self = !!me && (white?.user?.id === me || black?.user?.id === me);
+    const tc = ex?.clock ? timeControlOf({ initial: ex.clock.initial * 1000, increment: ex.clock.increment * 1000 }) : null;
+    const names = { w: tvLabel(white, t('white')), b: tvLabel(black, t('black')) };
+    const opponent: OpponentSpec = { kind: 'tv', channel: st.channel, gameId: d.id, orientation: d.orientation === 'black' ? 'b' : 'w' };
+    const g = this.tvBuild(ex, fen, { tc, names, opponent });
+
+    const first = this.mode !== 'game' || !this.game?.isSpectating;
+    if (first) {
+      this.menu.hide();
+      this.menu.composerEl.classList.remove('open');
+      await this.stopAttract();
+      if (this.tv !== st) return;
+      this.review.close();
+      this.closeAnalysis();
+      this.closeReelButton();
+      this.bot.cancel();
+      this.botThink = null;
+    }
+    this.fx.reset();
+    this.game = g;
+    this.mode = 'game';
+    this.applyView();
+    this.resetStory(g);
+    this.applySettings(settings.get(), ['masterVolume']);
+    this.director.newGame();
+    this.director.maxLevel = 5;
+    this.setEvalHidden(st.self);
+    this.board.setPosition(g.chess.board());
+    this.shownPly = this.settledPly = g.plies.length;
+    this.endScene = false;
+    this.resetBoardState();
+    const last = g.plies[g.plies.length - 1];
+    this.board.setLastMove(last ? [last.from, last.to] : null);
+    this.updateCheck();
+    this.hud.resetEval();
+    this.hud.setMode('tv');
+    this.refreshHud();
+    this.hud.show(true);
+    g.setPaused(false);
+    // The featured message gives both players the same time (the side shown at the bottom): the next move corrects it.
+    const secs = (d.orientation === 'black' ? black : white)?.seconds;
+    if (tc && secs !== undefined) g.setServerClocks(secs * 1000, secs * 1000, g.plies.length >= 2);
+    this.bar.reset();
+    this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
+    if (st.self) toast(lt('tvYouPlay'), 3200);
+    else this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    void this.enqueue(async () => {
+      if (this.game !== g) return;
+      await this.director.playIntro({ w: names.w.toUpperCase(), b: names.b.toUpperCase() }, `LICHESS TV · ${this.channelName(st.channel)}`.toUpperCase());
+    });
+  }
+
+  /** The game from its export when that reaches the live position, otherwise from the live position alone. */
+  private tvBuild(ex: ExportedGame | null, fen: string, o: { tc: TimeControl | null; names: { w: string; b: string }; opponent: OpponentSpec }): Game {
+    const standard = !ex?.variant || ex.variant === 'standard' || ex.variant === 'fromPosition';
+    if (ex && typeof ex.moves === 'string' && standard) {
+      const start = ex.initialFen ? completeFen(ex.initialFen) : START_FEN;
+      try {
+        const g = new Game({ ...o, startFen: start });
+        const c = new Chess(start);
+        let ok = true;
+        for (const san of ex.moves.trim() ? ex.moves.trim().split(/\s+/) : []) {
+          const m = c.move(san);
+          if (!g.move({ from: m.from, to: m.to, promotion: m.promotion as PieceType | undefined })) {
+            ok = false;
+            break;
+          }
+        }
+        // The export of a game in progress leaves out its last few moves: find them.
+        const path = ok ? findPath(g.fen, fen, 3) : null;
+        if (path) {
+          for (const u of path) g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined });
+          if (!g.isOver && samePosition(g.fen, fen)) return g;
+        }
+      } catch {
+        /* fall back to the live position */
+      }
+    }
+    return new Game({ ...o, startFen: fen });
+  }
+
+  /** A move on TV (the position after it, and the move as the hint). */
+  private tvFen(st: TvState, d: Extract<TvMessage, { t: 'fen' }>['d']): void {
+    const g = this.game;
+    if (!g || g.opponent.kind !== 'tv' || g.opponent.gameId !== st.gameId || g.isOver) return;
+    const fen = completeFen(d.fen, g.turn === 'w' ? 'b' : 'w');
+    this.tvCatchUp(st, g, fen, d.lm);
+    const cur = this.game;
+    if (cur && cur.tc && !cur.isOver && d.wc !== undefined && d.bc !== undefined) cur.setServerClocks(d.wc * 1000, d.bc * 1000, cur.plies.length >= 2);
+  }
+
+  /** Plays the moves from the board's position to the live one; rebuilds when there is no such line. */
+  private tvCatchUp(st: TvState, g: Game, fen: string, lm?: string): void {
+    if (samePosition(g.fen, fen)) return;
+    const path = (lm ? findPath(g.fen, fen, 3, lm) : null) ?? findPath(g.fen, fen, 2);
+    if (!path) {
+      const ng = new Game({ tc: g.tc, names: g.names, startFen: fen, opponent: g.opponent });
+      ng.setPaused(false);
+      this.game = ng;
+      this.director.skip();
+      this.resetStory(ng);
+      this.refreshHud();
+      this.queueBoardReset(ng);
+      return;
+    }
+    // Live, not behind: once two moves wait, the running cinematic is cut short.
+    if (st.behind >= 1 || path.length > 1) this.director.skip();
+    path.forEach((u, i) => {
+      st.behind++;
+      void this.applyMove(
+        { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined },
+        { remote: true, quick: i < path.length - 1, onSettled: () => (st.behind = Math.max(0, st.behind - 1)) },
+      );
+    });
   }
 
   // ------------------------------------------------------------------

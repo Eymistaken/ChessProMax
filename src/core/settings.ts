@@ -87,6 +87,13 @@ export interface Settings {
    * of its December); `prev` is the set to go back to when the season ends.
    */
   holidayPieces: { season: string; prev: string } | null;
+  /** Lichess: the last invite (friend's username, clock id, color, rated) and the last seek. */
+  lichessFriend: string;
+  lichessTc: string;
+  lichessColor: 'random' | 'white' | 'black';
+  lichessRated: boolean;
+  lichessSeekTc: string;
+  lichessSeekRated: boolean;
 }
 
 export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
@@ -178,6 +185,12 @@ export function defaultSettings(): Settings {
     autoUpdate: true,
     holiday: 'auto',
     holidayPieces: null,
+    lichessFriend: '',
+    lichessTc: '5+3',
+    lichessColor: 'random',
+    lichessRated: false,
+    lichessSeekTc: '10+0',
+    lichessSeekRated: false,
   };
 }
 

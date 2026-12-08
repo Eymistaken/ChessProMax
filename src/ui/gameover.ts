@@ -7,6 +7,7 @@ import { h, icon } from './dom.ts';
 import { toast } from './overlays.ts';
 import { championById, championOf, playedLine, positionSubtitle, positionTitle } from '../core/championship.ts';
 import { miniBoard } from './champions.ts';
+import { lt } from '../online/strings.ts';
 
 export interface ReviewHandlers {
   highlights(): void;
@@ -16,6 +17,8 @@ export interface ReviewHandlers {
   /** Championship games: the next position. */
   next(): void;
   home(): void;
+  /** Lichess games: the game on lichess.org. */
+  lichess(): void;
 }
 
 const SHOWN: Classification[] = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
@@ -88,6 +91,7 @@ export class Review {
     const won = !!champ && !!human && r.winner === human;
     const title = won ? t('champWon') : r.winner === 'w' ? t('whiteWins') : r.winner === 'b' ? t('blackWins') : t('drawResult');
     const reason = t(`reason_${r.reason}` as TKey);
+    const online = game.opponent.kind === 'lichess';
     // Championship position: what it was, how it went, and how the champion won it for real.
     const champBox = champ
       ? h(
@@ -143,7 +147,7 @@ export class Review {
         h(
           'div',
           { class: 'rv-body' },
-          h('header', { class: 'rv-head' }, h('div', { class: 'rv-kicker' }, `${champ ? t('champMode') : t('review')} · ${reason}`), h('h2', { class: 'rv-title' }, title)),
+          h('header', { class: 'rv-head' }, h('div', { class: 'rv-kicker' }, `${champ ? t('champMode') : online ? 'Lichess' : t('review')} · ${reason}`), h('h2', { class: 'rv-title' }, title)),
           pending > 0 ? h('div', { class: 'rv-pending' }, t('analyzing'), ` (${pending})`) : null,
           champBox,
           h('div', { class: 'rv-cols' }, col('w'), col('b')),
@@ -168,6 +172,7 @@ export class Review {
                 h('button', { class: 'btn', 'data-action': 'analyze', onclick: () => this.hnd.analyze() }, icon('lines', 18), t('analysis')),
                 h('button', { class: 'btn', 'data-action': 'rematch', onclick: () => this.hnd.rematch() }, icon('rematch', 18), t('rematch')),
               ],
+          online ? h('button', { class: 'btn ghost', 'data-action': 'lichess', onclick: () => this.hnd.lichess() }, icon('external', 18), lt('openOnLichess')) : null,
           h('button', { class: 'btn ghost', onclick: pgn }, icon('copy', 18), t('copyPgn')),
           h('button', { class: 'btn ghost', onclick: () => this.hnd.home() }, icon('home', 18), t('home')),
         ),

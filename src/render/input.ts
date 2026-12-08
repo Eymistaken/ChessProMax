@@ -1,5 +1,6 @@
 import type { Stage } from './stage.ts';
 import type { BoardView, PieceView } from './board.ts';
+import { isTouchGhost, watchTouches } from './touchGhost.ts';
 
 /** The fields of a pointer event the input reads (touch events are turned into these too). */
 interface Press {
@@ -59,8 +60,12 @@ export class BoardInput {
 
   constructor(private stage: Stage, private board: BoardView, private d: InputDelegate) {
     const c = stage.app.canvas;
+    watchTouches();
     c.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') this.touchPointers = true;
+      // The click a web view makes up from a tap the board already handled
+      // (WebKitGTK does) would put the piece the tap picked up down again.
+      else if (isTouchGhost(e)) return;
       this.down(e);
     });
     window.addEventListener('pointermove', (e) => this.move(e));
@@ -72,11 +77,14 @@ export class BoardInput {
     // smart-board touch drivers turn a drag into scrolling, which reached the
     // board as mouse-wheel steps through the game instead of moving the
     // piece. Where the browser sends no pointer events for touches, the
-    // touches drive the board themselves.
+    // touches drive the board themselves. A press they began ends on them
+    // too, even when pointer events for touches turn up in the middle of it
+    // (a web view that sends them after the touch events).
     const touch = (fn: (p: Press) => void) => (e: TouchEvent) => {
       this.touchAt = performance.now();
       if (e.cancelable) e.preventDefault();
-      if (this.touchPointers) return;
+      const ownPress = this.pointerId !== null && this.pointerId >= TOUCH_ID_BASE;
+      if (this.touchPointers && !ownPress) return;
       for (const t of Array.from(e.changedTouches)) {
         fn({ pointerId: TOUCH_ID_BASE + t.identifier, pointerType: 'touch', button: 0, clientX: t.clientX, clientY: t.clientY });
       }

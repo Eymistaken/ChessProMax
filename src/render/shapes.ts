@@ -1,5 +1,6 @@
 import { AlphaFilter, Container, Graphics } from 'pixi.js';
 import type { Stage } from './stage.ts';
+import { isTouchGhost } from './touchGhost.ts';
 
 /** Lichess colors: plain right drag, Shift/Ctrl, Alt, Shift+Alt. */
 export type Brush = 'green' | 'red' | 'blue' | 'yellow';
@@ -126,6 +127,9 @@ export class BoardShapes {
   }
 
   private down(e: MouseEvent): void {
+    // A long press on a touch screen can come back as a right click
+    // (WebKitGTK): it would drop the piece the press picked up.
+    if (isTouchGhost(e)) return;
     if (e.button === 0) {
       // A left click while the right button draws cancels the drawing (lichess).
       this.cancel();

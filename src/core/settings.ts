@@ -94,6 +94,8 @@ export interface Settings {
   lichessRated: boolean;
   lichessSeekTc: string;
   lichessSeekRated: boolean;
+  /** Lichess TV without any animation: the pieces just move, as on Lichess. */
+  lichessTvPlain: boolean;
 }
 
 export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxIntensity' | 'fxFrequency' | 'fx'>> = {
@@ -191,6 +193,7 @@ export function defaultSettings(): Settings {
     lichessRated: false,
     lichessSeekTc: '10+0',
     lichessSeekRated: false,
+    lichessTvPlain: false,
   };
 }
 

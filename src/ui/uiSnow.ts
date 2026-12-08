@@ -158,6 +158,8 @@ interface Clump {
   life: number;
   born: number;
   from: Cap | null;
+  /** The snow a drifting flake is falling toward: it goes when that snow goes out of sight. */
+  to?: Cap | null;
   /** A drifting flake (slow, swaying) rather than a thrown clump. */
   flake: boolean;
   ph: number;
@@ -320,7 +322,10 @@ export class UiSnow {
     this.ro?.unobserve(cap.el);
     this.releaseHost(cap.host);
     this.caps.delete(cap.el);
-    for (const c of this.clumps) if (c.from === cap) c.from = null;
+    for (const c of this.clumps) {
+      if (c.from === cap) c.from = null;
+      if (c.to === cap) c.life = 0;
+    }
   }
 
   /** The canvas is placed against its host: a static host becomes `position: relative`. */
@@ -647,7 +652,13 @@ export class UiSnow {
     this.last = now;
     if (now - this.shownAt > 200) {
       this.shownAt = now;
-      for (const cap of this.caps.values()) cap.shown = this.isShown(cap.el);
+      for (const cap of this.caps.values()) {
+        // Out of sight also when a panel or a drawer lies over it: its canvas can sit
+        // above a panel that hides the element's own text (a full-screen sheet on phones).
+        const shown = this.isShown(cap.el) && !this.covered(cap.el);
+        if (shown !== cap.shown) cap.canvas.style.visibility = shown ? '' : 'hidden';
+        cap.shown = shown;
+      }
     }
     const moving = this.movingElements();
     const vis = this.visible;
@@ -729,6 +740,17 @@ export class UiSnow {
       if (cs.opacity === '0' || cs.visibility === 'hidden') return false;
     }
     return true;
+  }
+
+  /** Something else is drawn over the element where its snow lies (a panel, a drawer, a dialog). */
+  private covered(el: HTMLElement): boolean {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const x = r.left + r.width / 2;
+    const y = r.top + Math.min(r.height / 2, 10);
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && !el.contains(hit) && !hit.contains(el);
   }
 
   /** Elements moved by a running animation or transition (their snow rides along, it does not fly off). */
@@ -830,7 +852,7 @@ export class UiSnow {
     const x = cap.sx + Math.random() * cap.sw;
     const y = cap.sy - 20 - Math.random() * 120;
     if (y < -10) return;
-    this.spawn({ x, y, vx: (Math.random() - 0.5) * 20, vy: 40 + Math.random() * 35, r: 1 + Math.random() * 0.9, life: 8, born: now, from: null, flake: true, ph: Math.random() * 6.28 });
+    this.spawn({ x, y, vx: (Math.random() - 0.5) * 20, vy: 40 + Math.random() * 35, r: 1 + Math.random() * 0.9, life: 8, born: now, from: null, to: cap, flake: true, ph: Math.random() * 6.28 });
   }
 
   // ------------------------------------------------------------------
@@ -1055,7 +1077,7 @@ export class UiSnow {
         c.y += c.vy * dt;
       }
       c.life -= dt;
-      let gone = c.life <= 0 || c.y > vh + 30 || c.x < -60 || c.x > vw + 60;
+      let gone = c.life <= 0 || c.y > vh + 30 || c.x < -60 || c.x > vw + 60 || (!!c.to && !c.to.shown);
       if (!gone && c.vy > 0) gone = this.land(c, py, now);
       if (!gone) list[w++] = c;
     }

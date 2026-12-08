@@ -1319,6 +1319,19 @@ span.lx-game-board {
   color: var(--bone-2);
 }
 
+/* TV: cinematic or plain view (remembered; also switched on the TV strip while watching). */
+.lx-tv-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 14px;
+}
+
+.lx-tv-view .lx-sub {
+  margin: 0;
+}
+
 .lx-tv {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1644,6 +1657,45 @@ span.lx-game-board {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--bone-2);
+}
+
+/* The view switch inside the TV strip. */
+.lx-view {
+  display: inline-flex;
+  margin-left: 2px;
+  border: 1px solid var(--line-2);
+}
+
+.lx-view-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lx-view-btn + .lx-view-btn {
+  border-left: 1px solid var(--line-2);
+}
+
+.lx-view-btn:hover {
+  color: var(--bone);
+}
+
+.lx-view-btn.on {
+  background: var(--bone);
+  color: var(--ink);
+  cursor: default;
+}
+
+.lx-view-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
 }
 
 .lx-bar-tv.lost {

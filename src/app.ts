@@ -8,7 +8,7 @@ import { winPercent } from './analysis/score.ts';
 import { Game, START_FEN, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
 import { settings, type Settings } from './core/settings.ts';
 import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
-import { t, colorName } from './core/i18n.ts';
+import { t, colorName, type TKey } from './core/i18n.ts';
 import { audio } from './audio/audio.ts';
 import { Stage, type QualityLevel } from './render/stage.ts';
 import { BoardView, registerPieceFormats } from './render/board.ts';
@@ -1289,7 +1289,7 @@ export class App {
         const lowLine = Math.min(30_000, Math.max(10_000, g.tc.initialMs * 0.1));
         if (ms < lowLine) {
           const sec = Math.floor(ms / 1000);
-          if (sec !== this.lastPulse && !this.director.busy) {
+          if (sec !== this.lastPulse && !this.director.busy && !this.tvPlain(g)) {
             this.lastPulse = sec;
             this.director.lowTimePulse(g.turn, ms);
           }
@@ -1706,7 +1706,9 @@ export class App {
       if (this.game !== g) return;
       // Decided when the move's turn comes: by then more moves may be waiting behind it (TV).
       const quick = typeof opts.quick === 'function' ? opts.quick() : opts.quick;
-      await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined });
+      // Lichess TV in the plain view: the piece just moves, as on Lichess.
+      if (this.tvPlain(g)) await this.animatePly(applied.ply, true);
+      else await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
       this.shownPly = this.settledPly = plyIndex + 1;
@@ -1750,7 +1752,7 @@ export class App {
           this.refreshHud();
           this.persist();
           const latest = () => this.game === g && g.plies.length - 1 === plyIndex && !g.isOver && this.viewPly === null;
-          if (settings.get().verdicts === 'live' && settings.get().showEvalBar && latest()) {
+          if (settings.get().verdicts === 'live' && settings.get().showEvalBar && latest() && !this.tvPlain(g)) {
             const cls = v.classification;
             const swing = Math.abs(v.winAfter - v.winBefore) >= 30;
             if (cls === 'blunder' || cls === 'brilliant' || swing) {
@@ -1759,7 +1761,7 @@ export class App {
             }
           }
           void this.enqueue(async () => {
-            if (this.game !== g) return;
+            if (this.game !== g || this.tvPlain(g)) return;
             await this.director.playVerdict(v, facts, latest() && this.mode === 'game', settings.get().verdicts);
           });
         })
@@ -1926,7 +1928,7 @@ export class App {
         // The final position is where the end scene plays.
         this.leaveHistory();
         await this.queue;
-        if (this.game === g) await this.director.playEnd(g.result, (c) => g.kingSquare(c));
+        if (this.game === g && !this.tvPlain(g)) await this.director.playEnd(g.result, (c) => g.kingSquare(c));
       } finally {
         this.endScene = false;
       }
@@ -1935,7 +1937,10 @@ export class App {
     this.refreshHud();
     // Lichess TV goes on with the next game by itself.
     if (g.isSpectating) {
-      toast(lt('tvGameOver'), 3500);
+      const r = g.result;
+      const who = r.winner === 'w' ? t('whiteWins') : r.winner === 'b' ? t('blackWins') : t('drawResult');
+      // Without the end scene, the result is said here.
+      toast(this.tvPlain(g) ? `${who} · ${t(`reason_${r.reason}` as TKey)}. ${lt('tvGameOver')}` : lt('tvGameOver'), 4200);
       return;
     }
     // A championship position won against the computer counts as solved at that level.
@@ -2857,12 +2862,34 @@ export class App {
     if (tc && secs !== undefined) g.setServerClocks(secs * 1000, secs * 1000, g.plies.length >= 2);
     this.bar.reset();
     this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
+    this.paintTvView();
     if (st.self) toast(lt('tvYouPlay'), 3200);
     else this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
     void this.enqueue(async () => {
-      if (this.game !== g) return;
+      if (this.game !== g || this.tvPlain(g)) return;
       await this.director.playIntro({ w: names.w.toUpperCase(), b: names.b.toUpperCase() }, `LICHESS TV · ${this.channelName(st.channel)}`.toUpperCase());
     });
+  }
+
+  /** Lichess TV in the plain view: no animation at all, the pieces just move. */
+  private tvPlain(g: Game | null = this.game): boolean {
+    return !!g && g.isSpectating && settings.get().lichessTvPlain;
+  }
+
+  /** The cinematic / plain switch on the TV strip. */
+  private paintTvView(): void {
+    this.bar.setTvView({ plain: settings.get().lichessTvPlain, set: (plain) => this.setTvPlain(plain) });
+  }
+
+  private setTvPlain(plain: boolean): void {
+    settings.update({ lichessTvPlain: plain });
+    if (plain) {
+      // What is playing stops here; the board shows the position as it is.
+      this.director.skip();
+      this.director.clearBadge();
+    }
+    this.paintTvView();
+    toast(plain ? lt('tvViewPlainOn') : lt('tvViewCinematicOn'), 2200);
   }
 
   /** The game from its export when that reaches the live position, otherwise from the live position alone. */

@@ -757,8 +757,26 @@ export class LichessLobby {
   private async renderTv(): Promise<void> {
     const p = this.panel;
     const head = h('header', { class: 'lx-tv-head' }, h('h3', {}, lt('tvTitle')), h('p', {}, lt('tvDesc')));
+    const viewBtns = ([false, true] as const).map((plain) =>
+      h(
+        'button',
+        {
+          class: 'seg-btn',
+          'data-view': plain ? 'plain' : 'cinematic',
+          onclick: () => {
+            audio.ui('ui-click');
+            settings.update({ lichessTvPlain: plain });
+            paintView();
+          },
+        },
+        plain ? lt('tvViewPlain') : lt('tvViewCinematic'),
+      ),
+    );
+    const paintView = () => viewBtns.forEach((b) => b.classList.toggle('on', (b.dataset.view === 'plain') === settings.get().lichessTvPlain));
+    paintView();
+    const view = h('div', { class: 'lx-tv-view' }, h('div', { class: 'lx-sub' }, lt('tvView')), h('div', { class: 'seg' }, viewBtns));
     const grid = h('div', { class: 'lx-tv' });
-    p.replaceChildren(head, grid);
+    p.replaceChildren(head, view, grid);
     const paint = (data: Record<string, TvChannelJson> | null) => {
       if (!data) {
         grid.replaceChildren(h('p', { class: 'lx-empty' }, lt('tvFailed')));

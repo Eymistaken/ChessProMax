@@ -19,11 +19,13 @@ interface BarState {
   gone: { claimAt: number | null; claim: () => void } | null;
   /** Threefold repetition or fifty moves on the board: the draw can be claimed. */
   claimDraw: (() => void) | null;
+  /** TV: cinematic or plain view, and the switch between them. */
+  tvView: { plain: boolean; set: (plain: boolean) => void } | null;
 }
 
 export class OnlineBar {
   readonly el: HTMLElement = h('div', { class: 'lx-bar', role: 'status', 'aria-live': 'polite' });
-  private s: BarState = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null };
+  private s: BarState = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null };
   private timer = 0;
 
   constructor(parent: HTMLElement = document.body) {
@@ -32,7 +34,7 @@ export class OnlineBar {
 
   /** Clears everything (a new game, or back to the menu). */
   reset(): void {
-    this.s = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null };
+    this.s = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null };
     this.render();
   }
 
@@ -44,6 +46,12 @@ export class OnlineBar {
 
   setTv(tv: BarState['tv']): void {
     this.s.tv = tv;
+    this.render();
+  }
+
+  /** TV: shows which view is on (cinematic or plain) with a switch to the other. */
+  setTvView(view: BarState['tvView']): void {
+    this.s.tvView = view;
     this.render();
   }
 
@@ -78,6 +86,25 @@ export class OnlineBar {
     this.render();
   }
 
+  private viewSwitch(v: NonNullable<BarState['tvView']>): HTMLElement {
+    const opt = (plain: boolean, label: string) =>
+      h(
+        'button',
+        {
+          class: 'lx-view-btn' + (v.plain === plain ? ' on' : ''),
+          'data-view': plain ? 'plain' : 'cinematic',
+          'aria-pressed': v.plain === plain ? 'true' : 'false',
+          onclick: () => {
+            if (v.plain === plain) return;
+            audio.ui('ui-toggle');
+            v.set(plain);
+          },
+        },
+        label,
+      );
+    return h('span', { class: 'lx-view', role: 'group', 'aria-label': lt('tvView') }, opt(false, lt('tvViewCinematic')), opt(true, lt('tvViewPlain')));
+  }
+
   private render(): void {
     window.clearTimeout(this.timer);
     const s = this.s;
@@ -89,6 +116,7 @@ export class OnlineBar {
           { class: 'lx-bar-row lx-bar-tv' + (s.tv.lost ? ' lost' : '') },
           h('span', { class: 'lx-live' }, h('i'), lt('tvLive')),
           h('span', {}, s.tv.lost ? lt('tvLost') : lt('tvWatching', { channel: s.tv.channel })),
+          s.tvView ? this.viewSwitch(s.tvView) : null,
         ),
       );
     }

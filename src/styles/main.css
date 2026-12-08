@@ -2870,6 +2870,9 @@ html[data-platform='web'] [data-action='quit'] {
   .composer {
     position: fixed;
     inset: 0;
+    /* Full screen: above the title screen's decorations (the snow on the title and the
+       menu, the garland, the hat), which would otherwise show through it. */
+    z-index: 4;
     padding: 0;
     background: var(--ink);
     transform: translateY(28px);

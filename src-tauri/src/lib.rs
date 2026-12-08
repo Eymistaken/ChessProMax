@@ -246,6 +246,9 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(update::plugin());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // Lichess sign-in coming back into the game's web view.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(links::sign_in_return());
 
     builder
         .invoke_handler(tauri::generate_handler![

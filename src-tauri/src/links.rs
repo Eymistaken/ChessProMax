@@ -12,6 +12,15 @@
 //! answers the browser's return with a short "you can go back to the game"
 //! page and keeps the query (code and state) for `oauth_poll`. The page
 //! checks the state and trades the code for a token itself.
+//!
+//! Sign-in on Android happens in the game's own web view, which lives at
+//! http://tauri.localhost: an address the web view serves from the app's
+//! files, not a real server. When Lichess redirects back to it, Android's
+//! web view does not serve the redirect from the app's files: it sends it to
+//! the network, where plain http is refused (ERR_CLEARTEXT_NOT_PERMITTED).
+//! `sign_in_return` stops that redirect before it leaves and loads the same
+//! address the way the game itself is loaded, so the page starts with
+//! Lichess's answer in its address and finishes the sign-in.
 
 use tauri::AppHandle;
 
@@ -60,6 +69,48 @@ pub fn oauth_poll() -> Option<String> {
     return oauth::poll();
     #[cfg(mobile)]
     None
+}
+
+/// Android: catches Lichess's redirect back to the game (see the top of this file).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn sign_in_return<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("sign-in-return")
+        .on_navigation(|webview, url| {
+            if !is_sign_in_return(url) || !first_time(url.as_str()) {
+                return true;
+            }
+            let webview = webview.clone();
+            let url = url.clone();
+            // Not from inside the web view's own navigation callback.
+            std::thread::spawn(move || {
+                let _ = webview.navigate(url);
+            });
+            false
+        })
+        .build()
+}
+
+/// Lichess sending the browser back to the game's own address with its answer.
+fn is_sign_in_return(url: &tauri::Url) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some("tauri.localhost")
+        && url.query_pairs().any(|(k, _)| k == "code" || k == "error")
+}
+
+/// The same return is only redirected once: should loading it come back
+/// through here, it goes on as it is rather than round and round.
+fn first_time(url: &str) -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((u, at)) = last.as_ref() {
+        if u == url && at.elapsed() < Duration::from_secs(10) {
+            return false;
+        }
+    }
+    *last = Some((url.to_string(), Instant::now()));
+    true
 }
 
 #[tauri::command]
@@ -277,5 +328,29 @@ main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;li
     pub fn cancel() {
         GENERATION.fetch_add(1, Ordering::SeqCst);
         *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_return_only_matches_lichess_answers() {
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        assert!(is_sign_in_return(&u("http://tauri.localhost/?code=liu_abc&state=xyz")));
+        assert!(is_sign_in_return(&u("http://tauri.localhost/?error=access_denied&state=xyz")));
+        assert!(!is_sign_in_return(&u("http://tauri.localhost/")));
+        assert!(!is_sign_in_return(&u("http://tauri.localhost/?state=xyz")));
+        assert!(!is_sign_in_return(&u("https://lichess.org/oauth?code=1")));
+        assert!(!is_sign_in_return(&u("https://tauri.localhost/?code=1")));
+        assert!(!is_sign_in_return(&u("http://127.0.0.1:4000/?code=1")));
+    }
+
+    #[test]
+    fn a_return_is_redirected_once() {
+        assert!(first_time("http://tauri.localhost/?code=a"));
+        assert!(!first_time("http://tauri.localhost/?code=a"));
+        assert!(first_time("http://tauri.localhost/?code=b"));
     }
 }

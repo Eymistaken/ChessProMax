@@ -99,6 +99,8 @@ interface TvState {
   self: boolean;
   /** Moves applied whose animations have not finished. */
   behind: number;
+  /** Moves queued whose animations have not started yet. */
+  waiting: number;
   token: number;
 }
 
@@ -1350,15 +1352,25 @@ export class App {
 
   /** Board work queued or running (move animations, verdicts, history renders). */
   private queueDepth = 0;
+  /** Bumped when the board changes hands (Lichess game, TV, menu): queued work of the game before is dropped. */
+  private queueGen = 0;
 
   private enqueue(fn: () => Promise<void>): Promise<void> {
     this.queueDepth++;
+    const gen = this.queueGen;
     const p = this.queue
-      .then(fn)
+      // Work queued for a game the board has since left is dropped.
+      .then(() => (gen === this.queueGen ? fn() : undefined))
       .catch((err) => console.error('[queue]', err))
       .finally(() => this.queueDepth--);
     this.queue = p;
     return p;
+  }
+
+  /** The board goes to another game: what was queued for the one before never plays, and what is playing is cut short. */
+  private dropQueued(): void {
+    this.queueGen++;
+    this.director.skip();
   }
 
   // ------------------------------------------------------------------
@@ -1633,7 +1645,7 @@ export class App {
    * move, or a TV move); `quick`: no cinematic (catching up); `onSettled`:
    * called once its animations are over.
    */
-  private async applyMove(input: MoveInput, opts: { remote?: boolean; quick?: boolean; onSettled?: () => void } = {}): Promise<void> {
+  private async applyMove(input: MoveInput, opts: { remote?: boolean; quick?: boolean | (() => boolean); onSettled?: () => void } = {}): Promise<void> {
     const g = this.game!;
     // Every move plays on the live board: browsing ends here (queued before the move's animation).
     this.leaveHistory();
@@ -1690,7 +1702,11 @@ export class App {
     const faceToFace = this.faceToFace(g);
 
     const seq = this.enqueue(async () => {
-      await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: opts.quick ? 0 : undefined });
+      // The board moved on to another game (or a rebuilt one) while this move waited.
+      if (this.game !== g) return;
+      // Decided when the move's turn comes: by then more moves may be waiting behind it (TV).
+      const quick = typeof opts.quick === 'function' ? opts.quick() : opts.quick;
+      await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
       this.shownPly = this.settledPly = plyIndex + 1;
@@ -1717,7 +1733,7 @@ export class App {
       opts.onSettled?.();
       this.input.refresh();
       if (holdClock) g.releaseClock();
-      if (applied.result) void this.onGameEnd();
+      if (applied.result && this.game === g) void this.onGameEnd();
       else if (botNext && this.game === g) void this.playBot(g);
     });
 
@@ -1743,6 +1759,7 @@ export class App {
             }
           }
           void this.enqueue(async () => {
+            if (this.game !== g) return;
             await this.director.playVerdict(v, facts, latest() && this.mode === 'game', settings.get().verdicts);
           });
         })
@@ -2322,11 +2339,14 @@ export class App {
 
   /** Leaves the Lichess game or TV on the board (the game itself goes on on Lichess). */
   private leaveLichess(): void {
+    const had = !!this.online || !!this.tv;
     if (this.online) {
       this.online.link.close();
       this.online = null;
     }
     this.stopTv();
+    // Moves of the game or the TV channel still waiting to play must not play on the next board.
+    if (had) this.dropQueued();
     this.bar?.reset();
     this.chat?.close();
     this.hud?.setMode('local');
@@ -2436,6 +2456,10 @@ export class App {
     this.fx.reset();
     this.bot.cancel();
     this.botThink = null;
+    // Nothing from the board's previous game (TV, another game) plays on this one, and no engine runs.
+    this.dropQueued();
+    this.analyzer.stop();
+    this.cancelPremove();
     st.game = g;
     this.game = g;
     this.mode = 'game';
@@ -2691,7 +2715,7 @@ export class App {
     this.banner.clear();
     if (this.mode === 'replay') this.stopHighlights();
     this.leaveLichess();
-    const st: TvState = { channel, stream: null, retry: 0, gameId: null, chain: Promise.resolve(), self: false, behind: 0, token: ++this.tvToken };
+    const st: TvState = { channel, stream: null, retry: 0, gameId: null, chain: Promise.resolve(), self: false, behind: 0, waiting: 0, token: ++this.tvToken };
     this.tv = st;
     toast(lt('connecting'), 1800);
     this.tvConnect(st);
@@ -2781,6 +2805,7 @@ export class App {
   private async tvSetup(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d'], fen: string): Promise<void> {
     st.gameId = d.id;
     st.behind = 0;
+    st.waiting = 0;
     const ex = await api.exportGame(d.id).catch(() => null);
     if (this.tv !== st || st.gameId !== d.id) return;
     const white = d.players.find((p) => p.color === 'white');
@@ -2804,6 +2829,8 @@ export class App {
       this.bot.cancel();
       this.botThink = null;
     }
+    this.dropQueued();
+    this.cancelPremove();
     this.fx.reset();
     this.game = g;
     this.mode = 'game';
@@ -2884,6 +2911,8 @@ export class App {
     if (!path) {
       const ng = new Game({ tc: g.tc, names: g.names, startFen: fen, opponent: g.opponent });
       ng.setPaused(false);
+      // The moves still queued belong to the game replaced here: they never play.
+      st.waiting = 0;
       this.game = ng;
       this.director.skip();
       this.resetStory(ng);
@@ -2891,13 +2920,19 @@ export class App {
       this.queueBoardReset(ng);
       return;
     }
-    // Live, not behind: once two moves wait, the running cinematic is cut short.
+    // Live, not behind: a new move cuts the running cinematic short, and a move
+    // that still has others waiting behind it when its turn comes plays without one.
     if (st.behind >= 1 || path.length > 1) this.director.skip();
-    path.forEach((u, i) => {
+    path.forEach((u) => {
       st.behind++;
+      st.waiting++;
+      const quick = () => {
+        st.waiting = Math.max(0, st.waiting - 1);
+        return st.waiting > 0;
+      };
       void this.applyMove(
         { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined },
-        { remote: true, quick: i < path.length - 1, onSettled: () => (st.behind = Math.max(0, st.behind - 1)) },
+        { remote: true, quick, onSettled: () => (st.behind = Math.max(0, st.behind - 1)) },
       );
     });
   }

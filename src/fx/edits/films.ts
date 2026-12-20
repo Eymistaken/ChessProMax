@@ -51,15 +51,14 @@ function burst(c: EditCtx, x: number, y: number, color: number) {
     size: [0.45, 1], endSize: 0.1, colors: [0xffffff, color], drag: 2, gravity: u * 0.3, align: true, stretch: 2 });
 }
 
-/** Wind-up, a single diagonal pass, then the delayed separation of the king.
- * The crossing gets its own keyframe so it survives a dropped frame. */
+/** A blink past the king, a lingering cut, then a slow-motion split. */
 export async function silhouetteDuel(c: EditCtx): Promise<void> {
   const { fx } = c;
   const { W, H } = fx;
   const u = heroUnit(fx);
   const { root, done } = cutRoot(fx);
   const drift = sky(c, root, 0xc51032);
-  const x = W * 0.56, y = H * 0.5;
+  const x = W * 0.48, y = H * 0.5;
   const angle = -Math.atan(0.33 * u / W);
   const lineY = (px: number) => y + (px - x) * Math.tan(angle);
   const disk = root.addChild(heroSprite(moonTexture(), u * 0.63));
@@ -74,7 +73,7 @@ export async function silhouetteDuel(c: EditCtx): Promise<void> {
   }
   root.addChild(king.root);
   const start = W * 0.21;
-  const end = W * 0.82;
+  const end = Math.min(W * 0.79, W * 0.91 - h * 0.48);
   const speed = root.addChild(new Graphics());
   speed.rotation = angle;
   speed.position.set(x, y);
@@ -95,7 +94,7 @@ export async function silhouetteDuel(c: EditCtx): Promise<void> {
   const hero = root.addChild(heroSprite(c.heroTex, h * 0.88));
   hero.position.set(start, lineY(start));
   const eyes = new EyeRig(root, hero, pieceSetOf(fx), c.heroType, 0xff3939, h * 0.045);
-  const seam = root.addChild(new Container());
+  const seam = root.addChildAt(new Container(), root.getChildIndex(aura));
   seam.position.set(x, y);
   seam.rotation = angle;
   light(seam, 0, 0, W * 2, 0xff2c22, 1).height = u * 0.17;
@@ -109,59 +108,90 @@ export async function silhouetteDuel(c: EditCtx): Promise<void> {
     eyes.update(unit(time * 2.2), time);
     drift(time * 0.5);
   };
-  const fly = (px: number) => {
-    pose(px, 0.48, 0.65 + px / W);
-    ghosts.forEach((g, i) => {
-      g.x = px - (i + 1) * W * 0.052;
-      g.y = lineY(g.x);
-      g.rotation = hero.rotation;
-      g.alpha = (0.55 - i * 0.08) * unit((g.x - start) / (W * 0.08));
-    });
-  };
+  // Leave the attacker's silhouette at the launch point. The remaining echoes
+  // are exposure streaks along the cut, never intermediate poses of the hero.
+  const launch = start - W * 0.04;
+  ghosts.forEach((g, i) => {
+    const t = i / ghosts.length;
+    g.x = lerp(launch, end, t);
+    g.y = lineY(g.x);
+    g.rotation = i === 0 ? -0.2 : 0.58;
+    g.scale.x *= i === 0 ? 1 : 1.45;
+    g.tint = i === 0 ? 0xffb78a : 0xff384c;
+  });
+  const sparks = Array.from({ length: fx.on.particles ? 18 + fx.quality * 10 : 0 }, (_, i) => {
+    const s = root.addChild(new Graphics());
+    const size = rand(0.004, 0.018) * u;
+    s.poly([0, -size, size * 0.42, size * 0.7, -size * 0.33, size]).fill(i % 3 ? 0xffc180 : 0xff492b);
+    s.alpha = 0;
+    return { s, dx: rand(-0.46, 0.46), dy: rand(-0.39, 0.12), spin: rand(-6, 6) };
+  });
+  const glint = light(seam, 0, 0, h * 0.45, 0xfff1ce, 0);
+  // A pressure wave trails the landing, perpendicular to the cut.
+  const wake = root.addChildAt(new Graphics(), root.getChildIndex(aura));
+  wake.position.set(end - h * 0.28, lineY(end - h * 0.28));
+  wake.rotation = angle;
+  wake.ellipse(0, 0, h * 0.16, h * 0.71).stroke({ width: u * 0.005, color: 0xffecd1 });
+  wake.ellipse(0, 0, h * 0.19, h * 0.82).stroke({ width: u * 0.002, color: 0xff8962 });
+  wake.alpha = 0;
   try {
     await cut(fx, root, async () => {
-      fx.sfx('charge', { gain: 0.62 });
-      await clock.anim(610, k => {
-        pose(start - k * W * 0.04, -0.28 * k, k * 0.61);
-        disk.scale.set((u / disk.texture.height) * (0.55 + k * 0.14));
-        aura.alpha = 0.32 + k * 0.65;
-      }, E.inOutSine);
-      fx.sfx('whip', { gain: 0.85 });
-      await clock.anim(175, k => {
-        speed.alpha = k;
-        speed.x = x - W * k * 0.26;
-        fly(lerp(start - W * 0.04, x, k));
+      fx.sfx('whip', { gain: 0.74, rate: 1.25, delay: 135 });
+      await clock.anim(280, k => {
+        pose(lerp(start, launch, k), -0.2 * k, k * 0.42);
+        disk.scale.set((u / disk.texture.height) * (0.63 + k * 0.04));
+        aura.alpha = 0.32 + k * 0.5;
+        speed.alpha = 0.32 * k ** 4;
       }, E.inQuad);
-      seam.alpha = 1;
-      fx.hitStop(86);
-      fx.sfx('slash', { gain: 1 });
-      void fx.flash(0xffecd1, 0.48, 85);
-      burst(c, x, y, 0xff4a27);
-      await clock.anim(145, k => {
-        fly(lerp(x, end, k));
-        speed.alpha = 1 - k;
-        speed.x = x - W * (0.26 + 0.18 * k);
-      }, E.outQuad);
-      await clock.anim(225, k => {
-        pose(end - k * W * 0.045, 0.48 - k * 0.65, 1.3 + k * 0.22);
-        ghosts.forEach((g, i) => { g.alpha = (0.55 - i * 0.08) * (1 - k); });
-        seam.scale.y = 1 - 0.85 * k;
-      }, E.outCubic);
-      fx.sfx('sub-drop', { gain: 0.9 });
-      fx.sfx('glass', { gain: 0.48 });
-      fx.shake(0.52);
-      burst(c, x, y, 0xffac55);
-      await clock.anim(880, (k, t) => {
-        king.a.position.set(-h * 0.2 * k, h * (0.12 * k + t * t * 0.63));
-        king.b.position.set(h * 0.18 * k, -h * 0.32 * k + h * t * t * 0.42);
-        king.a.rotation = -0.46 * k;
-        king.b.rotation = 0.38 * k;
-        king.root.alpha = 1 - t * t;
-        seam.alpha = 1 - k;
-        seam.scale.y = 0.15 + k * 2;
-        mist.alpha = 1 - 0.8 * k;
-        pose(end - W * 0.045 + W * 0.7 * t ** 4, -0.17 + t * 0.85, 1.52 + t);
-      }, E.outCubic);
+
+      // One hard cut, including at low frame rates. The king stays whole for
+      // a beat after the attacker has already landed on the opposite side.
+      pose(end, 0.42, 0.46);
+      speed.alpha = seam.alpha = 1;
+      seam.scale.y = 1.45;
+      ghosts.forEach((g, i) => { g.alpha = i === 0 ? 0.78 : 0.36; });
+      fx.sfx('slash', { gain: 1, rate: 1.15 });
+      void fx.flash(0xffecd1, 0.28, 55);
+      await clock.anim(310, t => {
+        const brake = E.outQuart(t);
+        wake.alpha = 0.86 * (1 - t) ** 3;
+        wake.scale.set(0.26 + brake * 1.36);
+        speed.alpha = 1 - unit(t * 2.6);
+        speed.x = x + W * 0.24 * brake;
+        pose(end + W * 0.025 * brake, 0.42 - 0.52 * brake, 0.46 + 0.22 * brake);
+        ghosts.forEach((g, i) => {
+          const fade = unit(t * 1.6 - i * 0.1);
+          g.alpha = (i === 0 ? 0.78 : 0.36) * (1 - fade) ** 2;
+        });
+        seam.scale.y = 1.45 - 1.33 * brake;
+        glint.x = h * (t - 0.5);
+        glint.alpha = Math.sin(Math.PI * t);
+        aura.alpha = 0.82 - brake * 0.37;
+      }, E.linear);
+
+      fx.sfx('sub-drop', { gain: 0.85 });
+      fx.sfx('glass', { gain: 0.42, rate: 0.74 });
+      // Decelerate the halves, embers and attacker together. Keep the camera
+      // pushing in through the final hold without slowing the game clock.
+      root.pivot.set(x, y);
+      root.position.set(x, y);
+      await clock.anim(1080, t => {
+        const k = 0.72 * E.outCubic(t) + 0.28 * t;
+        root.scale.set(1 + 0.072 * E.outSine(t));
+        king.a.position.set(-h * 0.21 * k, h * (0.07 * k + 0.38 * k * k));
+        king.b.position.set(h * 0.11 * k, h * (-0.46 * k + 0.26 * k * k));
+        king.a.rotation = -0.49 * k;
+        king.b.rotation = 0.31 * k;
+        seam.alpha = 1 - unit(t * 2.5);
+        seam.scale.y = 0.12 + 0.82 * k;
+        mist.alpha = 1 - 0.68 * k;
+        pose(end + W * (0.025 + 0.012 * k), -0.1 + 0.13 * k, 0.68 + 0.35 * k);
+        for (const { s, dx, dy, spin } of sparks) {
+          s.position.set(x + u * dx * k, y + u * (dy * k + 0.21 * k * k));
+          s.rotation = spin * k;
+          s.alpha = 1 - t ** 3;
+        }
+      }, E.linear);
     }, 'hard');
   } finally {
     eyes.destroy();

@@ -35,6 +35,8 @@ export interface MovePlay {
   applied: AppliedMove;
   replay?: boolean;
   forceLevel?: number;
+  /** This reply takes a rook offered on the previous ply. */
+  rookSacrifice?: boolean;
   /** Story card for this moment (chapter / title / line). */
   card?: CardText;
   /** First big moment of this piece: introduce it like a fighting-game character. */
@@ -230,19 +232,9 @@ export class Director {
     this.badgeInfo = b;
   }
 
-  /** A rook offered for less (an exchange sacrifice), judged by static exchange. */
-  static rookSac(f: MoveFacts): boolean {
-    const r = f.risk;
-    return f.piece === 'r' && !!r && r.threatAfter >= 5 && r.threatAfter - r.gained >= 2 && !f.isMate;
-  }
-
   computeLevel(d: DramaReport, facts: MoveFacts): number {
     if (facts.isMate) return 5;
-    if (Director.rookSac(facts)) return Math.max(3, this.baseLevel(d, facts));
-    return this.baseLevel(d, facts);
-  }
 
-  private baseLevel(d: DramaReport, facts: MoveFacts): number {
     if (this.fx.I < 0.04) return 0;
     const F = this.fx.F;
     const score = d.score + (F - 0.5) * 36;
@@ -298,25 +290,29 @@ export class Director {
       mover: facts.color,
       replay: !!p.replay,
     };
-    const blocking = level >= 2 || facts.isMate || !!facts.promotion;
-    if (blocking) this.setBusy(true, level >= 3 || facts.isMate);
+    const meme = p.rookSacrifice && captured?.type === 'r' && !this.preview && !facts.isMate &&
+      fx.on.captions && fx.I > 0.2 && (p.replay || this.maxLevel >= 3) && (p.forceLevel ?? 3) >= 3;
+    const blocking = meme || level >= 2 || facts.isMate || !!facts.promotion;
+    if (blocking) this.setBusy(true, !!meme || level >= 3 || facts.isMate);
     // The board selection belongs to the input layer: while the computer's move
     // plays, the player may already be picking a premove.
     try {
-      if (p.intro && level >= 3 && !p.replay && fx.I > 0.25 && !facts.isMate && chance(0.85)) {
+      if (meme) {
+        // The reply is committed. Keep the actual rook visible until the cut
+        // returns to its square, then land the capture without a second intro.
+        this.lastShotPly = facts.ply;
+        await sacrificeMeme(fx, 'r', scene.to, captured);
+      } else if (p.intro && level >= 3 && !p.replay && fx.I > 0.25 && !facts.isMate && chance(0.85)) {
         await introCard(fx, view, p.intro, SCHEMES[this.sides[facts.color]][0]);
         // The move follows the card at once (no second pre-roll).
         scene.introPlayed = true;
       }
-      await preRoll(scene);
-      await approach(scene, chooseApproach(scene));
+      if (!meme) await preRoll(scene);
+      await approach(scene, meme ? 'snap' : chooseApproach(scene));
       board.setLastMove([from, to]);
       await impact(scene);
       const motifs = facts.motifs.map((m) => m.type);
-      const rookSac = Director.rookSac(facts);
-      const sacrifice = (motifs.includes('sacrifice') || rookSac) && level >= 2;
-      // "THE ROOOOK!!!" belongs to the rook alone: no other piece gets the meme.
-      const meme = sacrifice && facts.piece === 'r' && !facts.promotion && !p.replay && chance(0.75) && fx.I > 0.2;
+      const sacrifice = motifs.includes('sacrifice') && level >= 2;
       const event = this.preview?.event ?? eventFor(facts);
       const forced = this.preview;
       this.preview = null;
@@ -325,7 +321,7 @@ export class Director {
       } else if (facts.isMate) {
         await this.mateFinale(p, scene);
       } else if (meme) {
-        await sacrificeMeme(fx, facts.piece as PieceType, scene.to);
+        if (facts.isCheck) await motifReveal(scene);
       } else if (level >= 3 && fx.I > 0.25 && facts.ply - this.lastShotPly >= 2 && chance(this.shotChance(level)) && this.trySignature(p, scene, event)) {
         this.lastShotPly = facts.ply;
         if (TACTICAL.has(event)) {

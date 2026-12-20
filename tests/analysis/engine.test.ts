@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 import { createAnalyzer, gameAccuracy, parseInfo, scoreToString, UciEngine } from '../../src/analysis/index.ts';
 import type { Analyzer, MoveFacts, MoveVerdict, PositionEval } from '../../src/analysis/types.ts';
+import { acceptedRookSacrifice } from '../../src/fx/rookSacrifice.ts';
 import { createDeadTransport, createNodeTransport } from './support/node-transport.ts';
 import { OPERA_GAME, sanToUciList } from './support/games.ts';
 
@@ -21,9 +22,23 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const latencies: number[] = [];
 let an: Analyzer;
 
-async function judge(fen: string, uci: string, thinkMs = 1200): Promise<{ f: MoveFacts; v: MoveVerdict; ms: number }> {
-  an.watch(fen);
-  await sleep(thinkMs);
+async function judge(fen: string, uci: string, thinkMs: number | 'full' = 1200): Promise<{ f: MoveFacts; v: MoveVerdict; ms: number }> {
+  if (thinkMs === 'full') {
+    // Tactical lines can change at depth 16. Wait for the completed search
+    // instead of assuming a particular CPU reaches it within 1.2 seconds.
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 6200);
+      an.watch(fen, ev => {
+        if (ev.final || ev.depth >= 18) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+  } else {
+    an.watch(fen);
+    await sleep(thinkMs);
+  }
   const f = an.facts(fen, uci);
   const t = Date.now();
   const v = await an.verdict(f);
@@ -82,7 +97,7 @@ test('a simple recapture is not brilliant', async () => {
 
 test("famous sacrifices: Reti-Tartakower 9.Qd8+!! and Legal's 5.Nxe5!", async () => {
   // Reti vs Tartakower, Vienna 1910: 9.Qd8+!! Kxd8 10.Bg5++ Kc7 11.Bd8#.
-  const reti = await judge('rnb1kb1r/pp3ppp/2p5/4q3/4n3/3Q4/PPPB1PPP/2KR1BNR w kq - 0 9', 'd3d8');
+  const reti = await judge('rnb1kb1r/pp3ppp/2p5/4q3/4n3/3Q4/PPPB1PPP/2KR1BNR w kq - 0 9', 'd3d8', 'full');
   assert.equal(reti.v.classification, 'brilliant');
   assert.equal(reti.v.mateFound, 3);
   // Legal's mate pattern after 4...g6?: 5.Nxe5! leaves the queen to Bxd1.
@@ -92,6 +107,18 @@ test("famous sacrifices: Reti-Tartakower 9.Qd8+!! and Legal's 5.Nxe5!", async ()
   assert.ok(legal.f.motifs.some((m) => m.type === 'sacrifice'));
   assert.ok(['brilliant', 'great', 'best'].includes(legal.v.classification), legal.v.classification);
   if (legal.v.classification !== 'brilliant') console.log(`  note: Nxe5 classified ${legal.v.classification}`);
+});
+
+test('the rook edit distinguishes a mating sacrifice from throwing away the rook', async () => {
+  for (const [fen, expected] of [
+    ['6k1/3p1pp1/8/6N1/8/3Q4/8/6KR w - - 0 1', true],
+    ['6k1/5pp1/8/6N1/8/3Q4/8/6KR w - - 0 1', false],
+    ['6k1/5pp1/8/8/8/8/8/6KR w - - 0 1', false],
+  ] as const) {
+    const { f, v } = await judge(fen, 'h1h8', 'full');
+    const reply = an.facts(f.fenAfter, 'g8h8');
+    assert.equal(acceptedRookSacrifice([{ ...f, verdict: v }, reply], 1, reply), expected);
+  }
 });
 
 test('mate in one found: best with mateFound = 1', async () => {

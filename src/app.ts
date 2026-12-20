@@ -17,6 +17,7 @@ import { BoardShapes } from './render/shapes.ts';
 import { premoveDests } from './core/premove.ts';
 import { Fx } from './fx/kit.ts';
 import { Director } from './fx/director.ts';
+import { acceptedRookSacrifice, cinematicFacts } from './fx/rookSacrifice.ts';
 import { verdictIsBig } from './fx/sequences.ts';
 import { clock } from './fx/tween.ts';
 import { C } from './fx/palette.ts';
@@ -794,7 +795,10 @@ export class App {
       const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: g.plies.slice(Math.max(0, i - 8), i).map((x) => x.drama ?? 0) });
       this.moveBusy++;
       try {
-        await this.director.playMove({ facts, drama, applied, replay: true, card: p.card });
+        await this.director.playMove({
+          facts: cinematicFacts(facts), drama, applied, replay: true, card: p.card,
+          rookSacrifice: acceptedRookSacrifice(g.plies, i, facts),
+        });
         if (p.verdict && settings.get().verdicts !== 'off' && this.game === g) await this.director.playVerdict(p.verdict, facts, true, 'live');
       } finally {
         this.moveBusy--;
@@ -1980,7 +1984,7 @@ export class App {
     // Fair play: in a live Lichess game the effects only show what the move did
     // (checks, captures…), never what the engine sees (forks, pins, verdicts).
     const fair = this.fairPlay(g);
-    const shown = fair ? fairFacts(facts) : facts;
+    const shown = fair ? fairFacts(facts) : cinematicFacts(facts);
     const drama = this.analyzer.drama(shown, null, this.dramaCtx(g, facts.color));
     applied.ply.drama = drama.score;
     applied.ply.primary = drama.primary;
@@ -2009,7 +2013,10 @@ export class App {
       const quick = typeof opts.quick === 'function' ? opts.quick() : opts.quick;
       // Lichess TV in the plain view: the piece just moves, as on Lichess.
       if (this.tvPlain(g)) await this.animatePly(applied.ply, true);
-      else await this.director.playMove({ facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined });
+      else await this.director.playMove({
+        facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined,
+        rookSacrifice: !fair && !quick && acceptedRookSacrifice(g.plies, plyIndex, facts),
+      });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
       this.shownPly = this.settledPly = plyIndex + 1;
@@ -2043,7 +2050,7 @@ export class App {
     if (verdictP) {
       verdictP
         .then((v) => {
-          if (this.game !== g || !g.plies[plyIndex]) return;
+          if (this.game !== g || g.plies[plyIndex] !== applied.ply) return;
           const ply = g.plies[plyIndex];
           if (v.basis === 'none') return;
           ply.verdict = v;
@@ -3384,7 +3391,10 @@ export class App {
         const facts = this.analyzer.facts(p.fenBefore, p.uci);
         const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: [] });
         const lv = Math.max(3, this.director.computeLevel(drama, facts));
-        await this.director.playMove({ facts, drama, applied, replay: true, forceLevel: lv, card: p.card });
+        await this.director.playMove({
+          facts: cinematicFacts(facts), drama, applied, replay: true, forceLevel: lv, card: p.card,
+          rookSacrifice: acceptedRookSacrifice(g.plies, pk.i, facts),
+        });
         if (p.verdict && verdictIsBig(p.verdict) && token === this.replayToken) await this.director.playVerdict(p.verdict, facts, true, 'live');
         await this.fx.settle(300);
         await clock.wait(500, false);
@@ -3446,7 +3456,7 @@ export class App {
           const facts = this.analyzer.facts(fenBefore, applied.ply.uci);
           const drama = this.analyzer.drama(facts, null, { recentScores: g.plies.slice(-9, -1).map((p) => p.drama ?? 0) });
           applied.ply.drama = drama.score;
-          await this.director.playMove({ facts, drama, applied, replay: true });
+          await this.director.playMove({ facts: cinematicFacts(facts), drama, applied, replay: true });
           if (token !== this.attractToken) break;
           this.board.sync(g.chess.board());
           this.board.setLastMove([applied.ply.from, applied.ply.to]);

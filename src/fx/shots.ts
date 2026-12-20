@@ -1032,7 +1032,7 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
   const anim = (ms: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear) => clock.anim(ms, fn, ease, { scaled: false });
   const anton = 'Anton, Impact, sans-serif';
   // Planned length, so the gray grade fades out exactly with the outro.
-  const OUTRO_AT = 3550;
+  const OUTRO_AT = 2070;
   fx.audio.duck(0.85, 200);
   try {
     // --- Layers (screen space, above the grade) ---
@@ -1067,7 +1067,6 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
     let punch = 1;
     let lift = 1;
     const LIFT = port ? 1.5 : 1.18;
-    let shakeAmp = 0;
     const off = fx.stage.onTick(() => {
       if (hero.destroyed) return;
       if (follow) {
@@ -1080,19 +1079,16 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
       }
       lamp.position.set(hero.x, hero.y);
       lamp.width = lamp.height = (hero.height || pose.h) * 3.2;
-      if (shakeAmp > 0) {
-        words.position.set((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp);
-      } else words.position.set(0, 0);
     });
     const untrackOff = fx.track(off);
 
     // --- Beat 0: freeze frame. The board goes gray, the rook stays lit. ---
-    fx.sfx('record-scratch', { gain: 0.8 });
+    fx.sfx('heartbeat', { gain: 0.52 });
     void fx.flash(0xffffff, 0.3, 140);
     void fx.letterbox(true, 240);
     void fx.grade('duoNoir', OUTRO_AT + 450, 1, 140, 420);
     void fx.vignetteTo(0.8, 260);
-    void fx.focus(at, 1.3, 380, E.outExpo, { rot: rand(-0.04, 0.04) });
+    void fx.focus(at, 1.3, 320, E.outExpo);
     // The gray board also sinks into shadow, so the lit rook and the words carry the frame.
     const DIM = 0.4;
     void anim(260, (k) => {
@@ -1102,7 +1098,7 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
       dark.alpha = DIM * k;
       glow.outerStrength = 2.2 * k;
     }, E.outCubic);
-    await wait(260);
+    await wait(160);
 
     // --- Beat 1: "he.." whispered, the dots typed one by one, on the far side of the rook. ---
     const textY = (rookY: number) => (rookY > H * 0.56 ? H * (port ? 0.2 : 0.24) : H * (port ? 0.81 : 0.78));
@@ -1124,18 +1120,17 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
     he.alpha = 0;
     words.addChild(he);
     fx.sfx('reverse', { gain: 0.45 });
-    await anim(180, (k) => {
+    await anim(125, (k) => {
       if (he.destroyed) return;
       he.alpha = k;
       he.y = y1 + (1 - k) * heSize * 0.25;
     }, E.outCubic);
     for (const dots of ['he.', 'he..']) {
-      await wait(230);
+      await wait(105);
       if (!he.destroyed) he.text = dots;
-      fx.sfx('tick', { gain: 0.3, rate: 0.7 });
     }
-    await wait(330);
-    await anim(110, (k) => !he.destroyed && (he.alpha = 1 - k), E.inQuad);
+    await wait(110);
+    await anim(65, (k) => !he.destroyed && (he.alpha = 1 - k), E.inQuad);
     he.destroy();
 
     // --- Beat 2: "SACRIFICED." stamped; the rook takes the hit. ---
@@ -1162,7 +1157,6 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
       sac.alpha = k;
     }, E.inQuad);
     fx.sfx('slam', { gain: 0.9 });
-    fx.sfx('impact', { gain: 0.6 });
     fx.shake(0.45);
     fx.hitStop(70);
     void fx.flash(0xffffff, 0.25, 120);
@@ -1170,8 +1164,8 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
     void anim(220, (k) => {
       punch = 1 + 0.16 * (1 - k);
     }, E.outCubic);
-    await anim(560, (k) => !sac.destroyed && sac.scale.set(1 + 0.03 * k), E.linear);
-    await anim(90, (k) => {
+    await anim(330, (k) => !sac.destroyed && sac.scale.set(1 + 0.03 * k), E.linear);
+    await anim(70, (k) => {
       if (sac.destroyed) return;
       sac.alpha = 1 - k;
       sac.scale.set(1.03 + 0.12 * k);
@@ -1181,13 +1175,11 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
     // --- Beat 3: the scream. Hero shot of the rook over red rays; the name grows. ---
     fx.audio.unduck(120);
     fx.sfx('bass-drop', { gain: 1 });
-    fx.sfx('boom', { gain: 0.9 });
-    fx.sfx('crowd', { gain: 0.45, delay: 150 });
     void fx.flash(0xffffff, 0.55, 160);
     void fx.impactFrames(2);
     const heroH = port ? Math.min(W * 0.56, H * 0.3) : Math.min(H * 0.44, W * 0.3);
     const heroPose: Pose = { x: W / 2, y: port ? H * 0.34 : H * 0.38, h: heroH, rot: 0 };
-    void fx.speedLines(fx.stage.screenToWorld(heroPose.x, heroPose.y), 1500, 0xffffff, 0.7);
+    void fx.speedLines(fx.stage.screenToWorld(heroPose.x, heroPose.y), 720, 0xffffff, 0.48);
     follow = false;
     const fromPose = { ...pose };
     burst.position.set(heroPose.x, heroPose.y);
@@ -1205,12 +1197,11 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
       rays.alpha = 0.32 * k;
       burst.alpha = 0.9 * k;
     }, E.outCubic);
-    await anim(220, (k) => !hero.destroyed && applyPose(hero, lerpPose(fromPose, heroPose, k)), E.outBack);
+    await anim(155, (k) => !hero.destroyed && applyPose(hero, lerpPose(fromPose, heroPose, k)), E.outBack);
     fx.shake(0.5);
     // Text: "THE" in white, the screaming name in red. One line on landscape, two stacked on a phone.
-    const maxO = port ? 6 : 8;
-    const maxBang = port ? 4 : 5;
-    const finalName = `${scream(name, maxO)}${'!'.repeat(maxBang)}`;
+    const maxO = port ? 3 : 4;
+    const finalName = `${scream(name, maxO)}!`;
     const nameSize = port
       ? fitFont(finalName, { fontFamily: anton }, W * 0.9, S * 0.2)
       : fitFont(`THE ${finalName}`, { fontFamily: anton }, W * 0.9, S * 0.2);
@@ -1245,41 +1236,31 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
         big.position.set(-total / 2 + the.width + gap, 0);
       }
     };
-    let last = '';
-    let pop = 0;
-    await anim(950, (k, raw) => {
+    // Stretch the word in three beats. Keep the baseline still so the
+    // final hold reads at any refresh rate.
+    let last = -1;
+    await anim(460, (_, t) => {
       if (big.destroyed) return;
-      const n = 1 + Math.floor(raw * (maxO - 0.01));
-      const bangs = 1 + Math.floor(raw * (maxBang - 0.01));
-      const text = `${scream(name, n)}${'!'.repeat(bangs)}`;
-      if (text !== last) {
-        last = text;
-        big.text = text;
+      const beat = t < 0.24 ? 0 : t < 0.54 ? 1 : 2;
+      if (beat !== last) {
+        big.text = beat === 2 ? finalName : scream(name, beat);
         layoutWords();
-        pop = 1;
-        fx.shake(0.06 + raw * 0.06);
+        last = beat;
       }
-      pop = Math.max(0, pop - 0.18);
-      block.scale.set(1 + pop * 0.06);
-      shakeAmp = S * (0.004 + raw * 0.012);
-      rays.rotation += 0.004;
-      hero.scale.set((heroH / tex.height) * (1 + raw * 0.05));
-      hero.rotation = Math.sin(raw * 22) * 0.02 * raw;
-    }, E.linear);
-    // Final hit on the last "!".
-    fx.sfx('impact', { gain: 0.8 });
-    fx.shake(0.55);
-    void fx.rgbSplit(16, 500);
-    fx.burst(at, 'sparks', [0xff3b2f, 0xffc04d, 0xffffff], 1.5);
-    await anim(380, (k, raw) => {
+      const age = Math.min(1, (t - [0, 0.24, 0.54][beat]) / 0.21);
+      block.scale.set(1 + 0.09 * (1 - E.outCubic(age)));
+      rays.rotation = 0.12 * t;
+      hero.scale.set((heroH / tex.height) * (1 + t * 0.05));
+    });
+    fx.shake(0.26);
+    fx.burst(at, 'sparks', [0xff3b2f, 0xffc04d, 0xffffff], 0.8);
+    await anim(270, k => {
       if (block.destroyed) return;
-      block.scale.set(1.12 - 0.12 * E.outCubic(Math.min(1, raw * 3)) + 0.03 * raw);
-      shakeAmp = S * 0.016 * (1 - raw * 0.6);
-      rays.rotation += 0.004;
-    }, E.linear);
+      block.scale.set(1 + 0.03 * k);
+      rays.rotation = 0.12 + 0.03 * k;
+    }, E.outSine);
 
     // --- Beat 4: out. The words punch out, the rook flies home, the color comes back. ---
-    shakeAmp = 0;
     fx.audio.unduck(300);
     void fx.vignetteTo(0, 380);
     void fx.letterbox(false, 380);

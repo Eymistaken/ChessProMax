@@ -1687,7 +1687,12 @@ export class App {
     this.applySettings(settings.get(), ['masterVolume']);
     this.syncSeason();
     this.syncLichessMeta();
-    void loadJSON<SavedGame>(SAVE_KEY).then((saved) => this.menu.show(saved));
+    // Reset the previous panel before reading storage. Channels or sign-in
+    // can open a new panel while the native save is still loading.
+    this.menu.composerEl.classList.remove('open');
+    void loadJSON<SavedGame>(SAVE_KEY).then((saved) => {
+      if (this.mode === 'menu') this.menu.show(saved);
+    });
     this.board.setLastMove(null);
     this.board.setCheck(null);
     this.resetBoardState();

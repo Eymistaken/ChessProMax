@@ -80,7 +80,6 @@ export class Menu {
     this.kicker.textContent = t(season.xmas ? 'appTaglineXmas' : 'appTagline');
     this.footLink.textContent = t('credits');
     this.renderList(saved);
-    this.composer.classList.remove('open');
     requestAnimationFrame(() => this.el.classList.add('in'));
   }
 

@@ -820,6 +820,13 @@ export class MusicPlayer {
     step();
   }
 
+  /** The actively playing deck supplies the timing grid for cinematic cuts. */
+  beatPosition() {
+    const deck = this.decks[this.active];
+    if (!deck?.entry?.bpm || deck.el.paused || this.tapeTimer) return;
+    return { bpm: deck.entry.bpm, positionMs: deck.el.currentTime * 1000 };
+  }
+
   /** Vinyl/tape stop: pitch+speed dive, then silence. */
   tapeStop(ms = 700): void {
     const deck = this.decks[this.active];

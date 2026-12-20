@@ -19,11 +19,15 @@ import {
   resignFinale,
   celebrate,
   verdictReveal,
+  revealMateHint,
   verdictIsBig,
   introSequence,
   type MoveScene,
 } from './sequences.ts';
 import { allSignatures, eventFor, makeCtx, novelty, pickSignature, playSignature, type EditCtx, type EditEvent, type Signature } from './edits/index.ts';
+import { clockMargin, COLLAGES } from './edits/collage.ts';
+import { hasCollage, loadCollage } from './edits/collageArt.ts';
+import { collageCue } from './edits/cues.ts';
 import { playFlourish } from './edits/flourish.ts';
 
 /** Events whose on-board reveal (arrows to the targets, the pinned line) carries chess information. */
@@ -86,6 +90,7 @@ export class Director {
   private moveCounter = 0;
   private chapter = 0;
   private lastShotPly = -10;
+  private clockShown = new Set<Color>();
   private lowTimeAnnounced: Record<Color, boolean> = { w: false, b: false };
   musicOn = true;
   /** Highest cinematic level for live moves (online games on a clock keep them short). */
@@ -96,6 +101,7 @@ export class Director {
   constructor(fx: Fx, board: BoardView) {
     this.fx = fx;
     this.board = board;
+    void loadCollage();
   }
 
   newGame(): void {
@@ -104,6 +110,7 @@ export class Director {
     this.sides = chance(0.5) ? { w: pair[0], b: pair[1] } : { w: pair[0], b: pair[1] };
     this.levels = [];
     this.tension = 0;
+    this.clockShown.clear();
     this.lowTimeAnnounced = { w: false, b: false };
     this.chapter = 0;
     this.lastShotPly = -10;
@@ -419,7 +426,8 @@ export class Director {
     const fx = this.fx;
     if (fx.I <= 0.2) return checkmateFinale(scene);
     const queenDebut = (p.facts.promotion ?? p.facts.piece) === 'q' && novelty.factor('signature', 'silhouetteDuel') === 1;
-    const kind = queenDebut ? 'signature' : novelty.pick('finale-kind', [
+    const globeDebut = !fx.safe && hasCollage() && novelty.factor('signature', 'worldMate') === 1;
+    const kind = queenDebut || globeDebut ? 'signature' : novelty.pick('finale-kind', [
       ['redDoom', 2],
       ['classic', 1.2],
       ['signature', 4.5],
@@ -505,6 +513,27 @@ export class Director {
       if (v.classification !== 'book' && v.classification !== 'excellent') fx.sfx('notify', { gain: 0.25, bus: 'ui' });
     }
     const cls = v.classification;
+    // Give each new scene its first showing instead of stacking a second
+    // cinematic on the verdict. Later showings share the usual rotation.
+    const cue = collageCue(v);
+    if (cue && !facts.isMate && !fx.safe && this.maxLevel >= 3 && hasCollage() && view && !view.destroyed &&
+        fx.I > 0.25 && fx.F >= 0.35 && this.lastShotPly !== facts.ply) {
+      const film = COLLAGES.find((s) => s.events[cue]);
+      const freshness = film ? novelty.factor('signature', film.id) : 0;
+      if (film && (freshness === 1 || (cue === 'pressure' && chance(freshness * 0.5)))) {
+        this.setBusy(true, true);
+        try {
+          this.lastShotPly = facts.ply;
+          novelty.note('signature', film.id);
+          const ctx = makeCtx({ fx, board: this.board, facts, event: cue, tier: 3, hero: view, accent: C.gold, eye: C.gold });
+          await playSignature(film, ctx);
+          await revealMateHint(fx, v);
+        } finally {
+          this.setBusy(false);
+        }
+        return;
+      }
+    }
     const comeback = v.winBefore <= 30 && v.winAfter >= 62 && ['best', 'great', 'brilliant', 'excellent'].includes(cls);
     if (comeback && cls !== 'brilliant' && fx.I > 0.04 && fx.F >= 0.3) {
       this.setBusy(true);
@@ -610,6 +639,10 @@ export class Director {
     if (!this.lowTimeAnnounced[color]) {
       this.lowTimeAnnounced[color] = true;
       fx.sfx('tick-tock', { gain: 0.8 });
+      if (!this.busy && !fx.safe && fx.I > 0.25 && fx.F >= 0.3 && !this.clockShown.has(color)) {
+        this.clockShown.add(color);
+        void clockMargin(fx, (color === 'w') !== fx.stage.flipped);
+      }
       if (!this.busy) void fx.caption(captionLine('lowTime', fx.captionLang), 'whisper', { color: C.red, hold: 700, size: 0.9, y: color === 'w' ? fx.H * 0.84 : fx.H * 0.16 });
       this.pickMusic(0.7, true);
     }

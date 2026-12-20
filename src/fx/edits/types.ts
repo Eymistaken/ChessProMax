@@ -23,6 +23,7 @@ export type EditEvent =
   | 'brilliant'
   | 'great'
   | 'blunder'
+  | 'pressure'
   | 'comeback'
   | 'quiet';
 

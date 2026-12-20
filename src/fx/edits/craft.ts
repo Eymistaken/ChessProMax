@@ -67,7 +67,7 @@ export function fitCard(fx: Fx, card: CardText, _style?: CardStyle, _align?: 'le
 
 const texCache = new Map<string, Texture>();
 
-function canvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture {
+export function canvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): Texture {
   const hit = texCache.get(key);
   if (hit && !hit.destroyed) return hit;
   const c = document.createElement('canvas');
@@ -81,7 +81,7 @@ function canvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderin
 }
 
 /** Seeded random for stable procedural art. */
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s * 1664525 + 1013904223) >>> 0;

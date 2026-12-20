@@ -267,3 +267,7 @@ Loudness-normalized (EBU R128, -16 LUFS) and re-encoded as Ogg Vorbis; otherwise
 - "Krampus Workshop" Kevin MacLeod (incompetech.com) (music/xmas-krampus-workshop.ogg, mood: epic, Christmas season only)  
   Licensed under Creative Commons: By Attribution 4.0 License  
   http://creativecommons.org/licenses/by/4.0/ - source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Krampus%20Workshop.mp3
+
+## Collage artwork
+
+The rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto Stöckli, NASA Earth Observatory (NASA/GSFC). The paper figures are original AI-generated artwork for ChessProMax.

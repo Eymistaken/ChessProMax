@@ -1145,6 +1145,11 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
     default:
       break;
   }
+  await revealMateHint(fx, verdict);
+}
+
+export async function revealMateHint(fx: Fx, verdict: MoveVerdict): Promise<void> {
+  const cls = verdict.classification;
   if (verdict.mateFound && verdict.mateFound >= 2 && verdict.mateFound <= 7 && cls !== 'blunder' && cls !== 'mistake') {
     fx.sfx('tick-tock', { gain: 0.7 });
     await fx.counter(cap({ fx }, 'mateFound', { n: verdict.mateFound }), verdict.mateFound, C.gold);

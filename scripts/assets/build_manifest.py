@@ -109,6 +109,7 @@ def main():
         manifest["credits"].append({"what": 'Music "%s" (music/%s.ogg)' % (m["title"], m["id"]), "author": m["artist"],
                                     "license": m["license"], "source": m["source"]})
 
+    manifest["credits"].append({"what": "Blue Marble (collage/earth.png)", "author": "Reto Stöckli, NASA Earth Observatory (NASA/GSFC)", "license": "NASA media usage guidelines", "source": "https://svs.gsfc.nasa.gov/2915/"})
     with open(os.path.join(assets, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
         f.write("\n")
@@ -165,6 +166,7 @@ def write_credits(assets, manifest, usage, kenney, music, sfx_build):
         L.append("  Licensed under Creative Commons: By Attribution 4.0 License  ")
         L.append("  http://creativecommons.org/licenses/by/4.0/ - source: %s" % m["source"])
     L.append("")
+    L.append("## Collage artwork\n\nThe rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto Stöckli, NASA Earth Observatory (NASA/GSFC). The paper figures are original AI-generated artwork for ChessProMax.\n")
     with open(os.path.join(assets, "CREDITS.md"), "w") as f:
         f.write("\n".join(L))
 

@@ -10,6 +10,7 @@ import { novelty } from './novelty.ts';
 import type { EditCtx, EditEvent, Signature } from './types.ts';
 import { SIGNATURES_A } from './signatures.ts';
 import { SIGNATURES_B } from './signaturesB.ts';
+import { COLLAGES } from './collage.ts';
 import { FILMS } from './films.ts';
 import { SIGNATURES_XMAS } from './signaturesXmas.ts';
 import { season } from '../../core/season.ts';
@@ -17,7 +18,7 @@ import { season } from '../../core/season.ts';
 export type { EditCtx, EditEvent, Signature } from './types.ts';
 export { novelty } from './novelty.ts';
 
-const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...FILMS, ...SIGNATURES_XMAS];
+const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...FILMS, ...COLLAGES, ...SIGNATURES_XMAS];
 
 /** How much more often a seasonal set piece is picked while its season runs. */
 const SEASON_BOOST = 2.2;
@@ -131,7 +132,8 @@ export function pickSignature(c: EditCtx): Signature | null {
   if (!list.length) return null;
   // Give the position-specific scenes their first showing before mixing in
   // generic shots. They still obey the same cross-game freshness window.
-  const preferred = c.event === 'mate' && c.heroType === 'q' ? 'silhouetteDuel'
+  const queenDebut = c.heroType === 'q' && novelty.factor('signature', 'silhouetteDuel') === 1;
+  const preferred = c.event === 'mate' ? (queenDebut ? 'silhouetteDuel' : 'worldMate')
     : c.event === 'royalFork' && c.heroType === 'n' ? 'galacticFork' : undefined;
   const first = preferred && list.find(([s]) => s.id === preferred);
   if (first && novelty.factor('signature', first[0].id) === 1) {

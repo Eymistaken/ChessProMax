@@ -159,75 +159,106 @@ export function cloudTexture(size = 256, seed = 3): Texture {
   });
 }
 
-/** A cosmos flower seen from the front: eight petals with veins, a golden heart. */
-export function flowerTexture(size = 512, petal = '#ff2f8e', deep = '#7a0a3e', heart = '#ffe03a'): Texture {
-  return canvasTex(`flower-${size}-${petal}-${deep}-${heart}`, size, size, (ctx) => {
-    const c = size / 2;
-    const R = rng(11);
-    const n = 8;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + (R() - 0.5) * 0.15;
-      ctx.save();
-      ctx.translate(c, c);
-      ctx.rotate(a);
-      const len = c * (0.86 + R() * 0.1);
-      const wid = c * 0.36;
-      const g = ctx.createLinearGradient(0, 0, len, 0);
-      g.addColorStop(0, deep);
-      g.addColorStop(0.35, petal);
-      g.addColorStop(1, petal);
-      ctx.fillStyle = g;
+/** Each petal hinges at the center. Light follows the pleats from the
+ * dark throat out to a translucent scalloped edge. Shared with loose petals. */
+export function petalTexture(color = '#ff398c', deep = '#570126'): Texture {
+  return canvasTex(`silk-${color}-${deep}`, 512, 384, ctx => {
+    const R = rng(37);
+    ctx.translate(0, 192);
+    const path = new Path2D();
+    path.moveTo(0, 0);
+    path.bezierCurveTo(100, -30, 345, -240, 456, -122);
+    path.bezierCurveTo(500, -75, 447, -60, 491, -29);
+    path.bezierCurveTo(518, -5, 456, 22, 477, 58);
+    path.bezierCurveTo(490, 91, 432, 161, 352, 137);
+    path.bezierCurveTo(234, 128, 118, 32, 0, 0);
+    const pigment = ctx.createLinearGradient(0, 10, 490, -30);
+    for (const [stop, ink] of [[0, '#210617'], [0.31, deep], [0.72, color], [0.97, color], [1, '#ffcfdf']] as const)
+      pigment.addColorStop(stop, ink);
+    ctx.fillStyle = pigment;
+    ctx.shadowColor = '#180411ba';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 10;
+    ctx.fill(path);
+    ctx.shadowColor = 'transparent';
+    ctx.clip(path);
+    // Radial fibers bow out with the surface, with a softer shadow in each fold.
+    for (let i = -160; i <= 160; i++) {
+      const y = i * 1.35;
+      const light = Math.sin(i / 12) * 0.15 + Math.cos(i / 4.5) * 0.04 - i / 500;
+      ctx.strokeStyle = light > 0 ? '#ffedea' : '#23021e';
+      ctx.globalAlpha = Math.abs(light) * (0.22 + R() * 0.58);
+      ctx.lineWidth = 1 + R() * 2;
       ctx.beginPath();
-      ctx.moveTo(c * 0.08, 0);
-      ctx.bezierCurveTo(len * 0.3, -wid, len * 0.85, -wid * 0.9, len, -wid * 0.25);
-      ctx.lineTo(len * 0.96, 0);
-      ctx.lineTo(len, wid * 0.25);
-      ctx.bezierCurveTo(len * 0.85, wid * 0.9, len * 0.3, wid, c * 0.08, 0);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,220,240,0.18)';
-      ctx.lineWidth = Math.max(1, size / 260);
-      for (let v = -2; v <= 2; v++) {
-        ctx.beginPath();
-        ctx.moveTo(c * 0.12, 0);
-        ctx.quadraticCurveTo(len * 0.5, v * wid * 0.25, len * 0.92, v * wid * 0.12);
-        ctx.stroke();
-      }
-      ctx.restore();
+      ctx.moveTo(20, y * 0.04);
+      ctx.bezierCurveTo(170, y * 0.2, 354, y * 1.1 - 22, 515, y);
+      ctx.stroke();
     }
-    const h = ctx.createRadialGradient(c, c, 0, c, c, c * 0.24);
-    h.addColorStop(0, '#fff7b0');
-    h.addColorStop(0.6, heart);
-    h.addColorStop(1, '#b07a00');
-    ctx.fillStyle = h;
+    ctx.globalAlpha = 1;
+    const shade = ctx.createLinearGradient(0, -148, 0, 150);
+    shade.addColorStop(0, '#fff1deac');
+    shade.addColorStop(0.35, '#ffceef00');
+    shade.addColorStop(0.84, '#1e001e77');
+    shade.addColorStop(1, '#ffd1eb88');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, -192, 512, 384);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#fff3dc91';
+    ctx.stroke(path);
+  });
+}
+
+function pollenTexture(): Texture {
+  return canvasTex('pollen', 256, 256, ctx => {
+    const R = rng(72);
+    ctx.translate(128, 128);
+    const base = ctx.createRadialGradient(-18, -25, 0, 0, 0, 120);
+    base.addColorStop(0, '#fff0a0');
+    base.addColorStop(0.6, '#ffad0e');
+    base.addColorStop(1, '#521020');
+    ctx.fillStyle = base;
     ctx.beginPath();
-    ctx.arc(c, c, c * 0.22, 0, Math.PI * 2);
+    ctx.arc(0, 0, 110, 0, 2 * Math.PI);
     ctx.fill();
-    for (let i = 0; i < 70; i++) {
-      const a = R() * Math.PI * 2;
-      const d = Math.sqrt(R()) * c * 0.2;
-      ctx.fillStyle = R() < 0.5 ? '#ffd000' : '#fff3a0';
-      ctx.beginPath();
-      ctx.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, size / 170, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 500; i >= 0; i--) {
+      const a = i * 2.39996;
+      const r = Math.sqrt(i / 500) * 115;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      for (const side of [1, -1]) {
+        ctx.fillStyle = side > 0 ? '#7a2803' : R() < 0.35 ? '#fff7bf' : '#ffcb44';
+        ctx.beginPath();
+        ctx.arc(x, y + side * 2, 3 + R() * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   });
 }
 
-/** A single loose petal. */
-export function petalTexture(color = '#ff4fa0'): Texture {
-  return canvasTex(`petal-${color}`, 64, 32, (ctx) => {
-    const g = ctx.createLinearGradient(0, 0, 64, 0);
-    g.addColorStop(0, 'rgba(120,10,60,1)');
-    g.addColorStop(0.4, color);
-    g.addColorStop(1, color);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(2, 16);
-    ctx.bezierCurveTo(20, 0, 50, 2, 62, 12);
-    ctx.lineTo(62, 20);
-    ctx.bezierCurveTo(50, 30, 20, 32, 2, 16);
-    ctx.fill();
+/** Diameter is in parent coordinates. Two staggered whorls unfold separately. */
+export function blossom(diameter: number, color = '#ff237a', deep = '#68032d') {
+  const root = new Container();
+  const tex = petalTexture(color, deep);
+  const petals = Array.from({ length: 17 }, (_, i) => {
+    const sprite = root.addChild(new Sprite(tex));
+    sprite.anchor.set(0, 0.5);
+    const inner = i >= 9;
+    const angle = inner ? (i - 8.6) * Math.PI / 4 : i * Math.PI * 2 / 9;
+    const scale = (diameter / tex.width) * (inner ? 0.37 : 0.5) * (1 + 0.035 * Math.sin(i * 18));
+    if (!inner) sprite.tint = 0xcfabc7;
+    return { sprite, angle, scale, delay: (inner ? 0.19 : 0) + (1 + Math.sin(i * 8)) * 0.08 };
   });
+  const core = root.addChild(new Sprite(pollenTexture()));
+  core.anchor.set(0.5);
+  function open(t: number) {
+    for (const { sprite, angle, scale, delay } of petals) {
+      const k = E.inOutSine(Math.min(1, Math.max(0, (t - delay) / 0.65)));
+      sprite.rotation = angle + (1 - k) * 0.48;
+      sprite.scale.set(scale * (0.1 + 0.9 * k), scale * (0.14 + 0.96 * Math.sqrt(k)));
+    }
+    core.scale.set((diameter * 0.2 / core.texture.width) * E.inOutCubic(t));
+  }
+  open(0);
+  return { root, open };
 }
 
 /** Draws a jagged lightning bolt from a to b into g (with optional branches). */

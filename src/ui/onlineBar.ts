@@ -13,7 +13,7 @@ type Offer = 'draw' | 'takeback';
 
 interface BarState {
   link: 'live' | 'lost' | 'off';
-  tv: { channel: string; lost: boolean } | null;
+  tv: { channel: string; lost: boolean; delayed?: boolean } | null;
   offers: Partial<Record<Offer, (yes: boolean) => void>>;
   pending: Offer | null;
   gone: { claimAt: number | null; claim: () => void } | null;
@@ -114,7 +114,7 @@ export class OnlineBar {
         h(
           'div',
           { class: 'lx-bar-row lx-bar-tv' + (s.tv.lost ? ' lost' : '') },
-          h('span', { class: 'lx-live' }, h('i'), lt('tvLive')),
+          h('span', { class: 'lx-live' }, h('i'), lt(s.tv.delayed || s.tv.lost ? 'tvDelayed' : 'tvLive')),
           h('span', {}, s.tv.lost ? lt('tvLost') : lt('tvWatching', { channel: s.tv.channel })),
           s.tvView ? this.viewSwitch(s.tvView) : null,
         ),

@@ -9,6 +9,7 @@
  * screens, bounded by the width on portrait phones) and laid out per
  * orientation, so they stay big, centered and whole on a 393 px wide phone.
  */
+import { silhouetteDuel } from './films.ts';
 import { Chess } from 'chess.js';
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { GlowFilter } from 'pixi-filters';
@@ -27,7 +28,7 @@ import {
   cutRoot,
   destroyGrab,
   fitCard,
-  flowerTexture,
+  blossom,
   frameOn,
   fullRect,
   glowSprite,
@@ -77,6 +78,7 @@ function sparksAt(c: EditCtx, x: number, y: number, colors: number[], power = 1)
 
 function petalsAt(c: EditCtx, root: Container, x: number, y: number, n: number, spread: number): Sprite[] {
   const out: Sprite[] = [];
+  if (!c.fx.on.particles) return out;
   const tex = petalTexture(pick(['#ff4fa0', '#ff2f8e', '#ff7ab8']));
   const U = heroUnit(c.fx);
   for (let i = 0; i < n; i++) {
@@ -87,7 +89,7 @@ function petalsAt(c: EditCtx, root: Container, x: number, y: number, n: number, 
     p.height = s;
     p.position.set(x + rand(-spread, spread), y + rand(-spread, spread));
     p.rotation = rand(0, Math.PI * 2);
-    (p as any)._v = { x: rand(-90, 90), y: rand(-60, 120), r: rand(-3, 3) };
+    (p as any)._v = { x: rand(-90, 90), y: rand(-60, 120), r: rand(-3, 3), height: p.scale.y };
     root.addChild(p);
     out.push(p);
   }
@@ -103,7 +105,7 @@ function drift(list: Sprite[], dtMs: number, gravity = 40): void {
     p.x += v.x * dt;
     p.y += v.y * dt;
     p.rotation += v.r * dt;
-    p.scale.y = Math.abs(Math.sin(p.rotation * 1.7)) * 0.9 * Math.sign(p.scale.y || 1) + 0.1 * Math.sign(p.scale.y || 1);
+    p.scale.y = v.height * (0.12 + 0.88 * Math.abs(Math.sin(p.rotation * 1.7)));
   }
 }
 
@@ -347,7 +349,7 @@ async function forLove(c: EditCtx): Promise<void> {
     fx.shake(0.55);
     sparksAt(c, foe.x, foe.y, [0xffffff, 0xd98bff, 0xff7ab8], 1.4);
     petals.push(...petalsAt(c, root, foe.x, foe.y, 26, U * 0.05));
-    for (const p of petals.slice(-26)) (p as any)._v = { x: rand(-500, 500), y: rand(-500, 200), r: rand(-8, 8) };
+    for (const p of petals.slice(-26)) (p as any)._v = { height: p.scale.y, x: rand(-500, 500), y: rand(-500, 200), r: rand(-8, 8) };
     await clock.anim(700, (k, raw) => {
       foe.alpha = 1 - k;
       foe.scale.set((lay.foe.h / foeTex.height) * (1 + k * 0.4));
@@ -452,19 +454,16 @@ async function bloom(c: EditCtx): Promise<void> {
   const { fx } = c;
   const W = fx.W;
   const H = fx.H;
-  const palettes: [string, string, string, number][] = [
-    ['#ff2f8e', '#7a0a3e', '#ffe03a', 0xff4fa0],
-    ['#b05cff', '#3a0a6a', '#ffe9a0', 0xc08bff],
-    ['#ff5a3a', '#6a120a', '#ffd23a', 0xff7a4a],
-    ['#3ad0ff', '#0a3a6a', '#fff3a0', 0x7fe0ff],
-  ];
-  const [petal, deep, heart, glowCol] = pick(palettes);
+  const [petal, deep, glowCol] = pick([
+    ['#ff237a', '#68032d', 0xff4fa0],
+    ['#ac60ff', '#310961', 0xbf8aff],
+    ['#ff5138', '#690729', 0xff674d],
+  ] as const);
   const { root, done } = cutRoot(fx);
-  root.addChild(fullRect(fx, 0x060308));
-  const fl = new Sprite(flowerTexture(512, petal, deep, heart));
-  fl.anchor.set(0.5);
-  fl.position.set(W * 0.5, H * 0.46);
+  root.addChild(fullRect(fx, 0x090512));
   const fSize = Math.min(W, H) * 0.8;
+  const { root: fl, open } = blossom(fSize, petal, deep);
+  fl.position.set(W * 0.5, H * 0.46);
   const light = glowSprite(glowCol, fSize * 1.6, 0.25, 1.4);
   light.position.copyFrom(fl.position);
   root.addChild(light, fl);
@@ -482,21 +481,21 @@ async function bloom(c: EditCtx): Promise<void> {
     fx.sfx('chime', { gain: 0.5 });
     fx.sfx('riser', { gain: 0.4 });
     await clock.anim(850, (k, raw) => {
-      const s = (fSize / 512) * (0.15 + 0.85 * E.outBack(Math.min(1, raw * 1.3)));
-      fl.scale.set(s);
-      fl.rotation = (1 - raw) * -0.8;
+      open(raw);
+      fl.scale.set(1, 0.56 + raw * 0.44);
+      fl.rotation = (raw - 1) * 0.47;
       light.alpha = 0.3 * raw;
     }, E.linear);
     // Dive into the heart.
     fx.sfx('whoosh', { gain: 0.7 });
     await clock.anim(360, (k) => {
-      fl.scale.set((fSize / 512) * (1 + k * 6));
+      fl.scale.set(1 + k * 6);
       fl.alpha = 1 - Math.max(0, k - 0.6) / 0.4;
     }, E.inCubic);
     void fx.flash(0xffffff, 0.8, 140);
     fx.sfx('sub-drop', { gain: 0.8 });
     petals.push(...petalsAt(c, root, W / 2, H / 2, 40, heroH * 0.33));
-    for (const p of petals) (p as any)._v = { x: rand(-700, 700), y: rand(-700, 500), r: rand(-6, 6) };
+    for (const p of petals) (p as any)._v = { height: p.scale.y, x: rand(-700, 700), y: rand(-700, 500), r: rand(-6, 6) };
     hero.alpha = 1;
     const cardP = showStory(c, card(c, { title: pick(['IN FULL BLOOM', 'BEAUTIFUL.', 'A FLOWER IN THE STORM', 'ART.']), line: c.facts.san }), 'trailer', cardPos(fx, 'center', 0.84), { hold: 900, accent: glowCol });
     await clock.anim(1300, (k, raw) => {
@@ -651,13 +650,12 @@ async function halftoneBloom(c: EditCtx): Promise<void> {
   const r0 = v.rotation;
   const grow = 2.1;
   const fl = fx.sq * 0.5;
-  const flower = new Sprite(flowerTexture(256, '#ff2f8e', '#5a0a3e', '#ffd23a'));
-  flower.anchor.set(0.5);
+  const { root: flower, open } = blossom(fl);
   flower.position.set(fx.sq * 0.2, -fx.sq * 0.26);
   flower.scale.set(0);
   v.addChild(flower);
   const restore = () => {
-    if (!flower.destroyed) flower.destroy();
+    if (!flower.destroyed) flower.destroy({ children: true });
     if (v.destroyed) return;
     v.scale.set(s0);
     v.rotation = r0;
@@ -672,8 +670,11 @@ async function halftoneBloom(c: EditCtx): Promise<void> {
     v.rotation = r0 - k * 0.08;
   }, E.outBack);
   fx.sfx('sparkle', { gain: 0.6 });
-  await clock.anim(320, (k) => {
-    if (!flower.destroyed) flower.scale.set((fl / 256) * k);
+  await clock.anim(550, (k, raw) => {
+    if (flower.destroyed) return;
+    open(raw);
+    flower.rotation = (k - 1) * 0.5;
+    flower.scale.set(k);
   }, E.outBack);
   // The caption takes the half of the screen the hero is not in.
   void fx.caption(c.card?.title ?? pick(['QUEEN OF HEARTS', 'PRETTY. DEADLY.', 'BEAUTIFUL', 'SHE CHOSE VIOLENCE']), pick(['pop', 'stamp', 'impact'] as const), { color: C.bone, accent: 0xff3da6, hold: 520, size: 0.9, y: clearOf(c, p) });
@@ -781,90 +782,6 @@ async function execution(c: EditCtx): Promise<void> {
   }, 'hard');
   done();
   destroyGrab(shot);
-}
-
-// ---------------------------------------------------------------------------
-// 9. Silhouette duel: two black figures on a red void, two hits, the king
-//    falls in halves, cut to black. (Mate finale.)
-// ---------------------------------------------------------------------------
-
-async function silhouetteDuel(c: EditCtx): Promise<void> {
-  const { fx } = c;
-  const W = fx.W;
-  const H = fx.H;
-  const U = heroUnit(fx);
-  const tall = isPortrait(fx);
-  const { root, done } = cutRoot(fx);
-  root.addChild(fullRect(fx, 0xb30d0d));
-  const groundY = H * (tall ? 0.64 : 0.74);
-  const sun = glowSprite(0xff7a50, Math.max(W, H) * 1.1, 0.7, 1.2);
-  sun.position.set(W / 2, groundY - H * 0.26);
-  root.addChild(sun);
-  const ground = new Graphics();
-  ground.rect(-50, groundY, W + 100, H).fill(0x120000);
-  root.addChild(ground);
-  // Both figures stand on the ground line, apart, whatever the screen shape.
-  const aH = U * 0.32 * (tall ? 1.1 : 1);
-  const kH = U * 0.34 * (tall ? 1.1 : 1);
-  const ax = W * (tall ? 0.28 : 0.34);
-  const kx = W * (tall ? 0.72 : 0.68);
-  const ay = groundY - aH * 0.44;
-  const ky = groundY - kH * 0.45;
-  const atk = heroSprite(c.heroTex, aH);
-  atk.tint = 0x0a0000;
-  atk.position.set(-W * 0.2, ay);
-  const ang = rand(-0.5, 0.5);
-  const king = sliceSprite(c.enemyKingTex, kH, ang);
-  king.root.position.set(W * 1.2, ky);
-  for (const half of [king.a, king.b]) for (const ch of half.children) if (ch instanceof Sprite) ch.tint = 0x0a0000;
-  const slash = new Graphics();
-  root.addChild(atk, king.root, slash);
-  const black = fullRect(fx, 0x000000);
-  black.alpha = 0;
-  root.addChild(black);
-  // They lunge until they clash in the gap between them.
-  const gap = Math.max(0, kx - ax - aH * 0.35 - kH * 0.45);
-  const lungeA = gap * 0.6 + U * 0.02;
-  const lungeK = gap * 0.4 + U * 0.02;
-  await cut(fx, root, async () => {
-    fx.sfx('wind', { gain: 0.5 });
-    await clock.anim(700, (k) => {
-      atk.x = -W * 0.2 + (ax + W * 0.2) * k;
-      king.root.x = W * 1.2 - (W * 1.2 - kx) * k;
-    }, E.outCubic);
-    for (let hit = 0; hit < 2; hit++) {
-      await clock.anim(180, (k) => {
-        atk.x = ax + Math.sin(k * Math.PI) * lungeA;
-        king.root.x = kx - Math.sin(k * Math.PI) * lungeK;
-      }, E.inOutQuad);
-      fx.sfx(hit === 0 ? 'impact' : 'slash', { gain: 0.9 });
-      void fx.impactFrames(1, 0xffffff);
-      void fx.flash(0xffffff, 0.9, 60);
-      fx.shake(0.5);
-      sparksAt(c, (ax + aH * 0.35 + kx - kH * 0.45) / 2, groundY - kH * 0.5, [0xffffff, 0xffd0c0], 0.8);
-      if (hit === 1) {
-        // The second blow is the cut: a white line across the king.
-        const L = kH * 0.85;
-        const cs = Math.cos(ang);
-        const sn = Math.sin(ang);
-        slash.clear();
-        slash.moveTo(kx - cs * L, ky - sn * L).lineTo(kx + cs * L, ky + sn * L).stroke({ color: 0xffffff, width: Math.max(2, U * 0.008), alpha: 1 });
-      }
-      await fx.wait(320);
-    }
-    fx.sfx('sub-drop', { gain: 0.9 });
-    await clock.anim(900, (k, raw) => {
-      king.a.position.set(-k * kH * 0.08, raw * raw * U * 0.12);
-      king.b.position.set(k * kH * 0.1, raw * raw * U * 0.2);
-      king.a.rotation = -raw * 0.3;
-      king.b.rotation = raw * 0.5;
-      slash.alpha = 1 - Math.min(1, raw * 2.5);
-    }, E.inQuad);
-    await clock.anim(260, (k) => (black.alpha = k), E.linear);
-    fx.sfx('tick', { gain: 0.4 });
-    await fx.caption(c.card?.title ?? 'CHECKMATE.', 'whisper', { color: C.bone, accent: 0xff3b2f, hold: 700, size: tall ? 1.7 : 1.2 });
-  }, 'hard');
-  done();
 }
 
 // ---------------------------------------------------------------------------
@@ -1270,7 +1187,7 @@ export const SIGNATURES_A: Signature[] = [
     id: 'redLineSlash',
     events: { check: 5, discovered: 4, mate: 4, skewer: 3, royalFork: 2, sacrifice: 1 },
     pieces: LINE_PIECES,
-    when: (c) => !!c.enemyKingSq && lineBetween(c.to, c.enemyKingSq).length + 1 >= 2 && (c.to[0] === c.enemyKingSq[0] || c.to[1] === c.enemyKingSq[1] || Math.abs(c.to.charCodeAt(0) - c.enemyKingSq.charCodeAt(0)) === Math.abs(c.to.charCodeAt(1) - c.enemyKingSq.charCodeAt(1))),
+    when: (c) => !(c.heroType === 'q' && c.event === 'mate') && !!c.enemyKingSq && lineBetween(c.to, c.enemyKingSq).length + 1 >= 2 && (c.to[0] === c.enemyKingSq[0] || c.to[1] === c.enemyKingSq[1] || Math.abs(c.to.charCodeAt(0) - c.enemyKingSq.charCodeAt(0)) === Math.abs(c.to.charCodeAt(1) - c.enemyKingSq.charCodeAt(1))),
     run: redLineSlash,
   },
   { id: 'forLove', events: { fork: 4, royalFork: 4, sacrifice: 4, bigCapture: 3, queenCapture: 3, check: 2, brilliant: 2 }, pieces: ['n', 'b', 'r', 'p'], run: forLove },
@@ -1280,7 +1197,7 @@ export const SIGNATURES_A: Signature[] = [
   { id: 'orbit', events: { check: 2, fork: 2, bigCapture: 2, sacrifice: 2, brilliant: 2, great: 2, pin: 2, skewer: 2, discovered: 2, queenCapture: 2, comeback: 2 }, run: orbit },
   { id: 'halftoneBloom', events: { check: 2, fork: 3, royalFork: 2, bigCapture: 2, queenCapture: 2, great: 1 }, pieces: ['q', 'n', 'b'], run: halftoneBloom },
   { id: 'execution', events: { queenCapture: 4, bigCapture: 3, mate: 2, blunder: 2, sacrifice: 1 }, run: execution },
-  { id: 'silhouetteDuel', events: { mate: 5 }, run: silhouetteDuel },
+  { id: 'silhouetteDuel', events: { mate: 8 }, run: silhouetteDuel },
   { id: 'calmStorm', events: { brilliant: 4, sacrifice: 3, great: 2, check: 1, comeback: 2 }, run: calmStorm },
   { id: 'noEscape', events: { mate: 4 }, run: noEscape },
   { id: 'forge', events: { promotion: 6 }, when: (c) => !!c.facts.promotion, run: forge },

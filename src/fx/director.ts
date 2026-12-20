@@ -422,7 +422,8 @@ export class Director {
   private async mateFinale(p: MovePlay, scene: MoveScene): Promise<void> {
     const fx = this.fx;
     if (fx.I <= 0.2) return checkmateFinale(scene);
-    const kind = novelty.pick('finale-kind', [
+    const queenDebut = (p.facts.promotion ?? p.facts.piece) === 'q' && novelty.factor('signature', 'silhouetteDuel') === 1;
+    const kind = queenDebut ? 'signature' : novelty.pick('finale-kind', [
       ['redDoom', 2],
       ['classic', 1.2],
       ['signature', 4.5],

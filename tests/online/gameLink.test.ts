@@ -10,21 +10,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';
+import ts from 'typescript';
 import { resultOf } from '../../src/online/mapping.ts';
 
-const { registerHooks, stripTypeScriptTypes } = nodeModule;
-const canLoad = typeof registerHooks === 'function' && typeof stripTypeScriptTypes === 'function';
-const skip = canLoad ? false : 'needs Node >= 22.15 (module.registerHooks, module.stripTypeScriptTypes)';
+const { registerHooks } = nodeModule;
+const canLoad = typeof registerHooks === 'function';
+const skip = canLoad ? false : 'needs Node >= 22.15 (module.registerHooks)';
 
-if (registerHooks && stripTypeScriptTypes) {
+if (registerHooks) {
   const srcDir = new URL('../../src/', import.meta.url).href;
   registerHooks({
     load(url, context, nextLoad) {
       if (!url.startsWith(srcDir) || !url.endsWith('.ts')) return nextLoad(url, context);
-      const ts = readFileSync(new URL(url), 'utf8');
-      const js = stripTypeScriptTypes(ts, { mode: 'transform', sourceUrl: url });
-      // Same line, so stack traces keep their line numbers.
-      const env = ts.includes('import.meta.env') ? 'import.meta.env ??= { DEV: false, PROD: true, MODE: "test", BASE_URL: "./" };' : '';
+      // Node 26 only strips types. The project's compiler also handles parameter properties.
+      const js = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+      }).outputText;
+      const env = js.includes('import.meta.env') ? 'import.meta.env ??= { DEV: false, PROD: true, MODE: "test", BASE_URL: "./" };' : '';
       return { format: 'module', source: env + js, shortCircuit: true };
     },
   });
@@ -84,4 +86,31 @@ test('isFinished knows every Lichess end status', { skip }, () => {
   for (const s of ['created', 'started', '', 'Mate', 'somethingNew']) assert.ok(!isFinished(s), s);
   // Agrees with the result mapping: a finished game always has a result, a running one never.
   for (const s of [...finished, 'created', 'started']) assert.equal(isFinished(s), resultOf(s, undefined) !== null, s);
+});
+
+test('TV retries a stream that opens but sends only blank lines', { skip }, async () => {
+  const { stream } = await import('../../src/online/lichess.ts');
+  const original = globalThis.fetch;
+  const win = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: globalThis });
+  try {
+    globalThis.fetch = async (_, options) => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('\n'));
+        options?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+      },
+    }));
+    const handle = stream('/api/tv/blitz/feed', () => {}, { auth: false, firstMessageMs: 10, stallMs: 0 });
+    const limit = setTimeout(() => handle.close(), 1000);
+    try {
+      const message = await handle.done.then(() => 'closed', (err: Error) => err.message);
+      assert.equal(message, 'stream stalled');
+    } finally {
+      clearTimeout(limit);
+    }
+  } finally {
+    globalThis.fetch = original;
+    if (win) Object.defineProperty(globalThis, 'window', win);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
 });

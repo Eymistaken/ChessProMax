@@ -20,4 +20,12 @@ if (typeof globalThis.structuredClone !== 'function') {
   (globalThis as { structuredClone: <T>(v: T) => T }).structuredClone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 }
 
+if (!AbortSignal.timeout) {
+  AbortSignal.timeout = (ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  };
+}
+
 export {};

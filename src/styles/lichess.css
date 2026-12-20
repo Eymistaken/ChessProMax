@@ -552,6 +552,18 @@
   color: var(--muted);
 }
 
+.lx-email {
+  margin-top: 16px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.lx-email-steps:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+
 .lx-token-toggle {
   min-height: 40px;
   margin-top: 10px;
@@ -1412,7 +1424,7 @@ span.lx-game-board {
   font-size: 11px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--gold);
   transition: color 0.18s, transform 0.25s var(--ease-out);
 }
 
@@ -1443,10 +1455,6 @@ span.lx-game-board {
 .lx-tv-card[data-channel='best'] .lx-tv-player {
   font-size: 14px;
   color: var(--bone);
-}
-
-.lx-tv-card[data-channel='best'] .lx-tv-go {
-  color: var(--gold);
 }
 
 .lx-tv-card[data-channel='best']::after {

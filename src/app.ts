@@ -43,7 +43,8 @@ import { lichess } from './online/session.ts';
 import { api, completeLogin, stream, LICHESS, LichessError, type EventGame, type ExportedGame, type GameFullJson, type GameStateJson, type StreamHandle, type TvMessage } from './online/lichess.ts';
 import { GameLink, isFinished, movesOf } from './online/gameLink.ts';
 import { completeFen, playerLabel, resultOf, timeControlOf, tvLabel } from './online/mapping.ts';
-import { diffMoves, findPath, normalizeMoves, samePosition } from './online/sync.ts';
+import { diffMoves, normalizeMoves, plyOf, samePosition } from './online/sync.ts';
+import { tvPath, tvSnapshot } from './online/tv.ts';
 import { fairFacts } from './online/fairplay.ts';
 import { lt, type LKey } from './online/strings.ts';
 import { LichessLobby, type LobbyTab } from './ui/lichessLobby.ts';
@@ -2641,6 +2642,7 @@ export class App {
   /** The Lichess page in the menu. */
   private showLobby(tab?: LobbyTab): void {
     if (this.mode !== 'menu') this.showMenu();
+    else this.stopTv();
     this.banner.clear();
     this.lobby.show(tab);
   }
@@ -3041,6 +3043,7 @@ export class App {
   /** Watches a Lichess TV channel: every move with the full cinematics, the engine on. */
   private async watchTv(channel: string): Promise<void> {
     this.lobby.hide();
+    this.menu.composerEl.classList.remove('open');
     this.banner.clear();
     if (this.mode === 'replay') this.stopHighlights();
     this.leaveLichess();
@@ -3058,16 +3061,13 @@ export class App {
       path,
       (m) => {
         if (this.tv !== st || st.stream !== handle) return;
+        if (m.t === 'featured') st.retry = 0;
         st.chain = st.chain.then(() => this.tvMessage(st, m)).catch((err) => console.warn('[tv]', err));
       },
       {
         auth: false,
+        firstMessageMs: 5000,
         stallMs: 90_000,
-        onOpen: () => {
-          if (this.tv !== st) return;
-          st.retry = 0;
-          if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
-        },
       },
     );
     st.stream = handle;
@@ -3077,17 +3077,46 @@ export class App {
     );
   }
 
-  private tvRetry(st: TvState, handle: StreamHandle, ms?: number): void {
+  private async tvRetry(st: TvState, handle: StreamHandle, ms?: number): Promise<void> {
     if (this.tv !== st || st.stream !== handle) return;
     st.stream = null;
-    if (!st.gameId && st.retry >= 2) {
+    if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: true });
+    // A successful HTTP response alone does not mean the feed works. Between
+    // attempts, get the current game of this exact channel using finite requests.
+    let wait = ms ?? 2500;
+    if (!ms) {
+      try {
+        const channels = await api.tvChannels(AbortSignal.timeout(4000));
+        if (this.tv !== st) return;
+        const channel = channels[st.channel];
+        if (!channel) throw new Error('Channel offline');
+        const ex = await api.exportGame(channel.gameId, AbortSignal.timeout(4000));
+        if (this.tv !== st) return;
+        const d = tvSnapshot(channel, ex);
+        st.chain = st.chain.then(async () => {
+          if (this.tv !== st) return;
+          // In-progress exports may trail the last streamed position.
+          if (st.gameId === d.id && this.game && plyOf(d.fen) <= plyOf(this.game.fen)) return;
+          await this.tvFeatured(st, d, ex);
+        });
+        await st.chain;
+        if (this.tv !== st) return;
+        this.bar.setTv({ channel: this.channelName(st.channel), lost: false, delayed: true });
+        wait = 5000;
+        st.retry = 0;
+      } catch (err) {
+        st.chain = st.chain.catch(() => {});
+        if (this.tv !== st) return;
+        if ((err as LichessError)?.status === 429) wait = 61_000;
+        else wait = Math.min(20_000, 1500 * 2 ** st.retry++);
+      }
+    }
+    if (!st.gameId && (st.retry >= 2 || wait === 61_000)) {
       toast(lt('tvFailed'), 3200);
       this.stopTv();
       if (this.mode === 'menu') this.lobby.show('tv');
       return;
     }
-    if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: true });
-    const wait = ms ?? Math.min(20_000, 1500 * 2 ** st.retry++);
     window.setTimeout(() => this.tvConnect(st), wait);
   }
 
@@ -3106,7 +3135,7 @@ export class App {
   }
 
   /** The game on the channel (on connecting, and whenever TV moves on to another game). */
-  private async tvFeatured(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d']): Promise<void> {
+  private async tvFeatured(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d'], snapshot?: ExportedGame): Promise<void> {
     const fen = completeFen(d.fen);
     const g = this.game;
     if (g && g.opponent.kind === 'tv' && g.opponent.gameId === d.id && st.gameId === d.id) {
@@ -3117,7 +3146,7 @@ export class App {
     }
     // The game before ended (resignation, time, a draw): play its ending first.
     if (st.gameId && g && g.opponent.kind === 'tv' && g.opponent.gameId === st.gameId && !g.isOver) {
-      const ex = await api.exportGame(st.gameId).catch(() => null);
+      const ex = await api.exportGame(st.gameId, AbortSignal.timeout(1800)).catch(() => null);
       if (this.tv !== st || this.game !== g) return;
       const res = ex?.status ? resultOf(ex.status, ex.winner, g.fen) : null;
       if (res && !g.isOver) {
@@ -3127,15 +3156,15 @@ export class App {
         await this.idle(1200, () => this.tv === st);
       }
     }
-    await this.tvSetup(st, d, fen);
+    await this.tvSetup(st, d, fen, snapshot);
   }
 
   /** Builds a TV game: its moves so far (from the game export), then the live position. */
-  private async tvSetup(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d'], fen: string): Promise<void> {
+  private async tvSetup(st: TvState, d: Extract<TvMessage, { t: 'featured' }>['d'], fen: string, snapshot?: ExportedGame): Promise<void> {
     st.gameId = d.id;
     st.behind = 0;
     st.waiting = 0;
-    const ex = await api.exportGame(d.id).catch(() => null);
+    const ex = snapshot ?? (await api.exportGame(d.id, AbortSignal.timeout(1800)).catch(() => null));
     if (this.tv !== st || st.gameId !== d.id) return;
     const white = d.players.find((p) => p.color === 'white');
     const black = d.players.find((p) => p.color === 'black');
@@ -3234,7 +3263,7 @@ export class App {
           }
         }
         // The export of a game in progress leaves out its last few moves: find them.
-        const path = ok ? findPath(g.fen, fen, 3) : null;
+        const path = ok ? tvPath(g.fen, fen) : null;
         if (path) {
           for (const u of path) g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined });
           if (!g.isOver && samePosition(g.fen, fen)) return g;
@@ -3259,7 +3288,7 @@ export class App {
   /** Plays the moves from the board's position to the live one; rebuilds when there is no such line. */
   private tvCatchUp(st: TvState, g: Game, fen: string, lm?: string): void {
     if (samePosition(g.fen, fen)) return;
-    const path = (lm ? findPath(g.fen, fen, 3, lm) : null) ?? findPath(g.fen, fen, 2);
+    const path = tvPath(g.fen, fen, lm);
     if (!path) {
       const ng = new Game({ tc: g.tc, names: g.names, startFen: fen, opponent: g.opponent });
       ng.setPaused(false);

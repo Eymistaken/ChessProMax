@@ -323,48 +323,50 @@ async function finishLogin(params: URLSearchParams, p: { verifier: string; state
   return exchangeCode(code, p.verifier, redirect);
 }
 
-let desktopLogin: AbortController | null = null;
+let browserLogin: AbortController | null = null;
 
-/** True while the desktop app waits for the player to finish in the browser. */
+/** True while the app waits for the player to finish in the browser. */
 export function loginWaiting(): boolean {
-  return !!desktopLogin;
+  return !!browserLogin;
 }
 
-/** Stops waiting for the browser (desktop). */
+/** Stops waiting for the system browser. */
 export function cancelLogin(): void {
-  desktopLogin?.abort();
-  desktopLogin = null;
+  browserLogin?.abort();
+  browserLogin = null;
   void invokeApp('oauth_cancel').catch(() => {});
 }
 
 /**
  * Starts the login.
- *  - Desktop app: Lichess opens in the player's browser (where they are
+ *  - Desktop app and passwordless Android login: Lichess opens in the player's browser (where they are
  *    probably signed in already); the app listens on 127.0.0.1 for the
  *    browser's return and resolves when the login is done.
- *  - Website and Android: the page itself goes to Lichess and comes back
+ *  - Website and regular Android login: the page itself goes to Lichess and comes back
  *    with a one-time code (`completeLogin` at startup); the promise never
  *    resolves.
  */
-export async function beginLogin(openBrowser: (url: string) => Promise<boolean>): Promise<LoginReturn> {
+export async function beginLogin(openBrowser: (url: string) => Promise<boolean>, passwordless = false): Promise<LoginReturn> {
   const p = await makePkce();
-  if (platform === 'desktop') {
-    cancelLogin();
+  if (platform === 'desktop' || (platform === 'android' && passwordless)) {
+    if (browserLogin) return { kind: 'none' };
     const ctl = new AbortController();
-    desktopLogin = ctl;
+    browserLogin = ctl;
     try {
       const port = await invokeApp<number>('oauth_listen');
+      if (ctl.signal.aborted) return { kind: 'none' };
       const redirect = `http://127.0.0.1:${port}/`;
       await openBrowser(authorizeUrl(p, redirect));
       const until = Date.now() + 10 * 60_000;
       while (!ctl.signal.aborted && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 500));
+        if (ctl.signal.aborted) break;
         const q = await invokeApp<string | null>('oauth_poll');
         if (q != null && !ctl.signal.aborted) return await finishLogin(new URLSearchParams(q), p, redirect);
       }
       return ctl.signal.aborted ? { kind: 'none' } : { kind: 'error', message: 'timeout' };
     } finally {
-      if (desktopLogin === ctl) desktopLogin = null;
+      if (browserLogin === ctl) browserLogin = null;
     }
   }
   const redirect = redirectUri();
@@ -508,23 +510,23 @@ export interface StreamHandle {
  * seconds to keep a quiet stream alive: a stream silent for `stallMs` is
  * treated as broken (the caller reconnects).
  */
-export function stream<T = unknown>(path: string, onMessage: (msg: T) => void, o: CallOpts & { stallMs?: number; onOpen?: () => void } = {}): StreamHandle {
+export function stream<T = unknown>(path: string, onMessage: (msg: T) => void, o: CallOpts & { stallMs?: number; firstMessageMs?: number; onOpen?: () => void } = {}): StreamHandle {
   const ctrl = new AbortController();
   let closed = false;
   if (o.signal) o.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
   const stallMs = o.stallMs ?? 25_000;
   let watchdog = 0;
   let stalled = false;
-  const feed = () => {
+  const feed = (ms = stallMs) => {
     window.clearTimeout(watchdog);
-    if (stallMs > 0)
+    if (ms > 0)
       watchdog = window.setTimeout(() => {
         stalled = true;
         ctrl.abort();
-      }, stallMs);
+      }, ms);
   };
   const done = (async () => {
-    feed();
+    feed(o.firstMessageMs);
     try {
       const res = await fetch(buildUrl(path, o.query), {
         method: o.method ?? (o.form ? 'POST' : 'GET'),
@@ -543,10 +545,11 @@ export function stream<T = unknown>(path: string, onMessage: (msg: T) => void, o
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
+      let received = false;
       for (;;) {
         const { value, done: end } = await reader.read();
         if (end) break;
-        feed();
+        if (received || !o.firstMessageMs) feed();
         buf += dec.decode(value, { stream: true });
         let nl = buf.indexOf('\n');
         while (nl >= 0) {
@@ -559,7 +562,11 @@ export function stream<T = unknown>(path: string, onMessage: (msg: T) => void, o
             } catch {
               console.warn('[lichess] bad line', line.slice(0, 120));
             }
-            if (msg !== null && !closed) onMessage(msg);
+            if (msg !== null && !closed) {
+              if (!received) feed();
+              received = true;
+              onMessage(msg);
+            }
           }
           nl = buf.indexOf('\n');
         }
@@ -621,10 +628,10 @@ export const api = {
   chat: (gameId: string, text: string) => call(`/api/board/game/${gameId}/chat`, { method: 'POST', form: { room: 'player', text } }),
 
   // TV
-  tvChannels: () => call<Record<string, TvChannelJson>>('/api/tv/channels', { auth: false }),
+  tvChannels: (signal?: AbortSignal) => call<Record<string, TvChannelJson>>('/api/tv/channels', { auth: false, signal }),
   /** A game's moves (SAN) and players; for a game in progress the last plies may be missing. */
-  exportGame: (gameId: string) =>
-    call<ExportedGame>(`/game/export/${gameId}`, { query: { moves: true, tags: false, clocks: false, evals: false, opening: false }, auth: false }),
+  exportGame: (gameId: string, signal?: AbortSignal) =>
+    call<ExportedGame>(`/game/export/${gameId}`, { query: { moves: true, tags: false, clocks: false, evals: false, opening: false }, auth: false, signal }),
 };
 
 export interface ChallengeOptions {

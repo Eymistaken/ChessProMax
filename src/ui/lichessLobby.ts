@@ -279,6 +279,24 @@ export class LichessLobby {
       ),
     );
     tokenBox.hidden = true;
+    const emailSteps = h(
+      'div', { class: 'lx-email-steps' },
+      h('p', { class: 'lx-hint' }, lt('emailHelp')),
+      h('button', { class: 'btn ghost', onclick: () => void openExternal(`${LICHESS}/auth/magic-link`) }, lt('emailOpen')),
+      h('button', { class: 'btn primary', onclick: () => void this.startLogin(true) }, lt('emailContinue')),
+    );
+    emailSteps.hidden = true;
+    const emailButton = h('button', {
+      class: 'btn ghost lx-email', 'aria-expanded': 'false',
+      onclick: () => {
+        emailSteps.hidden = !emailSteps.hidden;
+        emailButton.setAttribute('aria-expanded', String(!emailSteps.hidden));
+        if (!emailSteps.hidden) {
+          tokenBox.hidden = true;
+          emailSteps.scrollIntoView({ block: 'nearest' });
+        }
+      },
+    }, lt('emailLogin'));
     return h(
       'div',
       { class: 'lx-signin' },
@@ -295,20 +313,21 @@ export class LichessLobby {
         lt('signIn'),
       ),
       h('p', { class: 'lx-hint' }, lt('signInHint')),
+      emailButton, emailSteps,
       h('button', { class: 'linklike lx-token-toggle', onclick: () => (tokenBox.hidden = !tokenBox.hidden) }, lt('tokenLogin')),
       tokenBox,
       h('p', { class: 'lx-fair' }, lt('fairPlay')),
     );
   }
 
-  private async startLogin(): Promise<void> {
+  private async startLogin(passwordless = false): Promise<void> {
     let r: LoginReturn;
     try {
       r = await beginLogin(async (url) => {
         this.loginUrl = url;
         if (this.open && this.tab !== 'tv') this.renderPanel();
         return openExternal(url);
-      });
+      }, passwordless);
     } catch {
       r = { kind: 'error', message: lt('offline') };
     }
@@ -321,7 +340,7 @@ export class LichessLobby {
     if (this.open && this.tab !== 'tv') this.renderPanel();
   }
 
-  /** Desktop: Lichess is open in the browser; waiting for the player to come back. */
+  /** System browser: Lichess is open in the browser; waiting for the player to come back. */
   private browserView(): HTMLElement {
     const url = this.loginUrl;
     return h(

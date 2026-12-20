@@ -10,13 +10,14 @@ import { novelty } from './novelty.ts';
 import type { EditCtx, EditEvent, Signature } from './types.ts';
 import { SIGNATURES_A } from './signatures.ts';
 import { SIGNATURES_B } from './signaturesB.ts';
+import { FILMS } from './films.ts';
 import { SIGNATURES_XMAS } from './signaturesXmas.ts';
 import { season } from '../../core/season.ts';
 
 export type { EditCtx, EditEvent, Signature } from './types.ts';
 export { novelty } from './novelty.ts';
 
-const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...SIGNATURES_XMAS];
+const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...FILMS, ...SIGNATURES_XMAS];
 
 /** How much more often a seasonal set piece is picked while its season runs. */
 const SEASON_BOOST = 2.2;
@@ -128,6 +129,15 @@ export function candidates(c: EditCtx): [Signature, number][] {
 export function pickSignature(c: EditCtx): Signature | null {
   const list = candidates(c);
   if (!list.length) return null;
+  // Give the position-specific scenes their first showing before mixing in
+  // generic shots. They still obey the same cross-game freshness window.
+  const preferred = c.event === 'mate' && c.heroType === 'q' ? 'silhouetteDuel'
+    : c.event === 'royalFork' && c.heroType === 'n' ? 'galacticFork' : undefined;
+  const first = preferred && list.find(([s]) => s.id === preferred);
+  if (first && novelty.factor('signature', first[0].id) === 1) {
+    novelty.note('signature', first[0].id);
+    return first[0];
+  }
   const id = novelty.pick('signature', list.map(([s, w]) => [s.id, w] as const));
   return list.find(([s]) => s.id === id)?.[0] ?? null;
 }

@@ -1,4 +1,4 @@
-//! Links that leave the game, and the Lichess sign-in on desktop.
+//! Links that leave the game, and the Lichess sign-in in the system browser.
 //!
 //! `open_url` opens a page in the player's own browser: on Linux through
 //! xdg-open, with the AppImage's private libraries and settings taken out of
@@ -6,14 +6,14 @@
 //! LD_LIBRARY_PATH or GTK modules can crash or look wrong); on Windows
 //! through the system's URL handler; on Android through UpdatePlugin.kt.
 //!
-//! Sign-in on desktop: Lichess only sends the browser back to an http(s)
+//! System browser sign-in on desktop and Android: Lichess only sends the browser back to an http(s)
 //! address, and the desktop window lives at tauri://localhost. So
 //! `oauth_listen` opens a one-shot listener on 127.0.0.1 (a free port) that
 //! answers the browser's return with a short "you can go back to the game"
 //! page and keeps the query (code and state) for `oauth_poll`. The page
 //! checks the state and trades the code for a token itself.
 //!
-//! Sign-in on Android happens in the game's own web view, which lives at
+//! The regular Android sign-in happens in the game's own web view, which lives at
 //! http://tauri.localhost: an address the web view serves from the app's
 //! files, not a real server. When Lichess redirects back to it, Android's
 //! web view does not serve the redirect from the app's files: it sends it to
@@ -52,23 +52,14 @@ pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn oauth_listen(app: AppHandle) -> Result<u16, String> {
-    #[cfg(desktop)]
-    return oauth::listen(app);
-    #[cfg(mobile)]
-    {
-        let _ = app;
-        Err("unsupported".into())
-    }
+    oauth::listen(app)
 }
 
 /// The query Lichess sent the browser back with (`code=…&state=…` or
 /// `error=…`), once; `None` while the player is still on Lichess.
 #[tauri::command]
 pub fn oauth_poll() -> Option<String> {
-    #[cfg(desktop)]
-    return oauth::poll();
-    #[cfg(mobile)]
-    None
+    oauth::poll()
 }
 
 /// Android: catches Lichess's redirect back to the game (see the top of this file).
@@ -115,7 +106,6 @@ fn first_time(url: &str) -> bool {
 
 #[tauri::command]
 pub fn oauth_cancel() {
-    #[cfg(desktop)]
     oauth::cancel();
 }
 
@@ -230,14 +220,15 @@ mod desktop {
     }
 }
 
-#[cfg(desktop)]
 mod oauth {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Manager as _};
+    use tauri::AppHandle;
+    #[cfg(desktop)]
+    use tauri::Manager as _;
 
     /// Each `listen` starts a new generation; an older listener stops.
     static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -248,9 +239,11 @@ mod oauth {
     const PAGE: &str = r#"<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessProMax</title>
 <style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#0a0908;color:#efe7d6;font:16px/1.5 system-ui,sans-serif;text-align:center}
 main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;line-height:1}h1{font-size:1.4em;margin:.6em 0 .3em}p{margin:.2em 0;color:#b9b0a0}</style></head>
-<body><main><b>&#9822;</b><h1>ChessProMax</h1><p>Lichess hesabın bağlandı. Bu sekmeyi kapatıp oyuna dönebilirsin.</p><p>Your Lichess account is linked. You can close this tab and go back to the game.</p></main></body></html>"#;
+<body><main><b>&#9822;</b><h1>ChessProMax</h1><p>Girişi tamamlamak için ChessProMax’e dön.</p><p>Return to ChessProMax to finish signing in.</p></main></body></html>"#;
 
     pub fn listen(app: AppHandle) -> Result<u16, String> {
+        #[cfg(mobile)]
+        let _ = app;
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -264,6 +257,7 @@ main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;li
                         if let Some(query) = answer(stream) {
                             if GENERATION.load(Ordering::SeqCst) == gen {
                                 *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(query);
+                                #[cfg(desktop)]
                                 if let Some(w) = app.get_webview_window("main") {
                                     let _ = w.unminimize();
                                     let _ = w.set_focus();
@@ -318,6 +312,25 @@ main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;li
             query
         } else {
             None
+        }
+    }
+
+    #[test]
+    fn browser_callback_accepts_only_an_oauth_response() {
+        for (target, expected) in [
+            ("/favicon.ico", None),
+            ("/?state=xyz", None),
+            ("/?code=one&state=xyz", Some("code=one&state=xyz")),
+            ("/?error=access_denied&state=xyz", Some("error=access_denied&state=xyz")),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            write!(browser, "GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let (socket, _) = listener.accept().unwrap();
+            assert_eq!(answer(socket).as_deref(), expected);
+            let mut response = String::new();
+            browser.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(if expected.is_some() { "HTTP/1.1 200" } else { "HTTP/1.1 404" }));
         }
     }
 

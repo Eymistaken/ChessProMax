@@ -26,12 +26,15 @@ export interface ApkRelease {
   version: string;
   url: string;
   size: number;
+  /** Hex SHA-256 GitHub lists for the file; empty when it does not. */
+  sha256: string;
 }
 
 interface GithubAsset {
   name?: unknown;
   browser_download_url?: unknown;
   size?: unknown;
+  digest?: unknown;
 }
 
 /**
@@ -47,9 +50,11 @@ export function apkFromRelease(release: unknown): ApkRelease | null {
   const assets = Array.isArray(r.assets) ? (r.assets as GithubAsset[]) : [];
   const apk = assets.find((a) => typeof a.name === 'string' && a.name.endsWith('-android.apk'));
   if (!apk || typeof apk.browser_download_url !== 'string' || !apk.browser_download_url.startsWith('https://')) return null;
+  const digest = typeof apk.digest === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(apk.digest) : null;
   return {
     version: parts.join('.'),
     url: apk.browser_download_url,
     size: typeof apk.size === 'number' ? apk.size : 0,
+    sha256: digest ? digest[1].toLowerCase() : '',
   };
 }

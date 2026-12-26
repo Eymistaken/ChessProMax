@@ -13,8 +13,8 @@
 //!    when the app closes.
 //!
 //! Android: the page finds the release through the GitHub API, and
-//! UpdatePlugin.kt (src-tauri/gen/android) downloads the APK and hands it to
-//! the system package installer.
+//! UpdatePlugin.kt (src-tauri/gen/android) has the system download the APK and
+//! hands it to the package installer.
 
 use serde::Serialize;
 use tauri::{ipc::Channel, AppHandle};
@@ -83,26 +83,52 @@ pub fn update_restart(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Android: download the APK at `url` and install it over this app.
+/// Android: starts downloading the APK of `version`. The system carries on with
+/// it in the background; `update_android_status` tells how far it is.
 #[tauri::command]
-pub async fn update_android_install(app: AppHandle, url: String, size: u64) -> Result<(), String> {
+pub async fn update_android_download(app: AppHandle, version: String, url: String, size: u64, sha256: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
-    return android::install(&app, url, size).await;
+    return android::run(&app, "download", serde_json::json!({ "version": version, "url": url, "size": size, "sha256": sha256 }))
+        .await
+        .map(|_| ());
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, url, size);
+        let _ = (app, version, url, size, sha256);
         Err("unsupported".into())
     }
+}
+
+/// Android: installs the downloaded APK over this app.
+#[tauri::command]
+pub async fn update_android_install(app: AppHandle) -> Result<(), String> {
+    android_command(app, "install").await.map(|_| ())
+}
+
+/// Android: deletes the downloaded APK (a newer version is out).
+#[tauri::command]
+pub async fn update_android_discard(app: AppHandle) -> Result<(), String> {
+    android_command(app, "discard").await.map(|_| ())
 }
 
 /// Android: state of the APK download and install.
 #[tauri::command]
 pub async fn update_android_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    android_command(app, "status").await
+}
+
+/// Android: opens the settings page of Samsung's Auto Blocker.
+#[tauri::command]
+pub async fn update_android_auto_blocker(app: AppHandle) -> Result<(), String> {
+    android_command(app, "openAutoBlocker").await.map(|_| ())
+}
+
+/// Runs an UpdatePlugin.kt command that takes no arguments.
+async fn android_command(app: AppHandle, command: &str) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
-    return android::status(&app).await;
+    return android::run(&app, command, serde_json::json!({})).await;
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
+        let _ = (app, command);
         Err("unsupported".into())
     }
 }
@@ -393,21 +419,13 @@ mod android {
 
     pub struct Installer(pub PluginHandle<Wry>);
 
-    async fn run(app: &AppHandle, command: &str, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+    pub async fn run(app: &AppHandle, command: &str, payload: serde_json::Value) -> Result<serde_json::Value, String> {
         let installer = app.try_state::<Installer>().ok_or("update plugin not loaded")?;
         installer
             .0
             .run_mobile_plugin_async::<serde_json::Value>(command, payload)
             .await
             .map_err(|e| e.to_string())
-    }
-
-    pub async fn install(app: &AppHandle, url: String, size: u64) -> Result<(), String> {
-        run(app, "install", serde_json::json!({ "url": url, "size": size })).await.map(|_| ())
-    }
-
-    pub async fn status(app: &AppHandle) -> Result<serde_json::Value, String> {
-        run(app, "status", serde_json::json!({})).await
     }
 
     pub async fn open_url(app: &AppHandle, url: String) -> Result<(), String> {

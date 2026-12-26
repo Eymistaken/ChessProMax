@@ -6,6 +6,8 @@ import { h, icon } from './dom.ts';
 import { toggleFullscreen } from '../core/storage.ts';
 import { platform } from '../core/platform.ts';
 import { calendarSeason } from '../core/season.ts';
+import { updater } from '../core/updater.ts';
+import { updateBody } from './updateView.ts';
 import {
   ENGINE_MODELS,
   canDownloadEngines,
@@ -183,6 +185,38 @@ function hex(n: number): string {
   return '#' + n.toString(16).padStart(6, '0');
 }
 
+/**
+ * The installed version, a look for a newer one and, when there is one, the
+ * same text and button as the card on the title screen.
+ */
+function updateSection(): HTMLElement {
+  const root = h('div', { class: 'upd' });
+  const paint = () => {
+    const s = updater.state;
+    const body = updateBody(s);
+    const checking = s.check === 'checking';
+    const result = s.check === 'failed' ? t('updCheckFailed') : s.check === 'current' ? t('updCurrent') : '';
+    const look = () => {
+      audio.ui('ui-click');
+      void updater.check();
+    };
+    // While an update is on its way there is nothing to look for.
+    const canLook = s.phase === 'idle' || s.phase === 'available' || s.phase === 'downloaded' || s.phase === 'error';
+    root.replaceChildren(
+      h(
+        'div',
+        { class: 'set-row upd-now' },
+        h('span', { class: 'set-label' }, `${t('updInstalled')} ${__APP_VERSION__}`, result ? h('small', { 'aria-live': 'polite' }, result) : null),
+        canLook ? h('button', { class: 'btn ghost small', disabled: checking, onclick: look }, checking ? t('updChecking') : t('updCheck')) : null,
+      ),
+      ...(body ? [h('div', { class: 'upd-new' }, h('b', { lang: 'en' }, `ChessProMax ${s.version}`), body)] : []),
+    );
+  };
+  const off = updater.onChange(() => (root.isConnected ? paint() : off()));
+  paint();
+  return root;
+}
+
 /** Slide-in settings drawer. Changes apply live. */
 export function openSettings(onClose?: () => void): void {
   const existing = document.querySelector('.drawer-wrap');
@@ -249,7 +283,18 @@ export function openSettings(onClose?: () => void): void {
     toggle(t(label), () => s().fx[key], (v) => settings.update({ fx: { ...s().fx, [key]: v }, fxPreset: 'custom' }));
 
   const render = () => {
+    // The website is always current. With an update waiting, it comes first.
+    const updateWaiting = updater.state.phase !== 'idle';
+    const updates =
+      platform === 'web'
+        ? null
+        : section(
+            t('sUpdates'),
+            updateSection(),
+            platform === 'desktop' ? toggle(t('sAutoUpdate'), () => s().autoUpdate, (v) => settings.update({ autoUpdate: v }), t('sAutoUpdateDesc')) : null,
+          );
     body.replaceChildren(
+      ...(updates && updateWaiting ? [updates] : []),
       // Only while the season runs, and first: the New Year mode can be turned off (and back on).
       ...(calendarSeason()
         ? [
@@ -357,9 +402,7 @@ export function openSettings(onClose?: () => void): void {
         segmented<Settings['quality']>(t('sQuality'), [['auto', t('sAuto')], ['low', t('sLow')], ['medium', t('sMedium')], ['high', t('sHigh')]], () => s().quality, (v) => settings.update({ quality: v })),
         h('button', { class: 'btn ghost wide', 'data-action': 'fullscreen', onclick: () => void toggleFullscreen().then((on) => settings.update({ fullscreen: on })) }, icon('full', 18), t('fullscreen')),
       ),
-      ...(platform === 'desktop'
-        ? [section(t('sUpdates'), toggle(t('sAutoUpdate'), () => s().autoUpdate, (v) => settings.update({ autoUpdate: v }), t('sAutoUpdateDesc')))]
-        : []),
+      ...(updates && !updateWaiting ? [updates] : []),
     );
   };
   render();

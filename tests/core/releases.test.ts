@@ -14,9 +14,11 @@ test('versions compare by major, minor and patch', () => {
   assert.equal(compareVersions('latest', '1.7.0'), 0);
 });
 
+const DIGEST = 'ab'.repeat(32);
 const asset = (name: string, size = 1234) => ({
   name,
   size,
+  digest: `sha256:${DIGEST}`,
   browser_download_url: `https://github.com/Eymistaken/ChessProMax/releases/download/v1.7.0/${name}`,
 });
 
@@ -31,7 +33,10 @@ test('the Android APK is found in a GitHub release', () => {
     version: '1.7.0',
     url: 'https://github.com/Eymistaken/ChessProMax/releases/download/v1.7.0/ChessProMax-1.7.0-android.apk',
     size: 52_000_000,
+    sha256: DIGEST,
   });
+  const plain = { ...release, assets: [{ ...asset('ChessProMax-1.7.0-android.apk'), digest: undefined }] };
+  assert.equal(apkFromRelease(plain)?.sha256, '');
 });
 
 test('drafts, pre-releases and releases without an APK are ignored', () => {

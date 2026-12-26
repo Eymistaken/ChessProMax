@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
+    <!-- Lets the app see whether a Samsung phone has Auto Blocker, which stops
+         updates from outside a store, and open its settings page. -->
+    <queries>
+        <intent>
+            <action android:name="com.samsung.android.rampart.action.MAIN_SETTING_ACTIVITY" />
+        </intent>
+    </queries>
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 

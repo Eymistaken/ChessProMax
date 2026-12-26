@@ -1053,6 +1053,80 @@ input[type='number']:focus {
   }
 }
 
+.uc-bar.waiting i {
+  animation: none;
+  background: var(--muted);
+}
+
+/* Samsung's Auto Blocker: a quiet reminder, louder when it is known to be on. */
+.uc-warn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+}
+
+.uc-warn.on {
+  border-color: var(--gold);
+}
+
+.uc-warn p {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--bone-2);
+}
+
+.uc-warn .btn,
+.upd-now .btn {
+  flex: none;
+  min-height: 40px;
+  border: 1px solid var(--line-2);
+}
+
+/* The folded card. */
+.update-card.folded {
+  width: auto;
+}
+
+.uc-tag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-top: 2px solid var(--gold);
+  background: rgba(13, 11, 10, 0.94);
+  color: var(--bone);
+  font-family: var(--f-label);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.uc-tag span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.uc-tag b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Settings: the same update, inside the drawer. */
+.upd-new {
+  margin: 4px 0 12px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line-2);
+  border-top: 2px solid var(--gold);
+}
+
 .uc-btn {
   width: 100%;
   min-height: 44px;
@@ -1080,7 +1154,7 @@ input[type='number']:focus {
 
   .uc-btn {
     min-height: 40px;
-    margin-top: 10px;
+    margin-top: 14px;
     padding: 8px 14px;
   }
 }

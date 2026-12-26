@@ -227,6 +227,7 @@ export class App {
     // Apps look for a newer release in the background (the website is always
     // current). Started before the renderer, so a build whose graphics fail to
     // start can still fetch the version that fixes them.
+    updater.mayInterrupt = () => this.mode === 'menu';
     updater.start();
     await audio.init();
     registerPieceFormats(audio.manifest.pieces);

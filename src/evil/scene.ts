@@ -1,7 +1,8 @@
 /**
  * Everything of Evil Gotham's that is not in the HUD: the darkness around
  * the board, the laser beams from his eyes to the squares, the red frames on
- * squares, the scares and the last picture.
+ * squares, the scares and the last picture. The sound of the room is here too:
+ * his music, a hum, and something that moves in the dark now and then.
  *
  * Plain DOM over the canvas, and nothing at all in other games: `enter()`
  * builds it, `leave()` removes it. With "photosensitive safe" on (or reduced
@@ -10,14 +11,35 @@
  */
 
 import { h } from '../ui/dom.ts';
-import { audio, type LoopHandle } from '../audio/audio.ts';
+import { settings } from '../core/settings.ts';
+import { audio, type LoopHandle, type Mood } from '../audio/audio.ts';
 import type { Stage } from '../render/stage.ts';
 import type { Scare } from './brain.ts';
+import type { Face } from './lines.ts';
 import { ART } from './panel.ts';
 
 type Pt = { x: number; y: number };
 
-const SCENES = ['scream', 'shadow', 'glass', 'king', 'eye'] as const;
+const SCENES = ['lunge', 'dark', 'glass', 'king', 'eye'] as const;
+const SOUNDS = ['laser', 'blast', 'scare', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
+
+/** His music at each level of darkness. */
+const MOODS: Mood[] = ['calm', 'tense', 'intense', 'epic'];
+
+/** What can be heard in the room at each level, and how many seconds apart (from, to). */
+const ROOM: { sounds: string[]; every: [number, number]; gain: number }[] = [
+  { sounds: ['evil-creak'], every: [55, 100], gain: 0.4 },
+  { sounds: ['evil-creak', 'evil-creak', 'evil-whisper'], every: [38, 80], gain: 0.55 },
+  { sounds: ['evil-creak', 'evil-whisper', 'evil-breath'], every: [26, 58], gain: 0.7 },
+  { sounds: ['evil-whisper', 'evil-breath', 'evil-heart', 'evil-whisper', 'evil-teeth'], every: [18, 42], gain: 0.8 },
+];
+
+/** Some faces are heard when they appear, but not every time. */
+const FACE_SOUND: Partial<Record<Face, { cat: string; gain: number; chance: number }>> = {
+  beam: { cat: 'evil-teeth', gain: 0.6, chance: 0.75 },
+  stare: { cat: 'evil-crack', gain: 0.4, chance: 0.3 },
+  broken: { cat: 'evil-crack', gain: 0.9, chance: 1 },
+};
 
 /** Darkness at the middle of the board, at its corners and around it, for each level. */
 const DARK: [number, number, number][] = [
@@ -43,6 +65,9 @@ export class EvilScene {
   private cur: [number, number, number] = [0, 0, 0];
   private darkRaf = 0;
   private hum: LoopHandle | null = null;
+  private roomTimer = 0;
+  private scaring = false;
+  private lastFaceSound = 0;
   private offResize: (() => void) | null = null;
   private marked: { el: HTMLElement; sq: string }[] = [];
   private beams: { from: Pt[]; to: Pt; until: number; born: number; power: number }[] = [];
@@ -68,7 +93,7 @@ export class EvilScene {
       this.pics.set(s, img);
       void img.decode?.().catch(() => {});
     }
-    audio.preload(['evil-laser', 'evil-blast', 'evil-scare', 'evil-hit', 'evil-lights', 'evil-hum']);
+    audio.preload(SOUNDS);
   }
 
   get active(): boolean {
@@ -100,6 +125,7 @@ export class EvilScene {
   leave(): void {
     this.life++;
     this.stopHum(300);
+    if (this.scaring) audio.unduck(300);
     cancelAnimationFrame(this.darkRaf);
     cancelAnimationFrame(this.beamRaf);
     this.beams = [];
@@ -115,13 +141,58 @@ export class EvilScene {
   // The dark and the room tone
   // ------------------------------------------------------------------
 
-  startHum(): void {
-    if (!this.hum && this.root) this.hum = audio.loop('evil-hum', this.humGain());
+  /** The hum, his music and the noises in the dark. `again` starts the music even if it seems to be running. */
+  startSound(again = false): void {
+    if (!this.root) return;
+    if (!this.hum) this.hum = audio.loop('evil-hum', this.humGain());
+    this.tune({ force: again, fadeMs: 4500 });
+    this.listen();
   }
 
+  /** The hum and the noises stop; the music is on its own. */
   stopHum(fadeMs = 600): void {
     this.hum?.stop(fadeMs);
     this.hum = null;
+    window.clearTimeout(this.roomTimer);
+  }
+
+  private tune(o: { force?: boolean; fadeMs?: number; minHoldMs?: number; mood?: Mood } = {}): void {
+    if (settings.get().musicVolume > 0.01) audio.music.play(o.mood ?? MOODS[this.level], o);
+  }
+
+  /** After the end: a song for children, from far away. */
+  lullaby(): void {
+    if (this.root) this.tune({ mood: 'calm', force: true, fadeMs: 3000 });
+  }
+
+  /** The next noise in the dark: somewhere to the left or the right, never at a regular time. */
+  private listen(): void {
+    window.clearTimeout(this.roomTimer);
+    const [lo, hi] = ROOM[this.level].every;
+    this.roomTimer = window.setTimeout(() => {
+      if (!this.hum) return;
+      const { sounds, gain } = ROOM[this.level];
+      if (!audio.background && !this.scaring) this.aside(sounds[Math.floor(Math.random() * sounds.length)], gain * (this.safe ? 0.5 : 1));
+      this.listen();
+    }, (lo + Math.random() * (hi - lo)) * 1000);
+  }
+
+  private aside(cat: string, gain: number): void {
+    audio.play(cat, { gain, pan: (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.45), rate: 0.9 + Math.random() * 0.12 });
+  }
+
+  /** A whisper at one ear. */
+  murmur(): void {
+    if (this.root) this.aside('evil-whisper', this.safe ? 0.4 : 0.9);
+  }
+
+  /** Teeth, or a crack in the neck, as his face changes. */
+  faceSound(f: Face): void {
+    const o = FACE_SOUND[f];
+    const now = performance.now();
+    if (!this.root || !o || this.scaring || now - this.lastFaceSound < (f === 'broken' ? 0 : 22_000) || Math.random() > o.chance) return;
+    this.lastFaceSound = now;
+    audio.play(o.cat, { gain: o.gain * (this.safe ? 0.5 : 1) });
   }
 
   private humGain(): number {
@@ -135,9 +206,14 @@ export class EvilScene {
     const deeper = to > this.level;
     this.level = to;
     this.root.dataset.level = String(to);
-    this.hum?.level(this.humGain(), 1500);
+    if (this.hum) {
+      this.hum.level(this.humGain(), 1500);
+      // Deeper at once; back up only after a while, so the music does not swing with every move.
+      this.tune({ fadeMs: deeper ? 2600 : 6000, minHoldMs: deeper ? 8000 : 40_000 });
+    }
     if (deeper && o.flicker && !this.safe) {
       audio.play('evil-lights', { gain: 0.55 });
+      if (to >= 2) audio.play('evil-sting', { gain: 0.6, delay: 260 });
       this.darkEl.animate([{ opacity: 1 }, { opacity: 0.25 }, { opacity: 1 }, { opacity: 0.5 }, { opacity: 1 }, { opacity: 0.1 }, { opacity: 1 }], { duration: 520, easing: 'steps(6, end)' });
     }
     const from = [...this.cur] as [number, number, number];
@@ -298,57 +374,89 @@ export class EvilScene {
     const box = this.scareEl;
     const img = this.picture(kind);
     box.className = `ev-scare on ${kind}`;
+    this.scaring = true;
+    // Nothing is as loud as the music stopping.
+    audio.duck(1, 90);
     try {
-      if (kind === 'scream') {
-        // Black for a moment, then all of it at once.
+      if (kind === 'lunge') {
+        // Black. Then he stands there and does nothing, for a while that is never the same.
         audio.play('evil-lights', { gain: 0.5 });
-        await sleep(420);
+        await sleep(650);
+        if (!alive()) return;
+        const far = this.portrait('stare');
+        far.className = 'far';
+        box.replaceChildren(far);
+        await sleep(1100 + Math.random() * 1100);
+        if (!alive()) return;
+        // He smiles.
+        const smile = this.portrait('beam');
+        smile.className = 'far';
+        box.replaceChildren(smile);
+        audio.play('evil-teeth', { gain: 0.5 });
+        await sleep(620);
         if (!alive()) return;
         box.replaceChildren(img);
-        audio.play('evil-scare', { gain: 0.5 });
-        img.animate([{ transform: 'scale(0.82)' }, { transform: 'scale(1.18)', offset: 0.16 }, { transform: 'scale(1.32)' }], { duration: 760, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)', fill: 'forwards' });
-        box.animate(shakeFrames(18), { duration: 700 });
-        await sleep(740);
-      } else if (kind === 'shadow') {
+        audio.play('evil-scare', { gain: 1 });
+        audio.play('evil-hit', { gain: 0.6 });
+        img.animate([{ transform: 'scale(0.6)' }, { transform: 'scale(1.18)', offset: 0.13 }, { transform: 'scale(1.36)' }], { duration: 860, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)', fill: 'forwards' });
+        box.animate(shakeFrames(18), { duration: 800 });
+        await sleep(840);
+      } else if (kind === 'dark') {
         // The light goes, and each time it is back someone stands closer.
         audio.play('evil-lights', { gain: 0.6 });
         await sleep(650);
         box.replaceChildren(img);
-        for (const [scale, y, light] of [[0.42, 12, 0.55], [0.72, 8, 0.75]] as const) {
+        for (const [scale, y, light, pan] of [[0.34, 12, 0.6, -0.7], [0.66, 8, 0.8, 0.7]] as const) {
           if (!alive()) return;
           img.style.transform = `translateY(${y}%) scale(${scale})`;
           img.style.opacity = String(light);
-          await sleep(620);
+          audio.play('evil-creak', { gain: 0.55, pan });
+          await sleep(780);
           img.style.opacity = '0';
-          audio.play('evil-lights', { gain: 0.45 });
-          await sleep(420);
+          audio.play('evil-lights', { gain: 0.4 });
+          await sleep(560);
         }
         if (!alive()) return;
+        // Now he is right behind the glass, and only breathes.
+        audio.play('evil-breath', { gain: 0.9 });
+        await sleep(900 + Math.random() * 500);
+        if (!alive()) return;
         img.style.opacity = '1';
-        img.style.transform = 'translateY(6%) scale(1.5)';
-        audio.play('evil-scare', { gain: 0.4 });
-        box.animate(shakeFrames(12), { duration: 520 });
-        await sleep(560);
+        img.style.transform = 'translateY(6%) scale(1.6)';
+        audio.play('evil-scare', { gain: 0.85 });
+        box.animate(shakeFrames(12), { duration: 620 });
+        await sleep(700);
       } else {
         // He is on the other side of the screen.
         box.replaceChildren(img);
-        img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 0.75, transform: 'scale(1)' }], { duration: 900, easing: 'ease-in', fill: 'forwards' });
-        await sleep(980);
+        audio.play('evil-glass', { gain: 0.8 });
+        img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 0.8, transform: 'scale(1)' }], { duration: 1900, easing: 'ease-in', fill: 'forwards' });
+        await sleep(2300);
         if (!alive()) return;
-        audio.play('evil-blast', { gain: 0.6 });
-        img.animate([{ opacity: 1, transform: 'scale(1.16)' }, { opacity: 1, transform: 'scale(1.1)' }], { duration: 480, fill: 'forwards' });
+        audio.play('evil-blast', { gain: 0.5 });
+        audio.play('evil-hit', { gain: 0.8 });
+        audio.play('evil-crack', { gain: 0.8 });
+        img.animate([{ opacity: 1, transform: 'scale(1.18)' }, { opacity: 1, transform: 'scale(1.1)' }], { duration: 480, fill: 'forwards' });
         box.animate(shakeFrames(22), { duration: 420 });
-        await sleep(620);
+        await sleep(900);
       }
       if (!alive()) return;
       box.replaceChildren();
       await sleep(kind === 'glass' ? 160 : 300);
     } finally {
+      this.scaring = false;
+      // The music finds its way back slowly.
+      audio.unduck(5000);
       if (alive()) {
         box.className = 'ev-scare';
         box.replaceChildren();
       }
     }
+  }
+
+  /** One of his portraits, as a new element. */
+  private portrait(f: Face): HTMLImageElement {
+    return h('img', { src: `${ART}${f}.webp`, alt: '', draggable: 'false' }) as HTMLImageElement;
   }
 
   /** The same pictures without the jump: they fade in and out. */
@@ -358,7 +466,7 @@ export class EvilScene {
     this.scareEl.className = `ev-scare on soft ${kind}`;
     this.scareEl.replaceChildren(img);
     const a = this.scareEl.animate([{ opacity: 0 }, { opacity: 0.85, offset: 0.4 }, { opacity: 0.85, offset: 0.65 }, { opacity: 0 }], { duration: 2400, easing: 'ease-in-out' });
-    audio.play('evil-hum', { gain: 0.5 });
+    audio.play('evil-breath', { gain: 0.4 });
     await a.finished.catch(() => {});
     if (life !== this.life || !this.root) return;
     this.scareEl.className = 'ev-scare';
@@ -369,14 +477,16 @@ export class EvilScene {
   private eye(): void {
     const img = this.picture('eye');
     img.className = 'ev-eye-pic';
+    audio.play('evil-heart', { gain: this.safe ? 0.35 : 0.7, jitter: 0 });
     this.behind.appendChild(img);
     img.animate([{ opacity: 0 }, { opacity: 0.5, offset: 0.25 }, { opacity: 0.42, offset: 0.7 }, { opacity: 0 }], { duration: 5200, easing: 'ease-in-out' }).finished.then(() => img.remove(), () => img.remove());
   }
 
   /** Someone leans in from the edge of the screen, and is gone again. */
   private peek(): void {
-    const img = this.picture('shadow');
+    const img = this.picture('dark');
     img.className = 'ev-peek';
+    audio.play('evil-breath', { gain: this.safe ? 0.35 : 0.7, pan: -0.85 });
     this.behind.appendChild(img);
     img
       .animate([{ transform: 'translateX(-62%)', opacity: 0 }, { transform: 'translateX(-46%)', opacity: 0.9, offset: 0.35 }, { transform: 'translateX(-44%)', opacity: 0.9, offset: 0.9 }, { transform: 'translateX(-44%)', opacity: 0 }], { duration: 3600, easing: 'ease-out' })
@@ -388,10 +498,10 @@ export class EvilScene {
   // ------------------------------------------------------------------
 
   /** A picture, his last words and the count. Resolves with a tap or after a while. */
-  async card(pic: 'king' | 'shadow' | 'defeat', words: string, stats: string[], hint: string): Promise<void> {
+  async card(pic: 'king' | 'dark' | 'broken', words: string, stats: string[], hint: string): Promise<void> {
     if (!this.root) return;
     const life = this.life;
-    const img = pic === 'defeat' ? (h('img', { src: `${ART}defeat.webp`, alt: '', draggable: 'false' }) as HTMLImageElement) : this.picture(pic);
+    const img = pic === 'broken' ? this.portrait(pic) : this.picture(pic);
     this.cardEl.className = `ev-card on ${pic}`;
     this.cardEl.replaceChildren(img, h('div', { class: 'ev-card-text' }, h('p', { class: 'ev-words' }, words.replace(/[~*]/g, '').replace(/\s+/g, ' ').trim()), h('ul', {}, stats.map((s) => h('li', {}, s))), h('small', {}, hint)));
     let tapped!: () => void;

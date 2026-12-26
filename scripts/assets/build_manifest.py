@@ -2,6 +2,9 @@
 
 Usage: python3 -I build_manifest.py <assets_root> <sfx_build.json> <music_build.json>
 
+Run evil_audio.py afterwards: it adds Evil Gotham's recordings, his music and
+their credits to both files.
+
 Per-file SFX `gain` is a loudness correction so that variants inside one
 category sit at a similar perceived loudness: the category median of the
 max-momentary loudness (EBU R128, 400 ms) is the reference, and each file

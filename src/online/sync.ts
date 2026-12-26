@@ -90,10 +90,27 @@ export function samePosition(a: string, b: string): boolean {
   return pa[0] === pb[0] && (pa[1] ?? 'w') === (pb[1] ?? 'w');
 }
 
+/** What stands on the 64 squares of a FEN placement ('' = empty), a8 first. */
+function cellsOf(fen: string): string[] {
+  const out: string[] = [];
+  for (const ch of fen.trim().split(/\s+/)[0]) {
+    if (ch === '/') continue;
+    if (ch >= '1' && ch <= '8') for (let i = 0; i < Number(ch); i++) out.push('');
+    else out.push(ch);
+  }
+  return out;
+}
+
+const cellAt = (sq: string) => (8 - Number(sq[1])) * 8 + sq.charCodeAt(0) - 97;
+
 /**
  * The moves that take the position `from` to `to` (missed TV messages).
  * `last`, when known, is the final move (the feed's last move). Searches up
  * to `maxDepth` moves; null when there is no such line.
+ *
+ * Every move changes only a few squares, so a line that has drifted further
+ * from the target than the moves left could repair is dropped at once. That
+ * keeps even four missing moves cheap enough for the UI thread.
  */
 export function findPath(from: string, to: string, maxDepth = 2, last?: string): string[] | null {
   let c: Chess;
@@ -104,6 +121,9 @@ export function findPath(from: string, to: string, maxDepth = 2, last?: string):
   }
   if (samePosition(c.fen(), to)) return [];
   const target = to.trim().split(/\s+/);
+  const goal = cellsOf(to);
+  if (goal.length !== 64) return null;
+  let nodes = 150;
   const reach = (depth: number): string[] | null => {
     if (last) {
       // Try the known last move here.
@@ -111,8 +131,24 @@ export function findPath(from: string, to: string, maxDepth = 2, last?: string):
       const lastUci = playUci(probe, last);
       if (lastUci && samePosition(probe.fen(), to)) return [lastUci];
     } else if (samePosition(c.fen(), to)) return [];
-    if (depth === 0) return null;
+    if (depth === 0 || nodes-- <= 0) return null;
+    const now = cellsOf(c.fen());
+    let off = 0;
+    for (let i = 0; i < 64; i++) if (now[i] !== goal[i]) off++;
+    // The moves still to come after this one, the known last move included. A move changes
+    // two squares; en passant one more, castling two more (once per side).
+    const after = depth - 1 + (last ? 1 : 0);
+    const rights = c.fen().split(' ')[2];
+    const castles = (/[KQ]/.test(rights) ? 1 : 0) + (/[kq]/.test(rights) ? 1 : 0);
+    const most = after * 2 + 2 * Math.min(after, castles) + (after ? 1 : 0);
     for (const m of c.moves({ verbose: true })) {
+      const a = cellAt(m.from);
+      const b = cellAt(m.to);
+      const put = m.promotion ? (m.color === 'w' ? m.promotion.toUpperCase() : m.promotion) : now[a];
+      const change = (goal[a] === '' ? 0 : 1) - (now[a] === goal[a] ? 0 : 1) + (put === goal[b] ? 0 : 1) - (now[b] === goal[b] ? 0 : 1);
+      // The rook of a castling and a pawn taken en passant are not counted here: allow for them.
+      const extra = m.flags.includes('k') || m.flags.includes('q') ? 2 : m.flags.includes('e') ? 1 : 0;
+      if (off + change - extra > most) continue;
       c.move(m);
       // Without a known last move, a line can only end on the target with the right side to move.
       const ok = last || depth > 1 || c.fen().split(' ')[1] === (target[1] ?? 'w');

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Game } from '../../src/core/game.ts';
 import { planErase } from '../../src/evil/brain.ts';
 import { allAnswers, allLines, speak } from '../../src/evil/lines.ts';
@@ -87,4 +88,32 @@ test('mates are read from his side, and a piece on its third trip is noticed', (
   assert.equal(sameAgain(g.plies), false);
   g.move({ from: 'g5', to: 'f3' });
   assert.equal(sameAgain(g.plies), true);
+});
+
+const ASSETS = new URL('../../public/assets/', import.meta.url);
+const there = (file: string) => readFileSync(new URL(file, ASSETS), 'utf8').length > 0;
+
+test('every face he makes has its picture', () => {
+  const source = readFileSync(new URL('../../src/evil/lines.ts', import.meta.url), 'utf8');
+  const faces = new Set([...source.matchAll(/L\('\w+', '(\w+)'/g)].map((m) => m[1]));
+  assert.ok(faces.size >= 6);
+  for (const f of [...faces, 'lunge', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
+});
+
+test('his music and sounds are there, credited, and only his', () => {
+  const m = JSON.parse(readFileSync(new URL('manifest.json', ASSETS), 'utf8'));
+  const his = m.music.filter((x: { world?: string }) => x.world === 'evil');
+  for (const mood of ['calm', 'tense', 'intense', 'epic']) assert.ok(his.some((x: { mood: string }) => x.mood === mood), mood);
+  assert.ok(m.music.every((x: { id: string; world?: string }) => x.id.startsWith('evil-') === (x.world === 'evil')));
+  const used = new Set([...['scene', 'mode'].map((f) => readFileSync(new URL(`../../src/evil/${f}.ts`, import.meta.url), 'utf8')).join('').matchAll(/'(evil-(?!scene)\w+)'/g)].map((x) => x[1]));
+  const credits = m.credits.map((c: { what: string }) => c.what).join('\n');
+  const synthesized = ['evil-laser', 'evil-blast', 'evil-hit', 'evil-lights', 'evil-hum'];
+  for (const cat of used) {
+    assert.ok(m.sfx[cat]?.length, cat);
+    for (const e of m.sfx[cat]) {
+      assert.ok(there(e.file), e.file);
+      if (!synthesized.includes(cat)) assert.ok(credits.includes(e.file.split('/').pop().replace('.ogg', '')), `no credit for ${e.file}`);
+    }
+  }
+  for (const x of his) assert.ok(there(x.file) && credits.includes(x.file), x.file);
 });

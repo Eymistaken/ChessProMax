@@ -23,8 +23,11 @@ import type { Classification, Color, PieceType } from '../analysis/types.ts';
 import { buildFen, fenOk, isAttacked, attackersOf, kingAttacked, other, parseFen, SQUARES, VALUE, type Position } from '../gpt/position.ts';
 import type { AnswerKey, Face, Line, LineKey } from './lines.ts';
 
-/** loud: scream, shadow, glass. quiet: eye (while he asks something) and peek (someone in the dark corner). */
-export type Scare = 'scream' | 'shadow' | 'glass' | 'eye' | 'peek';
+/** loud: lunge, dark, glass. quiet: eye (while he asks something) and peek (someone in the dark corner). */
+export type Scare = 'lunge' | 'dark' | 'glass' | 'eye' | 'peek';
+
+/** What two of them were called in games saved before 1.16. */
+const OLD_SCARES: Record<string, Scare> = { scream: 'lunge', shadow: 'dark' };
 
 export type QuestionId =
   | 'elo'
@@ -143,7 +146,7 @@ export function restoreEvil(raw: unknown): EvilState {
   const f = freshState();
   if (!raw || typeof raw !== 'object' || (raw as EvilState).v !== 1) return f;
   const s = { ...f, ...(raw as EvilState) };
-  return { ...s, undone: [...(s.undone ?? [])], scares: [...(s.scares ?? [])], asked: { ...(s.asked ?? {}) } };
+  return { ...s, undone: [...(s.undone ?? [])], scares: (s.scares ?? []).map((k) => OLD_SCARES[k] ?? k), asked: { ...(s.asked ?? {}) } };
 }
 
 /** What the review shows about a finished game. */
@@ -423,7 +426,7 @@ export class EvilBrain {
     if (s.doom > was) {
       const line: LineKey = s.doom === 3 ? 'lost' : s.doom === 2 ? 'losing' : 'slipping';
       B.push({ do: 'dark', level: this.darkness });
-      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['shadow', 'glass', 'scream']), wait(700));
+      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['dark', 'glass', 'lunge']), wait(700));
       B.push(say(line, { name: m.name }));
       spoke();
       return out;
@@ -526,7 +529,7 @@ export class EvilBrain {
       B.push(wait(900));
       if (first || this.chance(0.4)) B.push(this.goodBad(m));
       else if (hot) B.push(say('whatWasThat'));
-      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['scream', 'glass', 'shadow']), wait(500));
+      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['lunge', 'glass', 'dark']), wait(500));
       out.after.push(say(hot && !first ? 'takeBackAngry' : 'takeBack'));
       if (hot) this.vent();
       // The game itself goes back to where it was.
@@ -543,7 +546,7 @@ export class EvilBrain {
 
     B.push(wait(700));
     if (this.mayScare(m) && this.chance(0.5)) {
-      B.push(this.scare(m, ['scream', 'shadow', 'glass']), wait(600), say('willPay'));
+      B.push(this.scare(m, ['lunge', 'dark', 'glass']), wait(600), say('willPay'));
     } else if (s.anger >= 70) {
       B.push(say('tirade'), wait(500), say('willPay'));
       this.vent();
@@ -705,7 +708,7 @@ export class EvilBrain {
 
   private closer(came: boolean): Beat[] {
     const s = this.state;
-    const kind: Scare = came ? 'scream' : 'glass';
+    const kind: Scare = came ? 'lunge' : 'glass';
     s.scares.push(kind);
     return came ? [wait(1700), { do: 'scare', kind }, wait(900), say('afterScare')] : [say('closerNo'), wait(1300), { do: 'scare', kind }, wait(800), say('afterScare')];
   }

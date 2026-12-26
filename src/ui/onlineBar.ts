@@ -21,12 +21,19 @@ interface BarState {
   claimDraw: (() => void) | null;
   /** TV: cinematic or plain view, and the switch between them. */
   tvView: { plain: boolean; set: (plain: boolean) => void } | null;
+  /** TV: who has been thinking since when, so a quiet board does not look frozen. */
+  thinking: { name: string; since: number } | null;
 }
+
+/** Nobody is said to be thinking before this (ms). */
+const THINK_AFTER = 5000;
 
 export class OnlineBar {
   readonly el: HTMLElement = h('div', { class: 'lx-bar', role: 'status', 'aria-live': 'polite' });
-  private s: BarState = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null };
+  private s: BarState = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null, thinking: null };
   private timer = 0;
+  private thinkEl = h('span', { class: 'lx-think', 'aria-hidden': 'true' });
+  private thinkTimer = 0;
 
   constructor(parent: HTMLElement = document.body) {
     parent.appendChild(this.el);
@@ -34,7 +41,8 @@ export class OnlineBar {
 
   /** Clears everything (a new game, or back to the menu). */
   reset(): void {
-    this.s = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null };
+    this.s = { link: 'off', tv: null, offers: {}, pending: null, gone: null, claimDraw: null, tvView: null, thinking: null };
+    this.tickThinking();
     this.render();
   }
 
@@ -53,6 +61,25 @@ export class OnlineBar {
   setTvView(view: BarState['tvView']): void {
     this.s.tvView = view;
     this.render();
+  }
+
+  /** TV: the player to move, and since when (Date.now()). Null when nobody is. */
+  setThinking(t: BarState['thinking']): void {
+    this.s.thinking = t;
+    this.tickThinking();
+  }
+
+  private tickThinking(): void {
+    window.clearTimeout(this.thinkTimer);
+    const t = this.s.thinking;
+    const ms = t ? Date.now() - t.since : 0;
+    const show = !!t && ms >= THINK_AFTER;
+    this.thinkEl.classList.toggle('on', show);
+    if (t && show) {
+      const s = Math.floor(ms / 1000);
+      this.thinkEl.textContent = `${lt('tvThinking', { name: t.name })} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+    if (t) this.thinkTimer = window.setTimeout(() => this.tickThinking(), show ? 1000 - (ms % 1000) : THINK_AFTER - ms);
   }
 
   /** The opponent offers something; `answer` sends the reply. */
@@ -116,6 +143,7 @@ export class OnlineBar {
           { class: 'lx-bar-row lx-bar-tv' + (s.tv.lost ? ' lost' : '') },
           h('span', { class: 'lx-live' }, h('i'), lt(s.tv.delayed || s.tv.lost ? 'tvDelayed' : 'tvLive')),
           h('span', {}, s.tv.lost ? lt('tvLost') : lt('tvWatching', { channel: s.tv.channel })),
+          this.thinkEl,
           s.tvView ? this.viewSwitch(s.tvView) : null,
         ),
       );

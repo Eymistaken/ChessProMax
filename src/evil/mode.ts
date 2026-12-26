@@ -82,6 +82,7 @@ export class EvilMode {
       audio.play('evil-hit', { gain: this.scene.safe ? 0.25 : 0.6 });
       if (!this.scene.safe) host.fx().shake(0.22);
     };
+    this.panel.onFace = (f) => this.scene.faceSound(f);
   }
 
   /** The current game has him in it. */
@@ -191,13 +192,20 @@ export class EvilMode {
     this.host.world(true);
     this.panel.show(true);
     this.scene.dark(this.brain.darkness, { instant: true });
-    if (!this.game?.result) this.scene.startHum();
+    this.panel.settle(this.brain.darkness);
+    if (!this.game?.result) this.scene.startSound();
+  }
+
+  /** The light goes down with the game, and his face with the light. */
+  private darken(level: number): void {
+    this.scene.dark(level, { flicker: true });
+    this.panel.settle(level);
   }
 
   /** A saved game goes on (the sound could not start before the first tap). */
   resume(g: Game): void {
     this.scene.stopHum(0);
-    this.scene.startHum();
+    this.scene.startSound(true);
     this.greet(g, 'resume');
   }
 
@@ -240,7 +248,7 @@ export class EvilMode {
           this.panel.setFace(b.face);
           break;
         case 'dark':
-          this.scene.dark(b.level, { flicker: true });
+          this.darken(b.level);
           break;
         case 'mark':
           this.scene.mark(b.sq);
@@ -252,13 +260,14 @@ export class EvilMode {
           await this.scene.scare(b.kind);
           break;
         case 'say':
+          if (b.line.key === 'behindYou') this.scene.murmur();
           await this.panel.say(speak(b.line, this.lang), { hold: list[0]?.do === 'wait' || list[0]?.do === 'ask' ? 420 : undefined });
           break;
         case 'ask': {
           const a = await this.ask(b.q, alive);
           if (a === undefined || !alive()) return;
           list.unshift(...brain.answered(b.q, a));
-          this.scene.dark(brain.darkness, { flicker: true });
+          this.darken(brain.darkness);
           this.host.persist();
           break;
         }
@@ -284,6 +293,7 @@ export class EvilMode {
       this.scene.mark(q.mark);
     }
     try {
+      if (q.id === 'closer') audio.play('evil-breath', { gain: 0.9 });
       await panel.say(line, { hold: 60 });
       if (!alive()) return undefined;
       const picked = panel.ask(q.answers.map((a) => ({ id: a.id, label: this.label(a) })), q.id, q.patience);
@@ -311,7 +321,7 @@ export class EvilMode {
   /** The chosen answer stays in view for a moment. */
   private async settle(a: string, alive: Alive): Promise<string | undefined> {
     this.open = null;
-    this.panel.setFace('idle');
+    this.panel.relax();
     await this.sleep(380, alive);
     return alive() ? a : undefined;
   }
@@ -334,7 +344,11 @@ export class EvilMode {
   private async impatience(g: Game, alive: Alive): Promise<void> {
     const base = g.isTimed && g.tc ? Math.max(12_000, Math.min(45_000, g.tc.initialMs / 14)) : 45_000;
     for (let step = 0; step < 3; step++) {
-      await this.sleep(base * (step === 0 ? 1 : 1.3), alive);
+      const ms = base * (step === 0 ? 1 : 1.3);
+      // The player looks at the board for a while. When they look back, his face is a little different.
+      await this.sleep(ms * 0.6, alive);
+      if (alive() && !this.open) this.panel.creep();
+      await this.sleep(ms * 0.4, alive);
       if (!alive() || !(await this.free(g, alive)) || !this.brain) return;
       await this.play(this.brain.idle({ step, ply: g.plies.length, timed: g.isTimed, scares: this.scares }), alive);
     }
@@ -352,7 +366,7 @@ export class EvilMode {
     this.panel.cancel();
     // What he said last is over with the move: silence until he has something new to say.
     void this.panel.say(null);
-    this.panel.setFace('idle');
+    this.panel.relax();
     this.scene.unmark();
   }
 
@@ -454,7 +468,7 @@ export class EvilMode {
       spared: !!pick?.spared,
       scares: this.scares,
     });
-    this.scene.dark(brain.darkness, { flicker: true });
+    this.darken(brain.darkness);
     this.host.persist();
     void this.playerTime(g, beats);
   }
@@ -515,7 +529,7 @@ export class EvilMode {
   }
 
   /** One shot: the eyes light up, the beams hit, and `onHit` changes the board in the same frame. */
-  private async shot(sq: string, power: number, onHit: () => void, face: Face = 'fire'): Promise<void> {
+  private async shot(sq: string, power: number, onHit: () => void, face: Face = 'lamps'): Promise<void> {
     this.panel.wake();
     this.panel.setFace(face);
     this.panel.charge(true);
@@ -558,7 +572,7 @@ export class EvilMode {
         else if (!board.pieceAt(plan.sq)) board.addPiece(plan.sq, plan.color, plan.piece);
       });
       this.scene.unmark();
-      this.panel.setFace('idle');
+      this.panel.relax();
     });
   }
 
@@ -592,6 +606,7 @@ export class EvilMode {
         if (!alive()) return;
         this.scene.dark(3);
         this.scene.stopHum(400);
+        audio.music.stop(600);
         window.addEventListener('pointerdown', skip);
         if (r.reason === 'checkmate') await this.massacre(g, alive);
         window.removeEventListener('pointerdown', skip);
@@ -599,19 +614,21 @@ export class EvilMode {
         this.scene.cutBlack(true);
         await this.sleep(this.scene.safe ? 500 : 700, alive);
         if (!alive()) return;
+        this.scene.lullaby();
         const words = last?.do === 'say' ? speak(last.line, this.lang).text : '';
-        await this.scene.card(r.reason === 'checkmate' ? 'king' : 'shadow', words, this.count(g, brain), t('evilTap'));
+        await this.scene.card(r.reason === 'checkmate' ? 'king' : 'dark', words, this.count(g, brain), t('evilTap'));
       } else {
         await this.play(beats, alive);
         if (!alive()) return;
         if (!draw) {
           // He lost. The picture does not hold.
-          this.panel.setFace('defeat');
+          this.panel.setFace('broken');
           audio.play('evil-lights', { gain: 0.7 });
           await this.sleep(900, alive);
           if (!alive()) return;
           this.scene.cutBlack(true);
-          await this.scene.card('defeat', t('evilBeaten'), this.count(g, brain), t('evilTap'));
+          this.scene.lullaby();
+          await this.scene.card('broken', t('evilBeaten'), this.count(g, brain), t('evilTap'));
         }
       }
     } finally {
@@ -639,7 +656,7 @@ export class EvilMode {
     const squares = [...board.pieces].filter(([, v]) => v.color === player && v.type !== 'k').map(([sq]) => sq);
     const king = g.kingSquare(player);
     this.panel.wake();
-    this.panel.setFace('fire');
+    this.panel.setFace('lamps');
     this.panel.charge(true);
     await this.sleep(500, alive);
     const step = this.scene.safe ? 190 : 85;
@@ -655,8 +672,11 @@ export class EvilMode {
     this.panel.charge(false);
     if (!alive()) return;
     if (king) this.scene.mark(king);
-    this.panel.setFace('grin');
-    await this.sleep(this.quit ? 200 : 1300, alive);
+    this.panel.setFace('beam');
+    // It builds up, stops dead, and then he shoots.
+    const riser = !this.quit && !this.scene.safe;
+    if (riser) audio.play('evil-riser', { gain: 0.7, jitter: 0 });
+    await this.sleep(this.quit ? 200 : riser ? 3050 : 1300, alive);
     this.scene.unmark();
     if (!alive() || !king) return;
     await this.shot(king, 1.9, () => board.detach(king)?.destroy());

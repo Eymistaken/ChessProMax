@@ -26,6 +26,8 @@ export interface MusicEntry {
   loop?: boolean;
   /** Seasonal track: only played while that season runs (see core/season.ts). */
   season?: string;
+  /** Belongs to a world of its own (Evil Gotham): only heard there, and nothing else is. */
+  world?: string;
 }
 
 export interface Manifest {
@@ -750,9 +752,18 @@ export class MusicPlayer {
 
   /** The season in effect (set by the app); seasonal tracks play only then. */
   season: string | null = null;
+  private world: string | null = null;
+
+  /** Into a world with its own music (null: back out). What was playing stops. */
+  setWorld(world: string | null, fadeMs = 600): void {
+    if (world === this.world) return;
+    this.world = world;
+    this.stop(fadeMs);
+  }
 
   private tracksFor(mood: Mood): MusicEntry[] {
-    const all = this.engine.manifest.music.filter((m) => !m.season || m.season === this.season);
+    if (this.world) return this.engine.manifest.music.filter((m) => m.world === this.world && m.mood === mood);
+    const all = this.engine.manifest.music.filter((m) => !m.world && (!m.season || m.season === this.season));
     // In season, its own tracks take a mood they suit most of the time (always on the title screen's calm).
     const seasonal = this.season ? all.filter((m) => m.season === this.season && m.mood === mood) : [];
     if (seasonal.length && (mood === 'calm' || Math.random() < 0.6)) return seasonal;
@@ -779,7 +790,7 @@ export class MusicPlayer {
     this.ensureDecks();
     const now = performance.now();
     if (!opts.force && this.mood === mood && this.current) return;
-    if (!opts.force && now - this.lastSwitch < (opts.minHoldMs ?? 0)) return;
+    if (!opts.force && this.current && now - this.lastSwitch < (opts.minHoldMs ?? 0)) return;
     const list = this.tracksFor(mood);
     if (!list.length) return;
     const fresh = list.filter((t) => !this.recent.includes(t.id));
@@ -932,7 +943,8 @@ export class MusicPlayer {
         d.gain.gain.linearRampToValueAtTime(0.0001, t + fadeMs / 1000);
       } else this.fadeElement(d.el, 0, fadeMs);
       const el = d.el;
-      window.setTimeout(() => el.pause(), fadeMs + 80);
+      // Unless the next track has started on it by then.
+      window.setTimeout(() => !d.entry && el.pause(), fadeMs + 80);
       d.entry = null;
     }
     this.current = null;

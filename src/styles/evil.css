@@ -114,7 +114,7 @@
 .ev-eye {
   --s: var(--face);
   position: absolute;
-  top: calc(var(--s) * 0.375);
+  top: calc(var(--s) * 0.378);
   left: calc(50% + var(--s) * var(--dx));
   width: calc(var(--s) * 0.3);
   height: calc(var(--s) * 0.3);
@@ -128,11 +128,11 @@
 }
 
 .ev-eye-l {
-  --dx: -0.102;
+  --dx: -0.1035;
 }
 
 .ev-eye-r {
-  --dx: 0.101;
+  --dx: 0.1035;
 }
 
 .ev-face.charged .ev-eye {
@@ -494,6 +494,8 @@ html.evil-world .move.gpt-illegal {
   width: max(100vw, 100vh);
   transform: translate(-50%, -50%);
   mix-blend-mode: screen;
+  /* No red glow: a pale eye that only looks is worse. */
+  filter: grayscale(1) contrast(1.15);
 }
 
 .ev-peek {
@@ -556,6 +558,8 @@ html.evil-world .move.gpt-illegal {
 
 .ev-scare.on {
   display: grid;
+  /* One cell as large as the screen: a wider picture sticks out evenly on both sides. */
+  grid-template: 100% / 100%;
   place-items: center;
 }
 
@@ -566,8 +570,16 @@ html.evil-world .move.gpt-illegal {
   mask-image: linear-gradient(#0000, #000 5%);
 }
 
-.ev-scare.shadow img {
+.ev-scare.dark img {
   width: 100vmin;
+}
+
+/* He stands at the end of the room. The portrait is cut off at the chest: that part stays in the dark. */
+.ev-scare img.far {
+  width: 34vmin;
+  filter: brightness(0.62) saturate(0.5);
+  -webkit-mask-image: radial-gradient(52% 58% at 50% 42%, #000 62%, #0000);
+  mask-image: radial-gradient(52% 58% at 50% 42%, #000 62%, #0000);
 }
 
 /* --- The last picture --------------------------------------------------------- */
@@ -594,7 +606,7 @@ html.evil-world .move.gpt-illegal {
   animation: ev-rise 1.6s ease-out both;
 }
 
-.ev-card.defeat img {
+.ev-card.broken img {
   animation: ev-rise 1.2s ease-out both, ev-broken 3.4s steps(1) 1.2s infinite;
 }
 
@@ -654,7 +666,7 @@ html.evil-world .move.gpt-illegal {
 
 html.calm .ev-bubble.shake,
 html.calm .ev-mark::before,
-html.calm .ev-card.defeat img,
+html.calm .ev-card.broken img,
 html.calm .evil-scene[data-level='3'] .ev-dark {
   animation: none;
 }
@@ -662,7 +674,7 @@ html.calm .evil-scene[data-level='3'] .ev-dark {
 @media (prefers-reduced-motion: reduce) {
   .ev-bubble.shake,
   .ev-mark::before,
-  .ev-card.defeat img,
+  .ev-card.broken img,
   .evil-scene[data-level='3'] .ev-dark {
     animation: none;
   }

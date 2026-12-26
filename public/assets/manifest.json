@@ -990,12 +990,17 @@
       {
         "file": "sfx/evil-scare/evil-scare-1.ogg",
         "gain": 1.0,
-        "durationMs": 1050
+        "durationMs": 2000
       },
       {
         "file": "sfx/evil-scare/evil-scare-2.ogg",
         "gain": 1.0,
-        "durationMs": 1050
+        "durationMs": 2200
+      },
+      {
+        "file": "sfx/evil-scare/evil-scare-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2600
       }
     ],
     "evil-hit": [
@@ -1017,6 +1022,134 @@
         "file": "sfx/evil-hum/evil-hum-1.ogg",
         "gain": 1.0,
         "durationMs": 6000
+      }
+    ],
+    "evil-sting": [
+      {
+        "file": "sfx/evil-sting/evil-sting-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2200
+      },
+      {
+        "file": "sfx/evil-sting/evil-sting-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2050
+      },
+      {
+        "file": "sfx/evil-sting/evil-sting-3.ogg",
+        "gain": 1.0,
+        "durationMs": 4200
+      },
+      {
+        "file": "sfx/evil-sting/evil-sting-4.ogg",
+        "gain": 1.0,
+        "durationMs": 2200
+      }
+    ],
+    "evil-whisper": [
+      {
+        "file": "sfx/evil-whisper/evil-whisper-1.ogg",
+        "gain": 1.0,
+        "durationMs": 3400
+      },
+      {
+        "file": "sfx/evil-whisper/evil-whisper-2.ogg",
+        "gain": 1.0,
+        "durationMs": 3600
+      },
+      {
+        "file": "sfx/evil-whisper/evil-whisper-3.ogg",
+        "gain": 1.0,
+        "durationMs": 4200
+      },
+      {
+        "file": "sfx/evil-whisper/evil-whisper-4.ogg",
+        "gain": 1.0,
+        "durationMs": 3600
+      }
+    ],
+    "evil-breath": [
+      {
+        "file": "sfx/evil-breath/evil-breath-1.ogg",
+        "gain": 1.0,
+        "durationMs": 1750
+      },
+      {
+        "file": "sfx/evil-breath/evil-breath-2.ogg",
+        "gain": 1.0,
+        "durationMs": 4400
+      },
+      {
+        "file": "sfx/evil-breath/evil-breath-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2750
+      }
+    ],
+    "evil-creak": [
+      {
+        "file": "sfx/evil-creak/evil-creak-1.ogg",
+        "gain": 1.0,
+        "durationMs": 3100
+      },
+      {
+        "file": "sfx/evil-creak/evil-creak-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2600
+      },
+      {
+        "file": "sfx/evil-creak/evil-creak-3.ogg",
+        "gain": 1.0,
+        "durationMs": 1800
+      },
+      {
+        "file": "sfx/evil-creak/evil-creak-4.ogg",
+        "gain": 1.0,
+        "durationMs": 1250
+      }
+    ],
+    "evil-teeth": [
+      {
+        "file": "sfx/evil-teeth/evil-teeth-1.ogg",
+        "gain": 1.0,
+        "durationMs": 1950
+      },
+      {
+        "file": "sfx/evil-teeth/evil-teeth-2.ogg",
+        "gain": 1.0,
+        "durationMs": 1500
+      }
+    ],
+    "evil-crack": [
+      {
+        "file": "sfx/evil-crack/evil-crack-1.ogg",
+        "gain": 1.0,
+        "durationMs": 620
+      },
+      {
+        "file": "sfx/evil-crack/evil-crack-2.ogg",
+        "gain": 1.0,
+        "durationMs": 530
+      }
+    ],
+    "evil-glass": [
+      {
+        "file": "sfx/evil-glass/evil-glass-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2800
+      }
+    ],
+    "evil-riser": [
+      {
+        "file": "sfx/evil-riser/evil-riser-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2900
+      }
+    ],
+    "evil-heart": [
+      {
+        "file": "sfx/evil-heart/evil-heart-1.ogg",
+        "gain": 1.0,
+        "durationMs": 5360
       }
     ]
   },
@@ -1179,6 +1312,66 @@
       "durationSec": 91.9,
       "loop": true,
       "season": "xmas"
+    },
+    {
+      "id": "evil-come-play",
+      "file": "music/evil-come-play.ogg",
+      "title": "Come Play with Me",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Come%20Play%20with%20Me.mp3",
+      "mood": "calm",
+      "durationSec": 127.8,
+      "loop": true,
+      "world": "evil"
+    },
+    {
+      "id": "evil-unnatural",
+      "file": "music/evil-unnatural.ogg",
+      "title": "Unnatural Situation",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Unnatural%20Situation.mp3",
+      "mood": "tense",
+      "durationSec": 157.7,
+      "loop": true,
+      "world": "evil"
+    },
+    {
+      "id": "evil-darkest-child",
+      "file": "music/evil-darkest-child.ogg",
+      "title": "Darkest Child",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Darkest%20Child.mp3",
+      "mood": "intense",
+      "durationSec": 168.0,
+      "loop": true,
+      "world": "evil"
+    },
+    {
+      "id": "evil-house-of-leaves",
+      "file": "music/evil-house-of-leaves.ogg",
+      "title": "The House of Leaves",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20House%20of%20Leaves.mp3",
+      "mood": "epic",
+      "durationSec": 198.1,
+      "loop": true,
+      "world": "evil"
+    },
+    {
+      "id": "evil-right-behind-you",
+      "file": "music/evil-right-behind-you.ogg",
+      "title": "Right Behind You",
+      "artist": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Right%20Behind%20You.mp3",
+      "mood": "epic",
+      "durationSec": 150.0,
+      "loop": true,
+      "world": "evil"
     }
   ],
   "credits": [
@@ -2081,6 +2274,174 @@
       "author": "Reto Stöckli, NASA Earth Observatory (NASA/GSFC)",
       "license": "NASA media usage guidelines",
       "source": "https://svs.gsfc.nasa.gov/2915/"
+    },
+    {
+      "what": "SFX \"JumpscareSound_Remake_Freesound.wav\" (freesound #753746) -> evil-scare-1",
+      "author": "TheTVBunny",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/TheTVBunny/sounds/753746/"
+    },
+    {
+      "what": "SFX \"Shock Stab 12\" (freesound #578382) -> evil-scare-2",
+      "author": "nomiqbomi",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/nomiqbomi/sounds/578382/"
+    },
+    {
+      "what": "SFX \"Jumpscare\" (freesound #814050) -> evil-scare-3",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/814050/"
+    },
+    {
+      "what": "SFX \"Dissonant Piano Sting 8\" (freesound #578358) -> evil-sting-1",
+      "author": "nomiqbomi",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/nomiqbomi/sounds/578358/"
+    },
+    {
+      "what": "SFX \"Spooky Stinger\" (freesound #640854) -> evil-sting-2",
+      "author": "ChristopherJngs",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/ChristopherJngs/sounds/640854/"
+    },
+    {
+      "what": "SFX \"Creepy Bells\" (freesound #683665) -> evil-sting-3",
+      "author": "CogFireStudios",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/CogFireStudios/sounds/683665/"
+    },
+    {
+      "what": "SFX \"Ringer Stinger\" (freesound #721432) -> evil-sting-4",
+      "author": "9voltplasma",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/9voltplasma/sounds/721432/"
+    },
+    {
+      "what": "SFX \"Four_Voices_Whispering_6.wav\" (freesound #193812) -> evil-whisper-1, evil-whisper-2",
+      "author": "geoneo0",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/geoneo0/sounds/193812/"
+    },
+    {
+      "what": "SFX \"Four_Voices_Whispering.wav\" (freesound #143902) -> evil-whisper-3",
+      "author": "geoneo0",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/geoneo0/sounds/143902/"
+    },
+    {
+      "what": "SFX \"indistinctwhispering.wav\" (freesound #377743) -> evil-whisper-4",
+      "author": "BlueSiren",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/BlueSiren/sounds/377743/"
+    },
+    {
+      "what": "SFX \"inhale/exhale.wav\" (freesound #273979) -> evil-breath-1",
+      "author": "superEGsonic",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/superEGsonic/sounds/273979/"
+    },
+    {
+      "what": "SFX \"Ghost Breath.wav\" (freesound #338344) -> evil-breath-2",
+      "author": "Argon098",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Argon098/sounds/338344/"
+    },
+    {
+      "what": "SFX \"Ominous breathe\" (freesound #221800) -> evil-breath-3",
+      "author": "draperz",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/draperz/sounds/221800/"
+    },
+    {
+      "what": "SFX \"Door Creak\" (freesound #607912) -> evil-creak-1, evil-creak-4",
+      "author": "IENBA",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/IENBA/sounds/607912/"
+    },
+    {
+      "what": "SFX \"Creaking Floorboards 13 Long Slow\" (freesound #802595) -> evil-creak-2",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/802595/"
+    },
+    {
+      "what": "SFX \"Creaky Door Closing Slowly\" (freesound #590950) -> evil-creak-3",
+      "author": "Rudmer_Rotteveel",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Rudmer_Rotteveel/sounds/590950/"
+    },
+    {
+      "what": "SFX \"Chattering Teeth\" (freesound #517676) -> evil-teeth-1",
+      "author": "danlucaz",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/danlucaz/sounds/517676/"
+    },
+    {
+      "what": "SFX \"Teeth chattering.wav\" (freesound #238258) -> evil-teeth-2",
+      "author": "ChildProof_Food",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/ChildProof_Food/sounds/238258/"
+    },
+    {
+      "what": "SFX \"BreakingNeck.wav\" (freesound #144159) -> evil-crack-1",
+      "author": "cinevid",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/cinevid/sounds/144159/"
+    },
+    {
+      "what": "SFX \"knuckles cracking.wav\" (freesound #217656) -> evil-crack-2",
+      "author": "Reitanna",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Reitanna/sounds/217656/"
+    },
+    {
+      "what": "SFX \"Glass Cleaning Squeak.wav\" (freesound #540146) -> evil-glass-1",
+      "author": "aidansamuel",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/aidansamuel/sounds/540146/"
+    },
+    {
+      "what": "SFX \"dark riser buildup\" (freesound #683667) -> evil-riser-1",
+      "author": "CogFireStudios",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/CogFireStudios/sounds/683667/"
+    },
+    {
+      "what": "SFX \"SLOW HEARTBEAT\" (freesound #249716) -> evil-heart-1",
+      "author": "daandraait",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/daandraait/sounds/249716/"
+    },
+    {
+      "what": "Music \"Come Play with Me\" (music/evil-come-play.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Come%20Play%20with%20Me.mp3"
+    },
+    {
+      "what": "Music \"Unnatural Situation\" (music/evil-unnatural.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Unnatural%20Situation.mp3"
+    },
+    {
+      "what": "Music \"Darkest Child\" (music/evil-darkest-child.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Darkest%20Child.mp3"
+    },
+    {
+      "what": "Music \"The House of Leaves\" (music/evil-house-of-leaves.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20House%20of%20Leaves.mp3"
+    },
+    {
+      "what": "Music \"Right Behind You\" (music/evil-right-behind-you.ogg)",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "license": "CC BY 4.0",
+      "source": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Right%20Behind%20You.mp3"
     }
   ]
 }

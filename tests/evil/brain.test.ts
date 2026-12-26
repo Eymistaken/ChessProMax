@@ -283,3 +283,8 @@ test('every answer to every question leads somewhere', () => {
     }
   }
 });
+
+test('a game saved before the scares were renamed still knows which ones were used', () => {
+  const s = restoreEvil({ ...freshState(), scares: ['scream', 'shadow', 'glass', 'peek'] });
+  assert.deepEqual(s.scares, ['lunge', 'dark', 'glass', 'peek']);
+});

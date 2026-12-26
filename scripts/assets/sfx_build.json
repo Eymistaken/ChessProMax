@@ -2715,24 +2715,6 @@
    "synthesized": true
   }
  ],
- "evil-scare": [
-  {
-   "file": "sfx/evil-scare/evil-scare-1.ogg",
-   "durationMs": 1050,
-   "lufs": -1.5,
-   "credits": [],
-   "notes": "",
-   "synthesized": true
-  },
-  {
-   "file": "sfx/evil-scare/evil-scare-2.ogg",
-   "durationMs": 1050,
-   "lufs": -1.5,
-   "credits": [],
-   "notes": "",
-   "synthesized": true
-  }
- ],
  "evil-hit": [
   {
    "file": "sfx/evil-hit/evil-hit-1.ogg",

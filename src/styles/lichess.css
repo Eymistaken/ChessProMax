@@ -1706,6 +1706,20 @@ span.lx-game-board {
   outline-offset: -2px;
 }
 
+/* Who is thinking, and for how long: a quiet board is not a frozen one. */
+.lx-think {
+  display: none;
+  color: var(--gold);
+  letter-spacing: 0.08em;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lx-think.on {
+  display: inline;
+}
+
 .lx-bar-tv.lost {
   border-left-color: var(--muted);
 }

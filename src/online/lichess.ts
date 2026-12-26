@@ -226,6 +226,10 @@ export interface ExportedGame {
   initialFen?: string;
   /** Seconds. */
   clock?: { initial: number; increment: number; totalTime?: number };
+  /** Hundredths of a second left after every move (on request). */
+  clocks?: number[];
+  /** When the last move was played (ms since 1970). */
+  lastMoveAt?: number;
   players?: { white?: { user?: LightUser; rating?: number; aiLevel?: number }; black?: { user?: LightUser; rating?: number; aiLevel?: number } };
 }
 
@@ -631,7 +635,7 @@ export const api = {
   tvChannels: (signal?: AbortSignal) => call<Record<string, TvChannelJson>>('/api/tv/channels', { auth: false, signal }),
   /** A game's moves (SAN) and players; for a game in progress the last plies may be missing. */
   exportGame: (gameId: string, signal?: AbortSignal) =>
-    call<ExportedGame>(`/game/export/${gameId}`, { query: { moves: true, tags: false, clocks: false, evals: false, opening: false }, auth: false, signal }),
+    call<ExportedGame>(`/game/export/${gameId}`, { query: { moves: true, tags: false, clocks: true, evals: false, opening: false }, auth: false, signal }),
 };
 
 export interface ChallengeOptions {

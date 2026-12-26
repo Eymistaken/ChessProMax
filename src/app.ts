@@ -46,7 +46,7 @@ import { api, completeLogin, stream, LICHESS, LichessError, type EventGame, type
 import { GameLink, isFinished, movesOf } from './online/gameLink.ts';
 import { completeFen, playerLabel, resultOf, timeControlOf, tvLabel } from './online/mapping.ts';
 import { diffMoves, normalizeMoves, plyOf, samePosition } from './online/sync.ts';
-import { tvPath, tvSnapshot } from './online/tv.ts';
+import { tvClocks, tvPath, tvSnapshot, tvUnderway } from './online/tv.ts';
 import { fairFacts } from './online/fairplay.ts';
 import { lt, type LKey } from './online/strings.ts';
 import { LichessLobby, type LobbyTab } from './ui/lichessLobby.ts';
@@ -110,6 +110,10 @@ interface TvState {
   behind: number;
   /** Moves queued whose animations have not started yet. */
   waiting: number;
+  /** The names card of a new game is on. */
+  intro: boolean;
+  /** The feed has sent something: a silence after that is only a player thinking. */
+  heard: boolean;
   token: number;
 }
 
@@ -1603,15 +1607,14 @@ export class App {
     return this.applyForced(g, input, 80, shoot);
   }
 
-  /** The New Year decorations, the music and the warm backdrop go while he is here. */
+  /** The New Year decorations, the game's music (he has his own) and the warm backdrop go while he is here. */
   private setEvilWorld(on: boolean): void {
     if (on === this.evilWorld) return;
     const pieces = shownPieceSet(settings.get());
     this.evilWorld = season.muted = on;
     if (shownPieceSet(settings.get()) !== pieces) void this.showPieceSet();
     document.documentElement.classList.toggle('evil-world', on);
-    if (on) audio.music.stop(30);
-    audio.music.setEnabled(!on);
+    audio.music.setWorld(on ? 'evil' : null, on ? 30 : 600);
     this.director.musicOn = settings.get().musicVolume > 0.01 && !on;
     if (!on) this.stage.setAmbience();
     this.syncSeason();
@@ -2083,10 +2086,11 @@ export class App {
 
   /**
    * Plays a move on the board. `remote`: it came from Lichess (the opponent's
-   * move, or a TV move); `quick`: no cinematic (catching up); `onSettled`:
-   * called once its animations are over.
+   * move, or a TV move); `quick`: no cinematic (catching up); `jump`: far
+   * behind, the board goes to the live position at once; `onSettled`: called
+   * once its animations are over.
    */
-  private async applyMove(input: MoveInput, opts: { remote?: boolean; quick?: boolean | (() => boolean); onSettled?: () => void } = {}): Promise<void> {
+  private async applyMove(input: MoveInput, opts: { remote?: boolean; quick?: boolean | (() => boolean); jump?: () => boolean; onSettled?: () => void } = {}): Promise<void> {
     const g = this.game!;
     // Every move plays on the live board: browsing ends here (queued before the move's animation).
     this.leaveHistory();
@@ -2153,7 +2157,8 @@ export class App {
       const quick = typeof opts.quick === 'function' ? opts.quick() : opts.quick;
       // Lichess TV in the plain view: the piece just moves, as on Lichess.
       // Evil Gotham allows no fanfare: moves stay small, and a mate is only a move until his own ending.
-      if (this.tvPlain(g) || (evil && facts.isMate)) await this.animatePly(applied.ply, true);
+      if (opts.jump?.()) this.director.clearBadge();
+      else if (this.tvPlain(g) || (evil && facts.isMate)) await this.animatePly(applied.ply, true);
       else await this.director.playMove({
         facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : evil ? 1 : undefined,
         rookSacrifice: !fair && !quick && !evil && acceptedRookSacrifice(g.plies, plyIndex, facts),
@@ -3216,7 +3221,7 @@ export class App {
     this.banner.clear();
     if (this.mode === 'replay') this.stopHighlights();
     this.leaveLichess();
-    const st: TvState = { channel, stream: null, retry: 0, gameId: null, chain: Promise.resolve(), self: false, behind: 0, waiting: 0, token: ++this.tvToken };
+    const st: TvState = { channel, stream: null, retry: 0, gameId: null, chain: Promise.resolve(), self: false, behind: 0, waiting: 0, intro: false, heard: false, token: ++this.tvToken };
     this.tv = st;
     toast(lt('connecting'), 1800);
     this.tvConnect(st);
@@ -3230,6 +3235,7 @@ export class App {
       path,
       (m) => {
         if (this.tv !== st || st.stream !== handle) return;
+        st.heard = true;
         if (m.t === 'featured') st.retry = 0;
         st.chain = st.chain.then(() => this.tvMessage(st, m)).catch((err) => console.warn('[tv]', err));
       },
@@ -3242,13 +3248,19 @@ export class App {
     st.stream = handle;
     handle.done.then(
       () => this.tvRetry(st, handle),
-      (err: unknown) => this.tvRetry(st, handle, (err as LichessError)?.status === 429 ? 61_000 : undefined),
+      (err: unknown) => this.tvRetry(st, handle, (err as LichessError)?.status === 429 ? 61_000 : undefined, (err as Error)?.message === 'stream stalled'),
     );
   }
 
-  private async tvRetry(st: TvState, handle: StreamHandle, ms?: number): Promise<void> {
+  private async tvRetry(st: TvState, handle: StreamHandle, ms?: number, quiet = false): Promise<void> {
     if (this.tv !== st || st.stream !== handle) return;
     st.stream = null;
+    if (quiet && st.heard) {
+      // Nobody moved for a while: a new connection sends the position again, and there is nothing to tell the player.
+      st.heard = false;
+      this.tvConnect(st);
+      return;
+    }
     if (st.gameId) this.bar.setTv({ channel: this.channelName(st.channel), lost: true });
     // A successful HTTP response alone does not mean the feed works. Between
     // attempts, get the current game of this exact channel using finite requests.
@@ -3380,18 +3392,33 @@ export class App {
     this.refreshHud();
     this.hud.show(true);
     g.setPaused(false);
-    // The featured message gives both players the same time (the side shown at the bottom): the next move corrects it.
+    // The featured message gives both players the same time: the export knows better, and the next move corrects both.
     const secs = (d.orientation === 'black' ? black : white)?.seconds;
-    if (tc && secs !== undefined) g.setServerClocks(secs * 1000, secs * 1000, g.plies.length >= 2);
+    const underway = tvUnderway(g.startFen, g.plies.length);
+    const left = tvClocks(ex, g.fen) ?? (secs !== undefined ? { w: secs * 1000, b: secs * 1000 } : null);
+    if (tc && left) g.setServerClocks(left.w, left.b, underway);
     this.bar.reset();
     this.bar.setTv({ channel: this.channelName(st.channel), lost: false });
     this.paintTvView();
+    this.tvThinking(g, underway ? ex?.lastMoveAt : undefined);
     if (st.self) toast(lt('tvYouPlay'), 3200);
     else this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    // The names card is for a game that begins: one joined in the middle is shown at once.
+    if (g.plies.length > 1 || underway) return;
+    st.intro = true;
     void this.enqueue(async () => {
-      if (this.game !== g || this.tvPlain(g)) return;
+      if (this.game !== g || this.tvPlain(g) || g.plies.length > 1) return;
       await this.director.playIntro({ w: names.w.toUpperCase(), b: names.b.toUpperCase() }, `LICHESS TV · ${this.channelName(st.channel)}`.toUpperCase());
-    });
+    }).finally(() => (st.intro = false));
+  }
+
+  /** The strip says who is thinking. `since`: when the last move was played, if that is known (ms since 1970). */
+  private tvThinking(g: Game, since?: number): void {
+    const name = (g.turn === 'w' ? g.names.w : g.names.b).replace(/\s*\([^)]*\)$/, '');
+    const now = Date.now();
+    // The server's time against this device's: anything odd counts from now.
+    const at = since !== undefined && now - since >= 0 && now - since < 30 * 60_000 ? since : now;
+    this.bar.setThinking(g.isOver ? null : { name, since: at });
   }
 
   /** Lichess TV in the plain view: no animation at all, the pieces just move. */
@@ -3451,7 +3478,8 @@ export class App {
     const fen = completeFen(d.fen, g.turn === 'w' ? 'b' : 'w');
     this.tvCatchUp(st, g, fen, d.lm);
     const cur = this.game;
-    if (cur && cur.tc && !cur.isOver && d.wc !== undefined && d.bc !== undefined) cur.setServerClocks(d.wc * 1000, d.bc * 1000, cur.plies.length >= 2);
+    if (cur && cur.tc && !cur.isOver && d.wc !== undefined && d.bc !== undefined) cur.setServerClocks(d.wc * 1000, d.bc * 1000, tvUnderway(cur.startFen, cur.plies.length));
+    if (cur) this.tvThinking(cur);
   }
 
   /** Plays the moves from the board's position to the live one; rebuilds when there is no such line. */
@@ -3472,7 +3500,7 @@ export class App {
     }
     // Live, not behind: a new move cuts the running cinematic short, and a move
     // that still has others waiting behind it when its turn comes plays without one.
-    if (st.behind >= 1 || path.length > 1) this.director.skip();
+    if (st.intro || st.behind >= 1 || path.length > 1) this.director.skip();
     path.forEach((u) => {
       st.behind++;
       st.waiting++;
@@ -3482,7 +3510,8 @@ export class App {
       };
       void this.applyMove(
         { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as PieceType | undefined },
-        { remote: true, quick, onSettled: () => (st.behind = Math.max(0, st.behind - 1)) },
+        // A slow device or a tab that was in the background: never play a queue of old moves.
+        { remote: true, quick, jump: () => st.waiting >= 2, onSettled: () => (st.behind = Math.max(0, st.behind - 1)) },
       );
     });
   }

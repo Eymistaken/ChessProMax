@@ -12,7 +12,10 @@ import { audio } from '../audio/audio.ts';
 import type { Delivery, Face, Spoken } from './lines.ts';
 
 export const ART = (import.meta.env?.BASE_URL || './') + 'assets/evil/';
-export const FACES: Face[] = ['idle', 'angry', 'fire', 'rage', 'grin', 'defeat'];
+export const FACES: Face[] = ['idle', 'stare', 'smile', 'grin', 'beam', 'gape', 'lamps', 'broken'];
+
+/** The face he waits with at each level of darkness. Nothing announces the change. */
+export const RESTING: Face[] = ['idle', 'stare', 'smile', 'grin'];
 
 /** Characters per second and the length of a `~` pause (ms) for each way of talking. */
 const PACE: Record<Delivery, { cps: number; pause: number }> = {
@@ -32,8 +35,8 @@ type Pt = { x: number; y: number };
 
 /** Where the eyes are in every portrait, as fractions of the image. */
 const EYES: Pt[] = [
-  { x: 0.398, y: 0.375 },
-  { x: 0.601, y: 0.375 },
+  { x: 0.3965, y: 0.378 },
+  { x: 0.6035, y: 0.378 },
 ];
 
 /** Splits a line into parts between pauses; `em` marks the words he leans on. */
@@ -68,6 +71,10 @@ export class EvilPanel {
   private idleTimer = 0;
   /** Called when a shouted part appears. */
   onShout: (() => void) | null = null;
+  /** Called when his face changes. */
+  onFace: ((f: Face) => void) | null = null;
+  /** The face he waits with (see RESTING). */
+  private rest: Face = 'idle';
   /** 1 = normal, 2 = twice as fast (short clocks). */
   speed = 1;
 
@@ -110,7 +117,8 @@ export class EvilPanel {
   reset(): void {
     this.cancel();
     this.say(null);
-    this.setFace('idle');
+    this.rest = 'idle';
+    this.relax();
     this.charge(false);
     this.el.classList.remove('idle', 'asking');
   }
@@ -127,7 +135,25 @@ export class EvilPanel {
     this.scheduleIdle();
   }
 
+  /** Sets how bad his resting face is; it shows at once when he is not saying anything. */
+  settle(level: number): void {
+    const was = this.rest;
+    this.rest = RESTING[Math.max(0, Math.min(RESTING.length - 1, level))];
+    if (this.el.dataset.face === was && !this.talking) this.relax();
+  }
+
+  /** Back to the face he waits with. */
+  relax(): void {
+    this.setFace(this.rest);
+  }
+
+  /** While the player looks at the board: one step worse than his resting face. */
+  creep(): void {
+    this.setFace(RESTING[RESTING.indexOf(this.rest) + 1] ?? 'beam');
+  }
+
   setFace(f: Face): void {
+    if (this.el.dataset.face !== f) this.onFace?.(f);
     this.el.dataset.face = f;
     for (const [k, img] of this.imgs) img.classList.toggle('on', k === f);
   }
@@ -180,7 +206,7 @@ export class EvilPanel {
     }
     this.over.textContent = (o.over ?? '').replace(/[~*]/g, '').replace(/\s+/g, ' ').trim();
     this.bubble.dataset.d = s.delivery;
-    this.setFace(s.face);
+    this.setFace(s.face === 'idle' ? this.rest : s.face);
     this.text.replaceChildren(...spans.flatMap((p, i) => (i ? [document.createTextNode(' '), ...p] : p)));
     this.text.setAttribute('aria-label', parts.map((p) => p.map((c) => c.ch).join('')).join(' '));
     this.bubble.classList.remove('empty');

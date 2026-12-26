@@ -9,10 +9,11 @@ build_manifest.py picks them up. Needs numpy and ffmpeg with libvorbis.
   sweeping down, a band of noise on top and a short sub thump.
 - evil-blast: six detuned copies of the zap a few milliseconds apart, with a
   heavier sub: the one shot that rebuilds the whole board.
-- evil-scare: the blast's harshness held for most of a second.
 - evil-hit: the thump under a shouted line.
 - evil-lights: a breaker falling and a tube dying: the lights go out.
 - evil-hum: a seamless, very quiet hiss with a low hum (looped by the game).
+
+His other sounds are recordings: see evil_audio.py.
 """
 import json
 import os
@@ -111,28 +112,6 @@ def blast(seed):
     return np.stack(out, 1)
 
 
-def scare(seed):
-    r = np.random.default_rng(seed)
-    sec = 1.05
-    t = t_axis(sec)
-    n = len(t)
-    out = []
-    for side in range(2):
-        x = np.zeros(n)
-        # A cluster of close, wobbling tones: nothing in it can resolve.
-        for f in (311, 330, 466, 494, 932, 988, 1397, 1480, 2217, 2349):
-            f *= 1 + r.uniform(-0.012, 0.012)
-            wob = 1 + 0.02 * np.sin(2 * np.pi * r.uniform(5, 11) * t + r.uniform(0, 6))
-            x += saw(2 * np.pi * np.cumsum(f * wob) / SR) * r.uniform(0.6, 1)
-        x /= 6
-        x += 0.7 * band_noise(sec, 1800, 7000)
-        x += 1.1 * np.sin(sweep(120, 38, sec, 1.5)) * np.exp(-t / 0.35)
-        e = np.exp(-np.maximum(0, t - 0.42) / 0.16)
-        e[:int(SR * 0.004)] *= np.linspace(0, 1, int(SR * 0.004))
-        out.append(clip(x, 1.6) * e)
-    return np.stack(out, 1)
-
-
 def hit():
     sec = 0.34
     t = t_axis(sec)
@@ -173,7 +152,6 @@ def hum():
 FILES = {
     "evil-laser": [zap(), zap(1300, 190, 0.05, 0.02), zap(980, 140, 0.07, 0.028), zap(1400, 210, 0.045, 0.016, 1.04)],
     "evil-blast": [blast(3), blast(8)],
-    "evil-scare": [scare(5), scare(12)],
     "evil-hit": [hit()],
     "evil-lights": [lights()],
     "evil-hum": [hum()],

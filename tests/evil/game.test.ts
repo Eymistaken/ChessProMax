@@ -100,6 +100,15 @@ test('every face he makes has its picture', () => {
   for (const f of [...faces, 'lunge', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
 });
 
+test('no screen asks for a picture of his that is gone', () => {
+  // By name only inside evil/ (checked against the files), through portrait() everywhere else.
+  for (const f of ['ui/menu', 'ui/hud', 'ui/gameover', 'ui/settingsPanel', 'app', 'evil/panel', 'evil/scene', 'evil/mode']) {
+    const source = readFileSync(new URL(`../../src/${f}.ts`, import.meta.url), 'utf8');
+    for (const [, name] of source.matchAll(/(?:ART\}|assets\/evil\/)([\w-]+)\.webp/g)) assert.ok(there(`evil/${name}.webp`), `${f}.ts: ${name}.webp`);
+    for (const [, name] of source.matchAll(/\bportrait\('(\w+)'\)/g)) assert.ok(there(`evil/${name}.webp`), `${f}.ts: ${name}`);
+  }
+});
+
 test('his music and sounds are there, credited, and only his', () => {
   const m = JSON.parse(readFileSync(new URL('manifest.json', ASSETS), 'utf8'));
   const his = m.music.filter((x: { world?: string }) => x.world === 'evil');

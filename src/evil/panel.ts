@@ -12,6 +12,8 @@ import { audio } from '../audio/audio.ts';
 import type { Delivery, Face, Spoken } from './lines.ts';
 
 export const ART = (import.meta.env?.BASE_URL || './') + 'assets/evil/';
+/** The picture of a face. Go through this and not a file name: a face that is gone then fails the type check. */
+export const portrait = (f: Face): string => `${ART}${f}.webp`;
 export const FACES: Face[] = ['idle', 'stare', 'smile', 'grin', 'beam', 'gape', 'lamps', 'broken'];
 
 /** The face he waits with at each level of darkness. Nothing announces the change. */
@@ -102,7 +104,7 @@ export class EvilPanel {
 
   /** Loads the portraits (once), so a face never pops in late. */
   load(): void {
-    for (const [f, img] of this.imgs) if (!img.src) img.src = `${ART}${f}.webp`;
+    for (const [f, img] of this.imgs) if (!img.src) img.src = portrait(f);
   }
 
   show(on: boolean): void {

@@ -16,7 +16,7 @@ import { audio, type LoopHandle, type Mood } from '../audio/audio.ts';
 import type { Stage } from '../render/stage.ts';
 import type { Scare } from './brain.ts';
 import type { Face } from './lines.ts';
-import { ART } from './panel.ts';
+import { ART, portrait } from './panel.ts';
 
 type Pt = { x: number; y: number };
 
@@ -456,7 +456,7 @@ export class EvilScene {
 
   /** One of his portraits, as a new element. */
   private portrait(f: Face): HTMLImageElement {
-    return h('img', { src: `${ART}${f}.webp`, alt: '', draggable: 'false' }) as HTMLImageElement;
+    return h('img', { src: portrait(f), alt: '', draggable: 'false' }) as HTMLImageElement;
   }
 
   /** The same pictures without the jump: they fade in and out. */

@@ -8,7 +8,7 @@ import { renderChampionPicker, type ChampionPick } from './champions.ts';
 import { CHAMPIONSHIP_POSITIONS, loadProgress } from '../core/championship.ts';
 import { mountUpdateCard } from './updateCard.ts';
 import { season } from '../core/season.ts';
-import { ART as EVIL_ART } from '../evil/panel.ts';
+import { portrait } from '../evil/panel.ts';
 
 export interface MenuHandlers {
   resume(): void;
@@ -221,7 +221,7 @@ export class Menu {
         h('small', {}, desc),
       );
     const evilCard = oppCard('evil', t('evilCard'), t('evilCardDesc'), '');
-    evilCard.querySelector('.pc-glyph')!.appendChild(h('img', { src: `${EVIL_ART}angry.webp`, alt: '', draggable: 'false' }));
+    evilCard.querySelector('.pc-glyph')!.appendChild(h('img', { src: portrait('grin'), alt: '', draggable: 'false' }));
     const normalCards = [oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'), oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞')];
     const funCards = [oppCard('gpt', t('gptCard'), t('gptCardDesc'), '?!'), evilCard];
     const oppCards = [...normalCards, ...funCards];

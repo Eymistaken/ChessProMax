@@ -1,0 +1,25 @@
+# ChessProMax web version: https://chesspromaxx.netlify.app
+#
+# This folder is copied to the root of the `site` branch, next to the built
+# game, by .github/workflows/site.yml whenever a release is published.
+# Netlify is linked to this repository with `site` as its production branch
+# and deploys that branch as it is: nothing is built on Netlify.
+[build]
+  publish = "."
+
+# Game assets (sounds, music, piece sets, engine) change rarely.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/engine/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"

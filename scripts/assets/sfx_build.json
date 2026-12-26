@@ -2662,5 +2662,105 @@
    "notes": "loopable",
    "synthesized": false
   }
+ ],
+ "evil-laser": [
+  {
+   "file": "sfx/evil-laser/evil-laser-1.ogg",
+   "durationMs": 104,
+   "lufs": -11.8,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  },
+  {
+   "file": "sfx/evil-laser/evil-laser-2.ogg",
+   "durationMs": 90,
+   "lufs": -12.3,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  },
+  {
+   "file": "sfx/evil-laser/evil-laser-3.ogg",
+   "durationMs": 118,
+   "lufs": -11.2,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  },
+  {
+   "file": "sfx/evil-laser/evil-laser-4.ogg",
+   "durationMs": 81,
+   "lufs": -12.8,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
+ ],
+ "evil-blast": [
+  {
+   "file": "sfx/evil-blast/evil-blast-1.ogg",
+   "durationMs": 620,
+   "lufs": -3.4,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  },
+  {
+   "file": "sfx/evil-blast/evil-blast-2.ogg",
+   "durationMs": 620,
+   "lufs": -3.6,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
+ ],
+ "evil-scare": [
+  {
+   "file": "sfx/evil-scare/evil-scare-1.ogg",
+   "durationMs": 1050,
+   "lufs": -1.5,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  },
+  {
+   "file": "sfx/evil-scare/evil-scare-2.ogg",
+   "durationMs": 1050,
+   "lufs": -1.5,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
+ ],
+ "evil-hit": [
+  {
+   "file": "sfx/evil-hit/evil-hit-1.ogg",
+   "durationMs": 340,
+   "lufs": -11.7,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
+ ],
+ "evil-lights": [
+  {
+   "file": "sfx/evil-lights/evil-lights-1.ogg",
+   "durationMs": 1150,
+   "lufs": -13.4,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
+ ],
+ "evil-hum": [
+  {
+   "file": "sfx/evil-hum/evil-hum-1.ogg",
+   "durationMs": 6000,
+   "lufs": -18.7,
+   "credits": [],
+   "notes": "",
+   "synthesized": true
+  }
  ]
 }

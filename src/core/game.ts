@@ -93,13 +93,13 @@ export interface PlyRecord {
 /**
 /**
  * Who plays the other side: a second person on this device, the computer
- * (Stockfish, or the ChatGPT parody: persona 'gpt', Stockfish underneath), a
+ * (Stockfish, or one of the parodies: persona 'gpt' or 'evil', Stockfish underneath), a
  * player on Lichess (`color` is this player's side), or nobody here at all
  * (a Lichess TV game being watched).
  */
 export type OpponentSpec =
   | { kind: 'human' }
-  | { kind: 'ai'; level: number; color: Color; persona?: 'gpt' }
+  | { kind: 'ai'; level: number; color: Color; persona?: 'gpt' | 'evil' }
   | {
       kind: 'lichess';
       gameId: string;
@@ -129,9 +129,11 @@ export interface SavedGame {
   result: GameResult | null;
   /** The ChatGPT opponent's state of mind (see gpt/brain.ts). */
   gpt?: unknown;
+  /** Evil Gotham's (see evil/brain.ts). */
+  evil?: unknown;
 }
 
-/** A move that broke the rules: the position after it is written over the board. */
+/** A move that broke the rules (ChatGPT, or Evil Gotham's laser): the position after it is written over the board. */
 export interface ForcedInput {
   from: string;
   to: string;
@@ -224,6 +226,8 @@ export class Game {
   challenge: string | null = null;
   /** The ChatGPT opponent's state, saved with the game. */
   gptState: unknown = null;
+  /** Set while (and after) Evil Gotham is the opponent. */
+  evilState: unknown = null;
 
   /** performance.now() when the running clock last started counting. */
   private runningSince: number | null = null;
@@ -644,6 +648,7 @@ export class Game {
       opponent: this.opponent,
       ...(this.challenge ? { challenge: this.challenge } : {}),
       ...(this.gptState ? { gpt: this.gptState } : {}),
+      ...(this.evilState ? { evil: this.evilState } : {}),
     };
   }
 
@@ -651,6 +656,7 @@ export class Game {
     const g = new Game({ tc: saved.tc, names: saved.names, startFen: saved.startFen, id: saved.id, opponent: saved.opponent, challenge: saved.challenge ?? null });
     g.createdAt = saved.createdAt;
     g.gptState = saved.gpt ?? null;
+    g.evilState = saved.evil ?? null;
     for (const p of saved.plies) {
       try {
         if (p.gpt?.illegal) g.chess.load(p.fenAfter);

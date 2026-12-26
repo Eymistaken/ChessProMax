@@ -95,19 +95,23 @@ export type ForcedKind =
   | 'revert'
   | 'pass';
 
-/** Stored on a ply the ChatGPT opponent made (or broke). */
+/** Stored on a ply the ChatGPT opponent made (or broke), and on Evil Gotham's laser moves. */
 export interface GptPlyInfo {
   /** The move broke the rules (the position was written over). */
   illegal?: boolean;
-  kind?: ForcedKind | 'legal';
+  kind?: ForcedKind | 'legal' | 'laser';
   /** It said check (or mate) when there was none. */
   claim?: 'check' | 'mate';
   /** How a rule-breaking move plays out on the board (history steps and the highlights reel). */
   anim?: ForcedAnim;
 }
 
-/** The parts of a rule-breaking move its animation needs. */
-export type ForcedAnim = Pick<ForcedMove, 'kind' | 'from' | 'to' | 'piece' | 'color' | 'realFrom' | 'was' | 'captured' | 'jumped' | 'diff'>;
+/**
+ * The parts of a rule-breaking move its animation needs. 'laser' is Evil
+ * Gotham's: his laser took a piece off the board, or put one of his back
+ * (evil/brain.ts).
+ */
+export type ForcedAnim = Pick<ForcedMove, 'from' | 'to' | 'piece' | 'color' | 'realFrom' | 'was' | 'captured' | 'jumped' | 'diff'> & { kind: ForcedKind | 'laser' };
 
 export function animOf(f: ForcedMove): ForcedAnim {
   const { kind, from, to, piece, color, realFrom, was, captured, jumped, diff } = f;

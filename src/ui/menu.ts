@@ -8,6 +8,7 @@ import { renderChampionPicker, type ChampionPick } from './champions.ts';
 import { CHAMPIONSHIP_POSITIONS, loadProgress } from '../core/championship.ts';
 import { mountUpdateCard } from './updateCard.ts';
 import { season } from '../core/season.ts';
+import { ART as EVIL_ART } from '../evil/panel.ts';
 
 export interface MenuHandlers {
   resume(): void;
@@ -207,7 +208,7 @@ export class Menu {
       presetCard('cinematic', t('presetCinematic'), t('presetCinematicDesc'), 'II'),
       presetCard('chaos', t('presetChaos'), t('presetChaosDesc'), 'III'),
     ];
-    // Opponent: a second person on this device, or Stockfish.
+    // Opponent: a second person on this device, Stockfish, or one of the parodies (a group of their own: just for fun).
     let opp: Opponent = s.opponent;
     let level = Math.max(1, Math.min(8, s.aiLevel || 3));
     let side: 'w' | 'b' | 'random' = s.aiSide;
@@ -219,11 +220,11 @@ export class Menu {
         h('b', {}, title),
         h('small', {}, desc),
       );
-    const oppCards = [
-      oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'),
-      oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞'),
-      oppCard('gpt', t('gptCard'), t('gptCardDesc'), '?!'),
-    ];
+    const evilCard = oppCard('evil', t('evilCard'), t('evilCardDesc'), '');
+    evilCard.querySelector('.pc-glyph')!.appendChild(h('img', { src: `${EVIL_ART}angry.webp`, alt: '', draggable: 'false' }));
+    const normalCards = [oppCard('human', t('twoPlayers'), t('twoPlayersDesc'), '♟♙'), oppCard('ai', t('vsComputer'), t('vsComputerDesc'), '♞')];
+    const funCards = [oppCard('gpt', t('gptCard'), t('gptCardDesc'), '?!'), evilCard];
+    const oppCards = [...normalCards, ...funCards];
     const levelBtns = BOT_LEVELS.map((L) => {
       const b = h('button', { class: 'tc-chip lvl-chip', onclick: () => { audio.ui('ui-click'); level = L.level; paintOpp(); } }, h('b', {}, String(L.level)), h('small', {}, `~${L.elo}`));
       (b as any)._lv = L.level;
@@ -244,12 +245,27 @@ export class Menu {
     const levelRow = h('div', { class: 'tc-row lvl-row' }, levelBtns);
     // The ChatGPT mode is a joke and says so up front.
     const gptNote = h('div', { class: 'gpt-menu-note', role: 'note' }, h('b', {}, t('gptNoteTitle')), h('p', {}, t('gptNote')));
+    // So is this one, and it can startle: the warning comes with the switch that turns the scares off.
+    let scares = s.evilScares;
+    const scareBtns = ([[true, t('evilScaresOn')], [false, t('evilScaresOff')]] as const).map(([v, label]) => {
+      const b = h('button', { class: 'seg-btn', onclick: () => { audio.ui('ui-click'); scares = v; settings.update({ evilScares: v }); paintOpp(); } }, label);
+      (b as any)._v = v;
+      return b;
+    });
+    const evilNote = h(
+      'div',
+      { class: 'gpt-menu-note evil-menu-note', role: 'note' },
+      h('b', {}, t('evilNoteTitle')),
+      h('p', {}, t('evilNote')),
+      h('div', { class: 'evil-scares' }, h('span', {}, t('evilScares')), h('div', { class: 'seg' }, scareBtns)),
+    );
     const aiBox = h(
       'div',
       { class: 'ai-box' },
       levelLabel,
       levelRow,
       gptNote,
+      evilNote,
       h('div', { class: 'ng-sub' }, t('playAs')),
       h('div', { class: 'seg' }, sideBtns),
     );
@@ -263,10 +279,12 @@ export class Menu {
       oppCards.forEach((c) => c.classList.toggle('on', c.dataset.o === opp));
       levelBtns.forEach((b) => b.classList.toggle('on', (b as any)._lv === level));
       sideBtns.forEach((b) => b.classList.toggle('on', (b as any)._v === side));
-      const computer = opp === 'ai' || opp === 'gpt';
+      scareBtns.forEach((b) => b.classList.toggle('on', (b as any)._v === scares));
+      const computer = opp !== 'human';
       aiBox.style.display = computer ? '' : 'none';
       levelLabel.style.display = levelRow.style.display = opp === 'ai' ? '' : 'none';
       gptNote.style.display = opp === 'gpt' ? '' : 'none';
+      evilNote.style.display = opp === 'evil' ? '' : 'none';
       namesHuman.style.display = computer ? 'none' : '';
       namesAi.style.display = computer ? '' : 'none';
       namesLabel.textContent = computer ? t('yourName') : `${t('white')} ${t('vs')} ${t('black')}`;
@@ -276,13 +294,18 @@ export class Menu {
       if (this.selectedTc === 'custom') tc = makeTimeControl(this.custom.min, this.custom.inc, 'custom');
       else if (this.selectedTc !== 'untimed') tc = TIME_CONTROLS.find((x) => x.id === this.selectedTc) ?? null;
       audio.ui('ui-confirm');
-      if (opp === 'ai' || opp === 'gpt') {
+      if (opp !== 'human') {
         const you = youIn.value.trim();
         const humanColor = side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : side;
         const color = humanColor === 'w' ? 'b' : 'w';
         if (opp === 'gpt') {
           settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'gpt', aiSide: side });
           this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level: 3, color, persona: 'gpt' } });
+          return;
+        }
+        if (opp === 'evil') {
+          settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'evil', aiSide: side });
+          this.hnd.start({ tc, names: { w: you, b: you }, opponent: { kind: 'ai', level: 8, color, persona: 'evil' } });
           return;
         }
         settings.update({ names: { ...settings.get().names, w: you }, lastTimeControl: this.selectedTc, opponent: 'ai', aiLevel: level, aiSide: side });
@@ -300,7 +323,10 @@ export class Menu {
         h('header', { class: 'composer-head' }, h('h2', {}, t('newGame')), h('button', { class: 'icon-btn', onclick: () => { audio.ui('ui-close'); this.composer.classList.remove('open'); }, 'aria-label': t('close') }, icon('close'))),
         // Body and foot are `display: contents` on desktop; on phones the body scrolls under a fixed start button.
         h('div', { class: 'composer-body' },
-        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('opponent')), h('div', { class: 'presets opp-cards' }, oppCards), aiBox),
+        h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('opponent')), 
+          h('div', { class: 'ng-sub opp-group' }, t('oppNormal')), h('div', { class: 'presets opp-cards' }, normalCards),
+          h('div', { class: 'ng-sub opp-group' }, t('oppFun')), h('div', { class: 'presets opp-cards' }, funCards),
+          aiBox),
         h('div', { class: 'ng-block' }, h('div', { class: 'ng-label' }, t('timeControl')),
           h('div', { class: 'tc-groups' },
             groups.map((g) => h('div', { class: 'tc-group' }, h('span', { class: 'tc-group-label' }, g.label), h('div', { class: 'tc-row' }, TIME_CONTROLS.filter((x) => x.family === g.key).map((x) => chip(x.id, x.id))))),

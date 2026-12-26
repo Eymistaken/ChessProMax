@@ -5,7 +5,7 @@ import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
 import { Analyst, terminalState } from './analysis/lines.ts';
 import { DEFAULT_ENGINE, engineInitTimeoutMs, engineModel, engineTransport, installedEngines, type EngineId } from './analysis/engines.ts';
 import { winPercent } from './analysis/score.ts';
-import { Game, START_FEN, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec } from './core/game.ts';
+import { Game, START_FEN, type MoveInput, type SavedGame, type TimeControl, type AppliedMove, type PlyRecord, type OpponentSpec, type ForcedInput } from './core/game.ts';
 import { settings, type Settings } from './core/settings.ts';
 import { loadJSON, saveJSON, saveJSONSoon, flushSaves, quitApp, toggleFullscreen, setFullscreen, isTauri } from './core/storage.ts';
 import { t, colorName, type TKey } from './core/i18n.ts';
@@ -29,13 +29,14 @@ import { Review } from './ui/gameover.ts';
 import { openSettings } from './ui/settingsPanel.ts';
 import { ask, pickPromotion, curtain, toast, SkipPill } from './ui/overlays.ts';
 import { h, icon } from './ui/dom.ts';
+import { Texture } from 'pixi.js';
 import { ATTRACT_GAMES } from './core/famous.ts';
 import { deviceTier, isPhone, isTouch, platform } from './core/platform.ts';
 import { onAndroidBack } from './core/android.ts';
 import { updater } from './core/updater.ts';
 import { Chronicle, persona, resetStoryMemory, storyBeats, tellStory, type ApplyResult, type StoryEventKind } from './fx/story.ts';
 import type { IntroInfo } from './fx/shots.ts';
-import { season, seasonKey, XMAS_PIECE_SET } from './core/season.ts';
+import { season, seasonKey, shownPieceSet, XMAS_PIECE_SET } from './core/season.ts';
 import { Winter } from './fx/winter/index.ts';
 import { UiSnow } from './ui/uiSnow.ts';
 import { applyXmasDecor } from './ui/xmasDecor.ts';
@@ -57,6 +58,8 @@ import { GptBrain, animOf, restoreState, type ForcedMove, type GameLite, type Gp
 import { say } from './gpt/lines.ts';
 import { GptChat } from './gpt/chat.ts';
 import { playFakeCheck, playFakeMate, playForced, playOffboard, playRegenerate } from './gpt/anim.ts';
+import { EvilMode } from './evil/mode.ts';
+import type { LaserPlan } from './evil/brain.ts';
 
 type PlyRecordCard = NonNullable<PlyRecord['card']>;
 
@@ -208,6 +211,12 @@ export class App {
   private gptRetry = { ply: -1, n: 0 };
   /** Bumped for every new game: a turn still finishing from the previous game leaves the new one alone. */
   private gptEpoch = 0;
+  /** The Evil Gotham opponent (evil/mode.ts); idle in other games. */
+  private evil!: EvilMode;
+  /** His dark world is on: no season, no music, a black backdrop. */
+  private evilWorld = false;
+  /** He has been played since the app started (he remembers). */
+  private evilMet = false;
 
   async boot(): Promise<void> {
     const s = await settings.load();
@@ -244,6 +253,7 @@ export class App {
       }
     };
     this.fx.onShot = (on) => this.hud.cut(on);
+    this.evil = this.makeEvil();
     this.review = new Review({
       highlights: () => void this.playHighlights(),
       analyze: () => this.openAnalysis(),
@@ -441,7 +451,7 @@ export class App {
     this.uiSnow.setOptions({ particles: s.fx.particles, gentle: s.photosensitiveSafe });
     if (!all && has('holiday')) this.syncSeason();
     audio.setVolumes({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume * (this.mode === 'menu' ? 0.35 : 1), ui: s.uiVolume });
-    this.director.musicOn = s.musicVolume > 0.01;
+    this.director.musicOn = s.musicVolume > 0.01 && !this.evilWorld;
     if (has('boardTheme')) this.board.setTheme(s.boardTheme);
     if (has('coordinates')) {
       this.board.showCoords = s.coordinates;
@@ -451,7 +461,7 @@ export class App {
       this.board.showDots = s.legalDots;
       this.board.redrawHighlights();
     }
-    if (!all && has('pieceSet')) void this.board.setPieceSet(s.pieceSet).then(() => this.game && this.hud.updateMaterial(this.game));
+    if (!all && has('pieceSet')) void this.showPieceSet();
     if (has('showEvalBar') && this.stage.showEval !== (s.showEvalBar && !this.evalHidden)) {
       this.stage.showEval = s.showEvalBar && !this.evalHidden;
       this.stage.relayout(true);
@@ -477,15 +487,23 @@ export class App {
   // Seasons: the New Year theme runs from 1 December to 6 January
   // ------------------------------------------------------------------
 
+  private async showPieceSet(): Promise<void> {
+    await this.board.setPieceSet(shownPieceSet(settings.get()));
+    if (this.game) this.hud.updateMaterial(this.game);
+  }
+
   /** Follows the calendar and the player's choice: theme, piece set, canvas. */
   private syncSeason(): void {
     const changed = season.refresh(settings.get().holiday !== 'off');
     audio.music.season = season.current;
-    captionSeason.xmas = season.xmas;
+    // Evil Gotham does not celebrate: no season while his world is on.
+    const xmas = season.xmas && !this.evilWorld;
+    captionSeason.xmas = xmas;
+    document.documentElement.classList.toggle('xmas', xmas);
     this.syncHolidayPieces();
-    this.winter?.setActive(season.xmas);
-    this.uiSnow.setActive(season.xmas);
-    applyXmasDecor(season.xmas);
+    this.winter?.setActive(xmas);
+    this.uiSnow.setActive(xmas);
+    applyXmasDecor(xmas);
     // The title screen's music changes with the season at once.
     if (changed && this.mode === 'menu' && this.director?.musicOn) audio.music.play('calm', { force: true, fadeMs: 2200 });
   }
@@ -1215,6 +1233,7 @@ export class App {
   private async playBot(g: Game): Promise<void> {
     if (this.game !== g || g.isOver || g.aiColor !== g.turn || this.mode !== 'game') return;
     if (this.isGpt(g)) return this.playGpt(g);
+    if (this.isEvil(g)) return this.evil.turn(g);
     const ply = g.plies.length;
     const stale = () => this.game !== g || g.isOver || g.plies.length !== ply || this.mode !== 'game';
     const started = performance.now();
@@ -1433,10 +1452,9 @@ export class App {
   }
 
   /** Plays one of its rule-breaking moves: the position is written over, then animated. */
-  private async applyGptForced(g: Game, f: ForcedMove, plan: Pick<GptPlan, 'claim' | 'offboard'>): Promise<void> {
+  private applyGptForced(g: Game, f: ForcedMove, plan: Pick<GptPlan, 'claim' | 'offboard'>): Promise<void> {
     const me = g.aiColor!;
-    this.leaveHistory();
-    const res = g.forceMove({
+    const input: ForcedInput = {
       from: f.from,
       to: f.to,
       piece: f.piece,
@@ -1444,13 +1462,25 @@ export class App {
       fenAfter: f.fenAfter,
       captured: f.captured && f.captured.color !== me ? f.captured.type : undefined,
       gpt: { illegal: true, kind: f.kind, ...(plan.claim ? { claim: plan.claim } : {}), anim: animOf(f) },
+    };
+    return this.applyForced(g, input, f.kind === 'pass' ? 20 : 72, async () => {
+      const ctx = { fx: this.fx, board: this.board };
+      if (plan.offboard && f.realFrom) await playOffboard(ctx, f.realFrom, plan.offboard);
+      await playForced(ctx, animOf(f), g.chess.board());
     });
+  }
+
+  /** Writes a rule-breaking move of the computer's over the position and plays its animation. */
+  private async applyForced(g: Game, input: ForcedInput, drama: number, animate: () => Promise<void>): Promise<void> {
+    const me = g.aiColor!;
+    this.leaveHistory();
+    const res = g.forceMove(input);
     if (!res) {
       this.board.sync(g.chess.board());
       return;
     }
     const plyIndex = g.plies.length - 1;
-    res.ply.drama = f.kind === 'pass' ? 20 : 72;
+    res.ply.drama = drama;
     this.moveBusy++;
     const holdClock = settings.get().pauseClockDuringFx && g.isTimed;
     if (holdClock) g.holdClock();
@@ -1459,7 +1489,7 @@ export class App {
       this.director.resetLowTime(me);
       // The piece biographies start over from the new position.
       try {
-        this.chron = new Chronicle(f.fenAfter);
+        this.chron = new Chronicle(input.fenAfter);
       } catch {
         this.chron = null;
       }
@@ -1468,12 +1498,11 @@ export class App {
       this.persist();
       await this.enqueue(async () => {
         if (this.game !== g) return;
-        const ctx = { fx: this.fx, board: this.board };
-        if (plan.offboard && f.realFrom) await playOffboard(ctx, f.realFrom, plan.offboard);
-        await playForced(ctx, animOf(f), g.chess.board());
+        await animate();
         if (this.game !== g) return;
+        this.board.sync(g.chess.board());
         this.shownPly = this.settledPly = plyIndex + 1;
-        this.board.setLastMove([f.from, f.to]);
+        this.board.setLastMove([input.from, input.to]);
         this.updateCheck();
         if (this.viewPly === null) this.hud.updateMaterial(g);
         else this.queueHistoryRender();
@@ -1507,6 +1536,104 @@ export class App {
     }
   }
 
+  // ------------------------------------------------------------------
+  // Evil Gotham: Stockfish at full strength behind a parody of the meme. The
+  // mode itself (his mind, his talk, the laser, the dark) is in evil/; here
+  // it only gets its hands on the game.
+  // ------------------------------------------------------------------
+
+  private isEvil(g: Game | null = this.game): boolean {
+    return !!g && g.opponent.kind === 'ai' && g.opponent.persona === 'evil';
+  }
+
+  private makeEvil(): EvilMode {
+    const idle = (g: Game) => this.game === g && this.mode === 'game';
+    return new EvilMode({
+      stage: this.stage,
+      board: () => this.board,
+      fx: () => this.fx,
+      live: (g) => idle(g) && !g.isOver,
+      shown: idle,
+      busy: (g) => g.isPaused || this.modal || this.director.busy || this.moveBusy > 0 || this.turning,
+      held: (g) => g.isPaused || this.modal,
+      queue: (fn) => this.enqueue(fn),
+      world: (on) => this.setEvilWorld(on),
+      thinking: (on) => this.hud.setThinking(on ? (this.game?.aiColor ?? null) : null),
+      slam: () => {
+        const up = this.game?.aiColor === 'w';
+        this.hud.evalSlam(up ? 88 : 12, up ? '+3.6' : '-3.6', 'swing');
+      },
+      lines: (g, o) => {
+        this.bot.maxTimeMs = this.botBudget(g);
+        return this.bot.lines(g.fen, { multiPv: o.multiPv, depth: Math.max(30, this.bot.depth), timeMs: 2400, skill: 20 });
+      },
+      move: (m) => {
+        this.leaveHistory();
+        return this.applyMove(m);
+      },
+      laser: (g, plan, shoot) => this.applyEvilLaser(g, plan, shoot),
+      undo: (g) => {
+        this.analyzer.stop();
+        this.bot.cancel();
+        g.undo();
+        this.afterUndo(g, true);
+      },
+      restore: (g) => {
+        const last = g.plies[g.plies.length - 1];
+        this.board.setPosition(g.chess.board());
+        this.board.setLastMove(last ? [last.from, last.to] : null);
+        this.updateCheck();
+      },
+      clearBadge: () => this.director.clearBadge(),
+      persist: () => this.persist(),
+    });
+  }
+
+  private applyEvilLaser(g: Game, plan: LaserPlan, shoot: () => Promise<void>): Promise<void> {
+    const { sq, piece, color } = plan;
+    const input: ForcedInput = {
+      from: sq,
+      to: sq,
+      piece,
+      san: plan.san,
+      fenAfter: plan.fenAfter,
+      captured: plan.kind === 'erase' ? piece : undefined,
+      gpt: { illegal: true, kind: 'laser', anim: { kind: 'laser', from: sq, to: sq, piece, color, realFrom: null, jumped: [] } },
+    };
+    return this.applyForced(g, input, 80, shoot);
+  }
+
+  /** The New Year decorations, the music and the warm backdrop go while he is here. */
+  private setEvilWorld(on: boolean): void {
+    if (on === this.evilWorld) return;
+    const pieces = shownPieceSet(settings.get());
+    this.evilWorld = season.muted = on;
+    if (shownPieceSet(settings.get()) !== pieces) void this.showPieceSet();
+    document.documentElement.classList.toggle('evil-world', on);
+    if (on) audio.music.stop(30);
+    audio.music.setEnabled(!on);
+    this.director.musicOn = settings.get().musicVolume > 0.01 && !on;
+    if (!on) this.stage.setAmbience();
+    this.syncSeason();
+    if (on) this.stage.setAmbience({ backdrop: Texture.WHITE, tint: 0x000000, glow: 0x7a0f0a, glowAlpha: 0.05, beams: 0x000000 });
+  }
+
+  /** The opponents with a face of their own: whoever plays this game, and nobody else. */
+  private setupPersona(g: Game | null): void {
+    this.setupGpt(g);
+    const evil = this.isEvil(g);
+    if (!evil && (this.evilWorld || this.evil.scene.active)) this.evil.disappear();
+    this.evil.setup(evil ? g : null);
+    this.attachPersona(g);
+  }
+
+  private attachPersona(g: Game | null): void {
+    const evil = this.isEvil(g);
+    this.hud.attachChat(this.evil.panel.el, evil || !!this.gpt);
+    this.hud.root.classList.toggle('evil-on', evil);
+    if (evil) this.hud.layout(this.stage.physLayout);
+  }
+
   private buildHud(): void {
     const old = this.hud;
     this.hud = new Hud(document.getElementById('hud')!, {
@@ -1533,6 +1660,7 @@ export class App {
     }
     this.gptChat.relabel();
     this.hud.attachChat(this.gptChat.el, !!this.gpt);
+    this.attachPersona(this.mode === 'game' ? this.game : null);
     this.hud.layout(this.stage.physLayout);
     this.hud.show(this.mode === 'game');
     this.syncHudOrientation();
@@ -1674,7 +1802,7 @@ export class App {
   showMenu(): void {
     this.leaveLichess();
     this.replayToken++;
-    this.setupGpt(null);
+    this.setupPersona(null);
     this.closeAnalysis();
     // The analysis engine is only needed after a game: free its worker.
     this.analyst.dispose();
@@ -1750,12 +1878,12 @@ export class App {
     this.botThink = null;
     if (opponent.kind === 'ai') {
       this.bot.preload();
-      const bot = opponent.persona === 'gpt' ? 'ChatGPT' : `STOCKFISH ${opponent.level}`;
+      const bot = opponent.persona === 'gpt' ? 'ChatGPT' : opponent.persona === 'evil' ? 'EVIL GOTHAM' : `STOCKFISH ${opponent.level}`;
       names = opponent.color === 'w' ? { w: bot, b: names.b || names.w || t('you') } : { w: names.w || t('you'), b: bot };
     }
     const g = new Game({ tc, names, opponent, startFen: from?.startFen, challenge: from?.challenge });
     this.game = g;
-    this.setupGpt(g);
+    this.setupPersona(g);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -1776,12 +1904,20 @@ export class App {
     const sub = from ? from.intro : clockLabel;
     this.moveBusy++;
     try {
-      await this.director.playIntro({ w: (names.w || t('white')).toUpperCase(), b: (names.b || t('black')).toUpperCase() }, sub.toUpperCase());
+      if (this.isEvil(g)) await this.evil.intro(g, this.evilWorld);
+      else await this.director.playIntro({ w: (names.w || t('white')).toUpperCase(), b: (names.b || t('black')).toUpperCase() }, sub.toUpperCase());
     } finally {
       this.moveBusy--;
     }
+    if (this.game !== g || this.mode !== 'game') return;
     g.setPaused(false);
-    this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    const watch = () => this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
+    if (this.isEvil(g)) {
+      // His verdict on the player stands for a moment before the engine corrects it.
+      window.setTimeout(() => this.game === g && this.mode === 'game' && !g.plies.length && watch(), 2600);
+      this.evil.greet(g, this.evilMet ? 'again' : 'first');
+      this.evilMet = true;
+    } else watch();
     if (this.isGpt(g)) await this.gptSay(g, 'hello', { color: colorName(g.aiColor!).toLocaleLowerCase(settings.get().lang === 'tr' ? 'tr-TR' : 'en-US') });
     if (g.aiColor === g.turn) void this.playBot(g);
   }
@@ -1826,7 +1962,7 @@ export class App {
     this.bot.cancel();
     this.botThink = null;
     this.game = g;
-    this.setupGpt(g);
+    this.setupPersona(g);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -1842,6 +1978,7 @@ export class App {
     this.hud.resetEval();
     this.refreshHud();
     this.hud.show(true);
+    if (this.isEvil(g)) this.evil.appear();
     if (g.isOver) {
       void this.onGameEnd(true);
       return;
@@ -1859,6 +1996,7 @@ export class App {
     this.modal = false;
     g.setPaused(false);
     this.director.pickMusic(0.1);
+    if (this.isEvil(g)) this.evil.resume(g);
     if (g.aiColor === g.turn) void this.playBot(g);
   }
 
@@ -1999,8 +2137,10 @@ export class App {
     let gateOpen!: () => void;
     const gate = new Promise<void>((res) => (gateOpen = res));
     const botNext = !applied.result && g.aiColor === g.turn;
+    const evil = this.isEvil(g);
     if (this.isGpt(g) && applied.ply.color !== g.aiColor) this.gptChat.user(applied.ply.san);
-    if (botNext && !this.isGpt(g)) {
+    if (evil && applied.ply.color !== g.aiColor) this.evil.playerMoved();
+    if (botNext && !this.isGpt(g) && !evil) {
       this.bot.maxTimeMs = this.botBudget(g);
       this.botThink = this.bot.think(g.fen, this.aiLevel(g));
     }
@@ -2012,10 +2152,11 @@ export class App {
       // Decided when the move's turn comes: by then more moves may be waiting behind it (TV).
       const quick = typeof opts.quick === 'function' ? opts.quick() : opts.quick;
       // Lichess TV in the plain view: the piece just moves, as on Lichess.
-      if (this.tvPlain(g)) await this.animatePly(applied.ply, true);
+      // Evil Gotham allows no fanfare: moves stay small, and a mate is only a move until his own ending.
+      if (this.tvPlain(g) || (evil && facts.isMate)) await this.animatePly(applied.ply, true);
       else await this.director.playMove({
-        facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : undefined,
-        rookSacrifice: !fair && !quick && acceptedRookSacrifice(g.plies, plyIndex, facts),
+        facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : evil ? 1 : undefined,
+        rookSacrifice: !fair && !quick && !evil && acceptedRookSacrifice(g.plies, plyIndex, facts),
       });
       if (this.game !== g) return;
       this.board.sync(g.chess.board());
@@ -2070,6 +2211,11 @@ export class App {
           }
           void this.enqueue(async () => {
             if (this.game !== g || this.tvPlain(g)) return;
+            if (evil) {
+              // Only the player is graded: he knows how good he is.
+              if (latest() && this.mode === 'game' && settings.get().verdicts === 'live' && facts.color !== g.aiColor && BADGED.has(v.classification)) this.director.pinBadge(applied.ply.to, v.classification);
+              return;
+            }
             await this.director.playVerdict(v, facts, latest() && this.mode === 'game', settings.get().verdicts);
           });
         })
@@ -2242,7 +2388,8 @@ export class App {
         // The final position is where the end scene plays.
         this.leaveHistory();
         await this.queue;
-        if (this.game === g && !this.tvPlain(g)) await this.director.playEnd(g.result, (c) => g.kingSquare(c));
+        if (this.game === g && this.isEvil(g)) await this.evil.finale(g);
+        else if (this.game === g && !this.tvPlain(g)) await this.director.playEnd(g.result, (c) => g.kingSquare(c));
       } finally {
         this.endScene = false;
       }
@@ -2314,6 +2461,10 @@ export class App {
     this.leaveHistory();
     if (!this.inputEnabled()) return;
     const last = g.plies[g.plies.length - 1];
+    if (this.isEvil(g)) {
+      this.evil.denied(g, 'takeback');
+      return;
+    }
     // Against the computer a takeback rewinds to the human's previous turn, no questions asked.
     const undoCount = g.aiColor ? (last.color === g.aiColor ? 2 : 1) : 1;
     if (g.plies.length < undoCount) return;
@@ -2337,7 +2488,7 @@ export class App {
   }
 
   /** The board, the HUD and the engines follow the game back after plies were taken back. */
-  private afterUndo(g: Game): void {
+  private afterUndo(g: Game, quiet = false): void {
     this.applyView();
     this.resetStory(g);
     this.fx.reset();
@@ -2350,8 +2501,10 @@ export class App {
     this.updateCheck();
     this.refreshHud();
     this.persist();
-    audio.play('reverse', { gain: 0.6 });
-    void this.fx.rgbSplit(8, 260);
+    if (!quiet) {
+      audio.play('reverse', { gain: 0.6 });
+      void this.fx.rgbSplit(8, 260);
+    }
     this.analyzer.watch(g.fen, (ev) => this.hud.setEval(ev));
   }
 
@@ -2361,6 +2514,10 @@ export class App {
     if (!g || g.isOver || g.isSpectating) return;
     this.leaveHistory();
     if (!this.inputEnabled()) return;
+    if (this.isEvil(g)) {
+      this.evil.denied(g, 'draw');
+      return;
+    }
     if (g.aiColor && this.isGpt(g)) {
       // It takes a draw only when it is far behind (and says it was winning).
       const m = g.material();
@@ -2408,7 +2565,7 @@ export class App {
     this.modal = true;
     const human: Color | null = g.aiColor ? (g.aiColor === 'w' ? 'b' : 'w') : null;
     const ans = human
-      ? await ask(t('resign'), t(this.isGpt(g) ? 'resignAskGpt' : 'resignAskAi'), [
+      ? await ask(t('resign'), t(this.isGpt(g) ? 'resignAskGpt' : this.isEvil(g) ? 'resignAskEvil' : 'resignAskAi'), [
           { label: t('cancel'), value: 'cancel', kind: 'ghost' },
           { label: t('resign'), value: human, kind: 'danger' },
         ])
@@ -2804,7 +2961,7 @@ export class App {
     this.cancelPremove();
     st.game = g;
     this.game = g;
-    this.setupGpt(null);
+    this.setupPersona(null);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -3203,7 +3360,7 @@ export class App {
     this.cancelPremove();
     this.fx.reset();
     this.game = g;
-    this.setupGpt(null);
+    this.setupPersona(null);
     this.mode = 'game';
     this.applyView();
     this.resetStory(g);
@@ -3357,6 +3514,8 @@ export class App {
     this.review.close();
     this.closeAnalysis();
     this.resetBoardState();
+    // The reel plays with the lights and the music on.
+    if (this.isEvil(g)) this.evil.disappear();
     this.mode = 'replay';
     this.hud.show(false);
     this.setView(false, false);
@@ -3415,6 +3574,7 @@ export class App {
     this.board.setLastMove(last ? [last.from, last.to] : null);
     this.updateCheck();
     this.hud.show(true);
+    if (this.isEvil(g)) this.evil.appear();
     this.review.open(g, settings.get().lang, 0);
   }
 

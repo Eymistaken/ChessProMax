@@ -193,7 +193,13 @@ const SQUARE_VARS = new Set(['from', 'to', 'sq', 'king', 'over', 'bad']);
 
 const upperFirst = (s: string, lang: 'tr' | 'en') => (s ? s[0].toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US') + s.slice(1) : s);
 
-function fill(tpl: string, vars: Record<string, string | number>, lang: 'tr' | 'en'): string {
+/** An opening's name in the interface language, where the game has a translation. */
+export function trOpening(name: string, lang: 'tr' | 'en'): string {
+  return lang === 'tr' ? (OPENING_TR[name] ?? name) : name;
+}
+
+/** Fills {name} and {name|form} placeholders (the Evil Gotham opponent's lines use the same templates). */
+export function fill(tpl: string, vars: Record<string, string | number>, lang: 'tr' | 'en'): string {
   return tpl.replace(/\{(\w+)(?:\|(\w+))?\}/g, (_m, name: string, form?: string) => {
     const raw = vars[name];
     if (raw === undefined) return '';
@@ -203,6 +209,7 @@ function fill(tpl: string, vars: Record<string, string | number>, lang: 'tr' | '
       if (lang === 'en') return form === 'Name' ? upperFirst(PIECE_EN[t], 'en') : PIECE_EN[t];
       if (form === 'Name') return upperFirst(PIECE_TR.name[t], 'tr');
       if (form === 'My') return upperFirst(PIECE_TR.my[t], 'tr');
+      if (form === 'Myacc') return upperFirst(PIECE_TR.myacc[t], 'tr');
       return (PIECE_TR[form ?? 'name'] ?? PIECE_TR.name)[t];
     }
     if (SQUARE_VARS.has(name) && lang === 'tr' && form && (form in SQ_TR['1'] || form === 'lki')) {
@@ -210,7 +217,7 @@ function fill(tpl: string, vars: Record<string, string | number>, lang: 'tr' | '
       const end = SQ_TR[v[v.length - 1]]?.[(form === 'lki' ? 'loc' : form) as 'dat'];
       return end ? `${v}'${end}${form === 'lki' ? 'ki' : ''}` : v;
     }
-    if (name === 'opening' && form === 'tr') return OPENING_TR[v] ?? v;
+    if (name === 'opening' && form === 'tr') return trOpening(v, 'tr');
     return v;
   });
 }

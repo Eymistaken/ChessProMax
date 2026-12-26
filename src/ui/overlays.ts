@@ -1,5 +1,6 @@
 import type { Color, PieceType } from '../analysis/types.ts';
 import { settings } from '../core/settings.ts';
+import { shownPieceSet } from '../core/season.ts';
 import { t } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
 import { h, icon } from './dom.ts';
@@ -49,7 +50,7 @@ export function ask(title: string, body: string, buttons: DialogButton[], facing
 /** Promotion picker anchored near the target square. */
 export function pickPromotion(color: Color, screenX: number, screenY: number, sq: number): Promise<PieceType | null> {
   return new Promise((resolve) => {
-    const set = settings.get().pieceSet;
+    const set = shownPieceSet(settings.get());
     const base = import.meta.env.BASE_URL || './';
     // The picker opens a moment after the pawn lands and ignores taps for a
     // moment after that, so the finger that dropped the pawn cannot pick a

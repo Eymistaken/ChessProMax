@@ -2,6 +2,7 @@ import type { Color, PieceType, PositionEval, Score } from '../analysis/types.ts
 import type { Game, PlyRecord } from '../core/game.ts';
 import type { Layout } from '../render/stage.ts';
 import { settings } from '../core/settings.ts';
+import { shownPieceSet } from '../core/season.ts';
 import { lt } from '../online/strings.ts';
 import { t } from '../core/i18n.ts';
 import { h, clear, icon, fmtClock } from './dom.ts';
@@ -218,7 +219,7 @@ class PlayerCard {
   }
 
   setCaptures(caps: PieceType[], diff: number): void {
-    const set = settings.get().pieceSet;
+    const set = shownPieceSet(settings.get());
     const opp: Color = this.color === 'w' ? 'b' : 'w';
     const sorted = [...caps].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
     const key = set + sorted.join('') + diff;

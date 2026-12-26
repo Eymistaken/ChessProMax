@@ -167,6 +167,7 @@ def write_credits(assets, manifest, usage, kenney, music, sfx_build):
         L.append("  http://creativecommons.org/licenses/by/4.0/ - source: %s" % m["source"])
     L.append("")
     L.append("## Collage artwork\n\nThe rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto Stöckli, NASA Earth Observatory (NASA/GSFC). The paper figures are original AI-generated artwork for ChessProMax.\n")
+    L.append("## Evil Gotham mode\n\nThe `evil-*` sounds are synthesized by `scripts/assets/evil_sfx.py`. The portraits and scenes in `evil/` are original AI-generated cartoon artwork for ChessProMax, a parody of an internet meme.\n")
     with open(os.path.join(assets, "CREDITS.md"), "w") as f:
         f.write("\n".join(L))
 

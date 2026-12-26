@@ -53,6 +53,12 @@ type Bus = 'sfx' | 'ui';
 
 const BASE = (import.meta.env.BASE_URL || './') + 'assets/';
 
+/** A sound that repeats until it is stopped (a room tone). */
+export interface LoopHandle {
+  level(gain: number, ms?: number): void;
+  stop(fadeMs?: number): void;
+}
+
 export class AudioEngine {
   ctx: AudioContext | null = null;
   manifest: Manifest = { version: 1, pieces: [], sfx: {}, music: [], credits: [] };
@@ -269,6 +275,54 @@ export class AudioEngine {
       node.connect(this.busNode(opts.bus ?? 'sfx'));
       src.start(Math.max(when, this.ctx.currentTime));
     });
+  }
+
+  /** Repeats the first sound of a category without a gap, faded in, until `stop()`. */
+  loop(cat: string, gain = 1, fadeMs = 1200): LoopHandle {
+    const entry = this.manifest.sfx[cat]?.[0];
+    let src: AudioBufferSourceNode | null = null;
+    let g: GainNode | null = null;
+    let level = gain;
+    let stopped = false;
+    const ramp = (to: number, ms: number) => {
+      if (!g || !this.ctx) return;
+      const t = this.ctx.currentTime;
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(to * (entry?.gain ?? 1), t + Math.max(0.01, ms / 1000));
+    };
+    if (entry && this.ctx) {
+      void this.buffer(entry.file).then((buf) => {
+        if (!buf || !this.ctx || stopped) return;
+        src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        g = this.ctx.createGain();
+        g.gain.value = 0;
+        src.connect(g).connect(this.sfxBus);
+        src.start();
+        ramp(level, fadeMs);
+      });
+    }
+    return {
+      level: (to, ms = 600) => {
+        level = to;
+        ramp(to, ms);
+      },
+      stop: (ms = 400) => {
+        if (stopped) return;
+        stopped = true;
+        ramp(0, ms);
+        const s = src;
+        window.setTimeout(() => {
+          try {
+            s?.stop();
+          } catch {
+            /* never started */
+          }
+        }, ms + 60);
+      },
+    };
   }
 
   private busNode(bus: Bus): AudioNode {

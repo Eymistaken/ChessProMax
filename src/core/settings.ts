@@ -8,7 +8,7 @@ export type Quality = 'auto' | 'low' | 'medium' | 'high';
 export type VerdictMode = 'live' | 'end' | 'off';
 export type FaceToFace = 'auto' | 'on' | 'off';
 export type JudgeLevel = 'light' | 'balanced' | 'strong' | 'deep';
-export type Opponent = 'human' | 'ai' | 'gpt';
+export type Opponent = 'human' | 'ai' | 'gpt' | 'evil';
 
 export interface FxToggles {
   camera: boolean;
@@ -64,6 +64,8 @@ export interface Settings {
   judge: JudgeLevel;
   /** Last opponent picked in the new-game composer. */
   opponent: Opponent;
+  /** Evil Gotham may jump out of the dark (sudden pictures and sounds). */
+  evilScares: boolean;
   /** Stockfish level 1-8 when playing the computer. */
   aiLevel: number;
   /** Stockfish model the computer opponent plays with. */
@@ -177,6 +179,7 @@ export function defaultSettings(): Settings {
     faceToFace: 'auto',
     judge: 'balanced',
     opponent: 'human',
+    evilScares: true,
     aiLevel: 3,
     engineOpponent: 'sf19-lite',
     engineAnalysis: 'sf19-lite',

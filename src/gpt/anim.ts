@@ -14,6 +14,7 @@ import type { Fx } from '../fx/kit.ts';
 import { C } from '../fx/palette.ts';
 import { clock, E } from '../fx/tween.ts';
 import type { Color, PieceType } from '../analysis/types.ts';
+import { playLaserPly } from '../evil/laser.ts';
 import type { ForcedAnim } from './brain.ts';
 
 type Pt = { x: number; y: number };
@@ -171,7 +172,7 @@ export async function playForced(ctx: AnimCtx, f: ForcedAnim, after: Parameters<
   const quick = !!o.quick;
   const to = center(ctx, f.to);
   try {
-    if (!quick) {
+    if (!quick && f.kind !== 'laser') {
       void fx.glitch(200, 0.55);
       fx.sfx('glitch', { gain: 0.35 });
     }
@@ -345,6 +346,9 @@ export async function playForced(ctx: AnimCtx, f: ForcedAnim, after: Parameters<
         if (v) await board.moveView(v, f.to, { dur: quick ? 260 : 460, ease: E.inOutCubic });
         break;
       }
+      case 'laser':
+        await playLaserPly(fx, board, f, { quick });
+        break;
       case 'pass': {
         const v = board.pieceAt(f.from);
         fx.sfx('record-scratch', { gain: 0.45 });

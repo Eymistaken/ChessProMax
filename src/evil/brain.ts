@@ -1,0 +1,873 @@
+/**
+ * Evil Gotham's mind: what he makes of the player's move, how angry he is,
+ * what he asks and what every answer costs. Stockfish plays his chess at
+ * full strength (analysis/bot.ts); nothing here weakens it.
+ *
+ * Plain rules, no rendering: the brain returns scripts of `Beat`s and
+ * evil/mode.ts plays them. Everything random goes through `rng`, so the
+ * tests can pin it down.
+ *
+ * How he behaves:
+ * - Two gears. He is ice cold until something sets him off, explodes at once,
+ *   and is cold again the moment after. Right answers never calm him.
+ * - The worse the game goes for the player, the darker it gets (`doom`).
+ * - He takes terrible moves back himself, a few times per game. The same move
+ *   played again stands.
+ * - When the player gets ahead he stops playing fair: his laser spends his
+ *   turn on removing a piece, or on putting one of his own back.
+ * - Scares are rare and far apart, so they keep working.
+ */
+
+import { Chess } from 'chess.js';
+import type { Classification, Color, PieceType } from '../analysis/types.ts';
+import { buildFen, fenOk, isAttacked, attackersOf, kingAttacked, other, parseFen, SQUARES, VALUE, type Position } from '../gpt/position.ts';
+import type { AnswerKey, Face, Line, LineKey } from './lines.ts';
+
+/** loud: scream, shadow, glass. quiet: eye (while he asks something) and peek (someone in the dark corner). */
+export type Scare = 'scream' | 'shadow' | 'glass' | 'eye' | 'peek';
+
+export type QuestionId =
+  | 'elo'
+  | 'goodbad'
+  | 'goodbad2'
+  | 'moves'
+  | 'whybad'
+  | 'rush'
+  | 'erase'
+  | 'who'
+  | 'castle'
+  | 'opening'
+  | 'piece'
+  | 'square'
+  | 'square2'
+  | 'threat'
+  | 'matein'
+  | 'upset'
+  | 'care'
+  | 'say1'
+  | 'say2'
+  | 'say3'
+  | 'say4'
+  | 'continue'
+  | 'closer'
+  | 'stare'
+  | 'win'
+  | 'win2';
+
+/** A button: a fixed answer, or text from the board (a square, a piece, an opening, a number). */
+export interface Answer {
+  id: string;
+  key?: AnswerKey;
+  text?: string;
+  /** A piece name ("q"), written out in the interface language. */
+  piece?: PieceType;
+  /** An opening name, translated where the game has a translation. */
+  opening?: string;
+}
+
+export interface Question {
+  id: QuestionId;
+  line: Line;
+  /** Square framed in red while he waits. */
+  mark?: string;
+  answers: Answer[];
+  /** Id of the right answer, where there is one. */
+  right?: string;
+  /** How long he waits before he shouts (ms). */
+  patience: number;
+  /** What the follow-up needs. */
+  data?: Record<string, string | number>;
+}
+
+export type Beat =
+  | { do: 'say'; line: Line }
+  | { do: 'ask'; q: Question }
+  | { do: 'wait'; ms: number }
+  | { do: 'face'; face: Face }
+  | { do: 'mark'; sq: string }
+  | { do: 'unmark' }
+  /** 0 the void, 1 dim, 2 dark, 3 only the board is left. */
+  | { do: 'dark'; level: number }
+  | { do: 'scare'; kind: Scare };
+
+export interface LaserPlan {
+  kind: 'erase' | 'place';
+  sq: string;
+  piece: PieceType;
+  color: Color;
+  san: string;
+  fenAfter: string;
+  why: 'ahead' | 'check' | 'punish' | 'return';
+}
+
+export interface EvilState {
+  v: 1;
+  /** 0..100. */
+  anger: number;
+  /** How often the player set him off (shown in the review). */
+  angered: number;
+  /** 0 even, 1 slipping, 2 losing, 3 lost. */
+  doom: number;
+  /** Moves he took back: position and move. */
+  undone: string[];
+  lasers: number;
+  lastLaser: number;
+  scares: Scare[];
+  lastScare: number;
+  /** Ply of his last words. */
+  lastTalk: number;
+  asked: Partial<Record<QuestionId, number>>;
+  /** Mates he let go. */
+  spared: number;
+  /** Good moves of the player in a row. */
+  streak: number;
+  /** The player moved instead of answering. */
+  ignored: boolean;
+  idles: number;
+  denied: number;
+}
+
+export const MAX_TAKEBACKS = 4;
+export const MAX_LASERS = 4;
+export const MAX_SCARES = 4;
+export const MAX_SPARED = 2;
+/** Plies between two loud scares, at least. */
+export const SCARE_GAP = 12;
+
+export function freshState(): EvilState {
+  return { v: 1, anger: 8, angered: 0, doom: 0, undone: [], lasers: 0, lastLaser: -99, scares: [], lastScare: -99, lastTalk: -99, asked: {}, spared: 0, streak: 0, ignored: false, idles: 0, denied: 0 };
+}
+
+/** The state from a saved game (anything unknown falls back to a fresh one). */
+export function restoreEvil(raw: unknown): EvilState {
+  const f = freshState();
+  if (!raw || typeof raw !== 'object' || (raw as EvilState).v !== 1) return f;
+  const s = { ...f, ...(raw as EvilState) };
+  return { ...s, undone: [...(s.undone ?? [])], scares: [...(s.scares ?? [])], asked: { ...(s.asked ?? {}) } };
+}
+
+/** What the review shows about a finished game. */
+export function evilStats(raw: unknown): { angered: number; undone: number } {
+  const s = restoreEvil(raw);
+  return { angered: s.angered, undone: s.undone.length };
+}
+
+/** The player's move, as he sees it (evil to move). */
+export interface Moment {
+  fenBefore: string;
+  fen: string;
+  /** Plies played, this move included. */
+  ply: number;
+  me: Color;
+  name: string;
+  san: string;
+  uci: string;
+  piece: PieceType;
+  to: string;
+  captured?: PieceType;
+  castled: boolean;
+  check: boolean;
+  cls: Classification | null;
+  /** The player's chances before and after the move, 0..100 (null without the engine). */
+  winBefore: number | null;
+  winAfter: number | null;
+  /** He has a forced mate in this many moves. */
+  mateIn: number | null;
+  /** Opening family reached so far. */
+  opening?: string;
+  /** The same piece was moved for at least the third time in the opening. */
+  sameAgain?: boolean;
+  /** Loud scares are allowed. */
+  scares: boolean;
+}
+
+export interface Reaction {
+  move: 'play' | 'takeback' | 'laser';
+  laser?: LaserPlan;
+  /** Before his move (or before the laser). */
+  before: Beat[];
+  /** After the takeback or the laser. */
+  after: Beat[];
+}
+
+/** His own move, just played (the player to move). */
+export interface OwnMove {
+  fen: string;
+  ply: number;
+  me: Color;
+  name: string;
+  san: string;
+  piece: PieceType;
+  captured?: PieceType;
+  check: boolean;
+  mateIn: number | null;
+  spared: boolean;
+  scares: boolean;
+}
+
+const say = (key: LineKey, vars?: Line['vars']): Beat => ({ do: 'say', line: vars ? { key, vars } : { key } });
+const wait = (ms: number): Beat => ({ do: 'wait', ms });
+
+const GOOD = new Set<Classification>(['best', 'great', 'brilliant', 'excellent']);
+
+const OPENINGS = ['Sicilian Defense', 'French Defense', 'Caro-Kann Defense', 'Italian Game', 'Ruy Lopez', 'London System', "Queen's Gambit", 'English Opening', 'Scandinavian Defense', "King's Indian Defense", 'Bongcloud Attack'];
+
+/** Pieces of `color` that can be taken for a profit, the most valuable first. */
+export function hanging(fen: string, color: Color): { sq: string; type: PieceType; gain: number }[] {
+  const { board } = parseFen(fen);
+  const by = other(color);
+  const out: { sq: string; type: PieceType; gain: number }[] = [];
+  for (const [sq, p] of board) {
+    if (p.color !== color || p.type === 'k') continue;
+    const att = attackersOf(board, sq, by);
+    if (!att.length) continue;
+    const cheapest = Math.min(...att.map((a) => VALUE[board.get(a)!.type] || 99));
+    const guarded = attackersOf(board, sq, color).length > 0;
+    const gain = guarded ? VALUE[p.type] - cheapest : VALUE[p.type];
+    if (gain > 0) out.push({ sq, type: p.type, gain });
+  }
+  return out.sort((a, b) => b.gain - a.gain);
+}
+
+/** The position after his laser spent the turn; null when the rules could not go on from there. */
+function afterLaser(pos: Position, me: Color): string | null {
+  const next: Position = { ...pos, turn: other(me), ep: '-', half: 0, full: pos.full + (me === 'b' ? 1 : 0) };
+  if (kingAttacked(next.board, me)) return null;
+  const fen = buildFen(next);
+  if (!fenOk(fen)) return null;
+  try {
+    const c = new Chess(fen);
+    // The laser never ends the game by itself.
+    if (c.isGameOver()) return null;
+  } catch {
+    return null;
+  }
+  return fen;
+}
+
+const LETTER: Record<PieceType, string> = { p: '', n: 'N', b: 'B', r: 'R', q: 'Q', k: 'K' };
+
+/** His laser removes one of the player's pieces instead of a move. `order` lists the squares to try. */
+export function planErase(fen: string, me: Color, order: string[], why: LaserPlan['why']): LaserPlan | null {
+  for (const sq of order) {
+    const pos = parseFen(fen);
+    const p = pos.board.get(sq);
+    if (!p || p.color === me || p.type === 'k') continue;
+    pos.board.delete(sq);
+    const fenAfter = afterLaser(pos, me);
+    if (fenAfter) return { kind: 'erase', sq, piece: p.type, color: p.color, san: `✕${LETTER[p.type]}${sq}`, fenAfter, why };
+  }
+  return null;
+}
+
+/** His laser puts one of his lost pieces back, on a safe square near home. */
+export function planPlace(fen: string, me: Color, type: PieceType): LaserPlan | null {
+  const home = me === 'w' ? ['1', '2', '3'] : ['8', '7', '6'];
+  const files: Partial<Record<PieceType, string>> = { q: 'dcebfagh', r: 'adhfecbg', b: 'cfdebgah', n: 'bgcfdeah' };
+  for (const r of home) {
+    for (const f of files[type] ?? 'dcebfagh') {
+      const pos = parseFen(fen);
+      const sq = f + r;
+      if (pos.board.has(sq) || isAttacked(pos.board, sq, other(me))) continue;
+      pos.board.set(sq, { type, color: me });
+      const fenAfter = afterLaser(pos, me);
+      if (fenAfter) return { kind: 'place', sq, piece: type, color: me, san: `✚${LETTER[type]}${sq}`, fenAfter, why: 'return' };
+    }
+  }
+  return null;
+}
+
+/** The player's pieces, the most valuable first. */
+function byValue(fen: string, color: Color): string[] {
+  return [...parseFen(fen).board].filter(([, p]) => p.color === color && p.type !== 'k').sort((a, b) => VALUE[b[1].type] - VALUE[a[1].type]).map(([sq]) => sq);
+}
+
+function materialEdge(fen: string, color: Color): number {
+  let d = 0;
+  for (const p of parseFen(fen).board.values()) d += (p.color === color ? 1 : -1) * VALUE[p.type];
+  return d;
+}
+
+export class EvilBrain {
+  state: EvilState;
+  private rng: () => number;
+
+  constructor(state: EvilState = freshState(), rng: () => number = Math.random) {
+    this.state = state;
+    this.rng = rng;
+  }
+
+  private chance(p: number): boolean {
+    return this.rng() < p;
+  }
+
+  private pick<T>(arr: readonly T[]): T {
+    return arr[Math.min(arr.length - 1, Math.floor(this.rng() * arr.length))];
+  }
+
+  private shuffle<T>(arr: T[]): T[] {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.min(i, Math.floor(this.rng() * (i + 1)));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  /** The player did something he will remember. */
+  provoke(amount: number): void {
+    const s = this.state;
+    s.anger = Math.max(0, Math.min(100, s.anger + amount));
+    if (amount >= 10) s.angered++;
+  }
+
+  /** After an outburst he is cold again. */
+  private vent(): void {
+    this.state.anger = Math.max(12, this.state.anger - 16);
+  }
+
+  private asked(id: QuestionId): number {
+    return this.state.asked[id] ?? 0;
+  }
+
+  /** How dark it is: the state of the game, pushed on by his anger. */
+  get darkness(): number {
+    const s = this.state;
+    return Math.max(s.doom, s.anger >= 75 ? 2 : s.anger >= 45 ? 1 : 0);
+  }
+
+  private doomOf(m: { winAfter: number | null; mateIn: number | null; fen: string; me: Color; ply: number }): number {
+    if (m.mateIn !== null) return 3;
+    const win = m.winAfter ?? 50 + 6 * materialEdge(m.fen, other(m.me));
+    if (win < 4) return 3;
+    if (win < 14) return 2;
+    if (win < 34) return 1;
+    return 0;
+  }
+
+  // ------------------------------------------------------------------
+  // The start
+  // ------------------------------------------------------------------
+
+  greet(name: string, how: 'first' | 'again' | 'resume'): Beat[] {
+    const s = this.state;
+    if (how === 'resume') return [wait(500), say('introResume')];
+    const beats: Beat[] = [wait(900), say(how === 'again' ? 'introAgain' : 'intro', { name })];
+    if (how === 'first' || this.chance(0.35)) {
+      beats.push(wait(350), this.ask({ id: 'elo', line: { key: 'askElo' }, answers: [{ id: 'low', key: 'elo800' }, { id: 'mid', key: 'elo1500' }, { id: 'high', key: 'elo2000' }, { id: 'dunno', key: 'dunno' }], patience: 9000 }));
+    }
+    s.lastTalk = 0;
+    return beats;
+  }
+
+  private ask(q: Question): Beat {
+    this.state.asked[q.id] = this.asked(q.id) + 1;
+    return { do: 'ask', q };
+  }
+
+  // ------------------------------------------------------------------
+  // The player moved
+  // ------------------------------------------------------------------
+
+  react(m: Moment): Reaction {
+    const s = this.state;
+    const out: Reaction = { move: 'play', before: [], after: [] };
+    const B = out.before;
+    const player = other(m.me);
+    const was = s.doom;
+    s.doom = this.doomOf(m);
+    const quiet = m.ply - s.lastTalk;
+    const spoke = () => (s.lastTalk = m.ply);
+    const good = !!m.cls && GOOD.has(m.cls);
+    s.streak = good ? s.streak + 1 : m.cls === 'book' || m.cls === 'forced' ? s.streak : 0;
+
+    const key = `${m.fenBefore}|${m.uci}`;
+    const again = s.undone.includes(key);
+    const ignored = s.ignored;
+    s.ignored = false;
+
+    // The move he already took back once: now it stands.
+    if (again) {
+      this.provoke(16);
+      B.push(wait(700), say('sameMove'), wait(500), say('liveWithIt'));
+      this.vent();
+      spoke();
+      return this.darken(out);
+    }
+
+    if (ignored) {
+      this.provoke(10);
+      B.push(say('ignored'));
+      spoke();
+    }
+
+    const free = m.ply - s.lastLaser >= 8 && s.lasers < MAX_LASERS;
+    const winning = m.winAfter !== null ? m.winAfter >= 80 : materialEdge(m.fen, player) >= 5;
+
+    // The player's queen capture that he did not want.
+    if (m.captured === 'q' && free && m.ply >= 8 && winning && !kingAttacked(parseFen(m.fen).board, m.me)) {
+      const plan = planPlace(m.fen, m.me, 'q');
+      if (plan) return this.useLaser(out, m, plan);
+    }
+    // Ahead of him: he stops playing fair.
+    if (free && m.ply >= 10 && winning) {
+      const inCheck = kingAttacked(parseFen(m.fen).board, m.me);
+      const plan = planErase(m.fen, m.me, inCheck ? [m.to, ...byValue(m.fen, player)] : byValue(m.fen, player), inCheck ? 'check' : 'ahead');
+      if (plan) return this.useLaser(out, m, plan);
+    }
+
+    if (m.cls === 'blunder') return this.onBlunder(out, m);
+    if (m.cls === 'mistake' || m.cls === 'miss') return this.onMistake(out, m, quiet);
+    if (m.cls === 'inaccuracy') this.provoke(4);
+
+    // The game slips away: he says so once per step.
+    if (s.doom > was) {
+      const line: LineKey = s.doom === 3 ? 'lost' : s.doom === 2 ? 'losing' : 'slipping';
+      B.push({ do: 'dark', level: this.darkness });
+      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['shadow', 'glass', 'scream']), wait(700));
+      B.push(say(line, { name: m.name }));
+      spoke();
+      return out;
+    }
+
+    // Too good: he wants to know who is helping.
+    if (s.streak >= 4 && m.ply >= 14 && !this.asked('who')) {
+      B.push({ do: 'scare', kind: 'eye' }, this.ask({ id: 'who', line: { key: 'askWho' }, answers: [{ id: 'me', key: 'foundIt' }, { id: 'nobody', key: 'nobody' }, { id: 'engine', key: 'engine' }], patience: 9000 }));
+      s.streak = 0;
+      spoke();
+      return this.darken(out);
+    }
+    if (m.cls === 'brilliant') {
+      B.push(say('noBang'));
+      spoke();
+      return this.darken(out);
+    }
+    if (s.undone.some((u) => u.startsWith(`${m.fenBefore}|`)) && this.chance(0.45)) {
+      B.push(say('retryFine'));
+      spoke();
+      return this.darken(out);
+    }
+
+    if (quiet >= 4) {
+      const remark = this.remark(m);
+      if (remark) {
+        B.push(remark);
+        spoke();
+      } else if (good && m.ply > 12 && this.chance(0.22)) {
+        B.push(say('luck'));
+        spoke();
+      }
+    }
+    return this.darken(out);
+  }
+
+  private darken(r: Reaction): Reaction {
+    r.before.unshift({ do: 'dark', level: this.darkness });
+    return r;
+  }
+
+  /** What the move itself is worth a word for. */
+  private remark(m: Moment): Beat | null {
+    if (m.castled) {
+      if (!this.asked('castle') && this.chance(0.5)) return this.ask({ id: 'castle', line: { key: 'askCastle' }, answers: [{ id: 'king', key: 'king' }, { id: 'me', key: 'me' }], patience: 8000 });
+      return say('castle');
+    }
+    if (m.check && this.chance(0.7)) return say('gotCheck');
+    if (m.captured && VALUE[m.captured] >= 3 && this.chance(0.4)) return say('gotTaken');
+    if (m.piece === 'q' && m.ply <= 8 && !m.captured) return say('earlyQueen');
+    if (m.sameAgain && m.piece !== 'p' && this.chance(0.7)) return say('samePiece', { piece: m.piece });
+    const player = other(m.me);
+    if (m.piece === 'p' && m.uci.startsWith(player === 'w' ? 'f2' : 'f7') && m.ply <= 24 && this.chance(0.6)) return say('doorOff');
+    if (m.opening && m.ply >= 5 && m.ply <= 16 && !this.asked('opening') && this.chance(0.6)) return this.askOpening(m.opening);
+    return null;
+  }
+
+  private askOpening(name: string): Beat {
+    const decoys = this.shuffle(OPENINGS.filter((o) => o !== name)).slice(0, 2);
+    const answers = this.shuffle([name, ...decoys]).map((o) => ({ id: o, opening: o }));
+    return this.ask({ id: 'opening', line: { key: 'askOpening' }, answers, right: name, patience: 9000, data: { opening: name } });
+  }
+
+  private goodBad(m: { san: string }): Beat {
+    return this.ask({ id: 'goodbad', line: { key: 'askGoodBad', vars: { san: m.san } }, answers: [{ id: 'good', key: 'good' }, { id: 'bad', key: 'bad' }, { id: 'dunno', key: 'dunno' }], patience: 6500 });
+  }
+
+  private useLaser(out: Reaction, m: Moment, plan: LaserPlan): Reaction {
+    const s = this.state;
+    s.lasers++;
+    s.lastLaser = m.ply;
+    s.lastTalk = m.ply;
+    this.provoke(12);
+    out.move = 'laser';
+    out.laser = plan;
+    // Silence first: the shot is all the louder for it.
+    out.before.push(wait(1100));
+    if (plan.why === 'return') out.after.push(wait(900), say('placed', { piece: plan.piece }));
+    else if (plan.why === 'check') out.after.push(wait(500), say('noCheck'));
+    else if (!this.asked('erase')) {
+      out.after.push(wait(1500), this.ask({ id: 'erase', line: { key: 'askErase', vars: { piece: plan.piece, name: m.name } }, answers: [{ id: 'dunno', key: 'dunno' }, { id: 'moves', key: 'myMoves' }, { id: 'cheat', key: 'cheater' }], patience: 9000 }));
+    } else out.after.push(wait(900), say(plan.why === 'ahead' ? 'wasAhead' : 'willPay'));
+    return this.darken(out);
+  }
+
+  private onBlunder(out: Reaction, m: Moment): Reaction {
+    const s = this.state;
+    const B = out.before;
+    const first = s.undone.length === 0;
+    this.provoke(m.piece === 'q' ? 24 : 18);
+    const quietBefore = m.ply - s.lastTalk;
+    s.lastTalk = m.ply;
+    const hot = s.anger >= 50;
+
+    // He takes it back: nearly always the first time, less and less after that.
+    const mayUndo = s.doom < 3 && s.undone.length < MAX_TAKEBACKS;
+    if (mayUndo && (first || this.chance(0.55))) {
+      s.undone.push(`${m.fenBefore}|${m.uci}`);
+      out.move = 'takeback';
+      B.push(wait(900));
+      if (first || this.chance(0.4)) B.push(this.goodBad(m));
+      else if (hot) B.push(say('whatWasThat'));
+      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['scream', 'glass', 'shadow']), wait(500));
+      out.after.push(say(hot && !first ? 'takeBackAngry' : 'takeBack'));
+      if (hot) this.vent();
+      // The game itself goes back to where it was.
+      return this.darken(out);
+    }
+
+    // A piece of the player's pays for it.
+    if (s.anger >= 55 && s.lasers < MAX_LASERS && m.ply - s.lastLaser >= 8 && s.doom < 3 && this.chance(0.4)) {
+      const player = other(m.me);
+      const minor = byValue(m.fen, player).filter((sq) => sq !== m.to).reverse();
+      const plan = planErase(m.fen, m.me, minor, 'punish');
+      if (plan) return this.useLaser(out, m, plan);
+    }
+
+    B.push(wait(700));
+    if (this.mayScare(m) && this.chance(0.5)) {
+      B.push(this.scare(m, ['scream', 'shadow', 'glass']), wait(600), say('willPay'));
+    } else if (s.anger >= 70) {
+      B.push(say('tirade'), wait(500), say('willPay'));
+      this.vent();
+    } else if (m.piece === 'q' || hanging(m.fen, other(m.me))[0]?.type === 'q') {
+      B.push(say('hungQueen'));
+    } else if (quietBefore >= 2 && this.chance(0.75)) {
+      B.push(this.chance(0.55) ? this.goodBad(m) : this.askPiece(m.fen, m.me, m.to));
+    } else {
+      B.push(say('whatWasThat'), wait(400), say('willPay'));
+    }
+    return this.darken(out);
+  }
+
+  private onMistake(out: Reaction, m: Moment, quiet: number): Reaction {
+    const s = this.state;
+    const B = out.before;
+    this.provoke(m.cls === 'miss' ? 8 : 11);
+    if (quiet >= 2 || this.chance(0.4)) {
+      s.lastTalk = m.ply;
+      B.push(wait(500));
+      if (m.cls === 'miss' && this.chance(0.6)) B.push(say('missed'));
+      else if (quiet >= 4 && this.chance(0.55)) {
+        B.push(!this.asked('whybad') && this.asked('goodbad') ? this.ask({ id: 'whybad', line: { key: 'askWhyBad' }, answers: [{ id: 'king', key: 'whyKing' }, { id: 'well', key: 'whyWell' }, { id: 'rush', key: 'whyRush' }], patience: 8000, mark: m.to }) : this.goodBad(m));
+      } else B.push(say('poor', { san: m.san }));
+    }
+    return this.darken(out);
+  }
+
+  // ------------------------------------------------------------------
+  // The drill
+  // ------------------------------------------------------------------
+
+  private askPiece(fen: string, me: Color, prefer?: string): Beat {
+    const board = parseFen(fen).board;
+    const player = other(me);
+    const own = [...board].filter(([, p]) => p.color === player && p.type !== 'k');
+    const sq = prefer && board.get(prefer)?.color === player && board.get(prefer)?.type !== 'k' ? prefer : (hanging(fen, player)[0]?.sq ?? this.pick(own)?.[0] ?? this.pick([...board.keys()]));
+    const type = board.get(sq)!.type;
+    const others = this.shuffle((['p', 'n', 'b', 'r', 'q'] as PieceType[]).filter((t) => t !== type)).slice(0, 2);
+    const answers = this.shuffle([type, ...others]).map((t) => ({ id: t, piece: t }));
+    return this.ask({ id: 'piece', line: { key: 'askPiece' }, mark: sq, answers, right: type, patience: 6000, data: { piece: type } });
+  }
+
+  private askSquare(id: 'square' | 'square2', not?: string): Beat {
+    const pool = SQUARES.filter((s) => s !== not);
+    const sq = this.pick(pool);
+    // Close calls: a neighbor and the mirror image.
+    const f = sq.charCodeAt(0);
+    const r = Number(sq[1]);
+    const near = String.fromCharCode(f < 104 ? f + 1 : f - 1) + r;
+    const mirror = String.fromCharCode(97 + 104 - f) + (9 - r);
+    const answers = this.shuffle([...new Set([sq, near, mirror])]).map((s) => ({ id: s, text: s }));
+    return this.ask({ id, line: { key: id === 'square' ? 'askSquare' : 'askSquare2' }, mark: sq, answers, right: sq, patience: 6000, data: { sq } });
+  }
+
+  // ------------------------------------------------------------------
+  // Answers. None of them helps.
+  // ------------------------------------------------------------------
+
+  /** `a` is null when the player let him wait until he gave up. */
+  answered(q: Question, a: string | null): Beat[] {
+    const s = this.state;
+    if (a === null) {
+      this.provoke(6);
+      if (q.id === 'goodbad' || q.id === 'goodbad2' || q.id === 'moves') return [say('iAnswered')];
+      if (q.id === 'win' || q.id === 'win2') return [say('winBad')];
+      if (q.id === 'upset' || q.id === 'care') return [say('upsetIcy')];
+      if (q.id === 'closer') return this.closer(false);
+      return [say('silent')];
+    }
+    const right = q.right !== undefined && a === q.right;
+    switch (q.id) {
+      case 'elo':
+        return [say(a === 'low' ? 'eloLow' : a === 'mid' ? 'eloMid' : a === 'high' ? 'eloHigh' : 'eloDunno')];
+      case 'goodbad':
+      case 'goodbad2':
+      case 'moves':
+        if (a === 'dunno') {
+          this.provoke(6);
+          return [say('sureYouDo'), wait(700), this.ask({ id: 'goodbad2', line: { key: 'askGoodBadAgain' }, answers: [{ id: 'good', key: q.id === 'moves' ? 'goodMany' : 'good' }, { id: 'bad', key: q.id === 'moves' ? 'badMany' : 'badQuiet' }], patience: 4500 })];
+        }
+        if (a === 'bad') {
+          this.vent();
+          return this.chance(0.75) ? [wait(250), say('knowDifference'), wait(500), say('sabotage')] : [wait(250), say('knowDifference')];
+        }
+        this.provoke(8);
+        return [say(this.chance(0.5) ? 'martin' : 'separate')];
+      case 'whybad':
+        if (a === 'well') {
+          this.vent();
+          return [say('tedTalk')];
+        }
+        if (a === 'rush') return [this.ask({ id: 'rush', line: { key: 'askRush' }, answers: [{ id: 'rushing', key: 'rushing' }, { id: 'dragging', key: 'dragging' }], patience: 6000 })];
+        return [say('whyWeak')];
+      case 'rush':
+        this.vent();
+        return a === 'rushing' ? [wait(250), say('knowDifference')] : [say('dragging')];
+      case 'erase':
+        if (a === 'cheat') return [say('myBoard')];
+        if (a === 'dunno') return [say('sureYouDo'), wait(900), this.askMoves()];
+        return [wait(300), this.askMoves()];
+      case 'who':
+        return [say(a === 'me' ? 'whoMe' : a === 'nobody' ? 'whoNobody' : 'whoEngine')];
+      case 'castle':
+        return [say(a === 'king' ? 'castleKing' : 'castleMe')];
+      case 'opening':
+        if (!right) this.provoke(6);
+        return [say(right ? 'openingRight' : 'openingWrong', q.data)];
+      case 'piece':
+        if (right) this.vent();
+        else this.provoke(8);
+        return [say(right ? 'pieceRight' : 'pieceWrong', q.data)];
+      case 'square':
+        if (!right) return [say('squareWrong', q.data)];
+        return [this.askSquare('square2', String(q.data?.sq ?? ''))];
+      case 'square2':
+        return [say(right ? 'squareRight' : 'squareWrong', q.data)];
+      case 'threat':
+        return right ? [say('threatRight')] : [{ do: 'mark', sq: q.right! }, say('threatWrong'), wait(700), { do: 'unmark' }];
+      case 'matein':
+        return [say(right ? 'mateInRight' : 'mateInWrong', q.data)];
+      case 'upset':
+        if (a === 'yes') return this.sayIt();
+        return [wait(700), this.ask({ id: 'care', line: { key: 'upsetNo' }, answers: [{ id: 'care', key: 'iCare' }, { id: 'dots', key: 'dots' }], patience: 6000 })];
+      case 'care':
+        // He does not wait for this one.
+        this.vent();
+        return [say('upsetUltimatum'), wait(650), say('upsetIcy'), wait(500), ...this.sayIt()];
+      case 'say1':
+        return [this.ask({ id: 'say2', line: { key: 'upsetAll' }, answers: [{ id: 'x', key: 'upset2' }], patience: 6000 })];
+      case 'say2':
+        return [this.ask({ id: 'say3', line: { key: 'upsetLouder' }, answers: [{ id: 'x', key: 'upset3' }], patience: 5000 })];
+      case 'say3':
+        return [this.ask({ id: 'say4', line: { key: 'upsetLoudest' }, answers: [{ id: 'x', key: 'upset4' }], patience: 5000 })];
+      case 'say4':
+        s.anger = Math.min(s.anger, 20);
+        return [wait(1500), say('upsetEnd')];
+      case 'continue':
+        return [say(a === 'yes' ? 'continueYes' : 'continueNo')];
+      case 'closer':
+        return this.closer(a === 'yes');
+      case 'stare':
+        return [say(a === 'think' ? 'stareThink' : 'starePray')];
+      case 'win':
+        // He heard it. He asks again.
+        return a === 'bad' ? [wait(900), say('winBad')] : [wait(1300), this.ask({ id: 'win2', line: { key: 'answerNow' }, answers: [{ id: 'bad', key: 'badQuiet' }], patience: 6000 })];
+      case 'win2':
+        return [wait(900), say('winBad')];
+    }
+  }
+
+  private askMoves(): Beat {
+    return this.ask({ id: 'moves', line: { key: 'askMoves' }, answers: [{ id: 'good', key: 'goodMany' }, { id: 'bad', key: 'badMany' }], patience: 6500 });
+  }
+
+  private sayIt(): Beat[] {
+    return [this.ask({ id: 'say1', line: { key: 'upsetSay' }, answers: [{ id: 'x', key: 'upset1' }], patience: 6000 })];
+  }
+
+  private closer(came: boolean): Beat[] {
+    const s = this.state;
+    const kind: Scare = came ? 'scream' : 'glass';
+    s.scares.push(kind);
+    return came ? [wait(1700), { do: 'scare', kind }, wait(900), say('afterScare')] : [say('closerNo'), wait(1300), { do: 'scare', kind }, wait(800), say('afterScare')];
+  }
+
+  // ------------------------------------------------------------------
+  // Scares
+  // ------------------------------------------------------------------
+
+  private loud(): number {
+    return this.state.scares.filter((x) => x !== 'eye' && x !== 'peek').length;
+  }
+
+  private mayScare(m: { ply: number; scares: boolean }): boolean {
+    const s = this.state;
+    return m.scares && m.ply >= 8 && this.loud() < MAX_SCARES && m.ply - s.lastScare >= SCARE_GAP;
+  }
+
+  /** One he has not used yet, if there is one. */
+  private scare(m: { ply: number }, kinds: Scare[]): Beat {
+    const s = this.state;
+    const fresh = kinds.filter((k) => !s.scares.includes(k));
+    const kind = fresh.length ? fresh[0] : this.pick(kinds.filter((k) => k !== s.scares[s.scares.length - 1]));
+    s.scares.push(kind);
+    s.lastScare = m.ply;
+    return { do: 'scare', kind };
+  }
+
+  // ------------------------------------------------------------------
+  // After his own move (the player to move: nothing here blocks the board)
+  // ------------------------------------------------------------------
+
+  afterMove(o: OwnMove): Beat[] {
+    const s = this.state;
+    const quiet = o.ply - s.lastTalk;
+    const spoke = () => (s.lastTalk = o.ply);
+    if (o.mateIn !== null) s.doom = 3;
+    if (o.spared) {
+      spoke();
+      return [wait(400), say('spare')];
+    }
+    // He spoke a moment ago: the silence does the work.
+    if (quiet < 2) return [];
+    if (o.captured === 'q') {
+      spoke();
+      return [wait(400), say('tookQueen')];
+    }
+    if (o.mateIn !== null && o.mateIn >= 2 && !this.asked('matein')) {
+      spoke();
+      const n = o.mateIn;
+      const wrong = this.shuffle([n + 1, n + 2, n > 2 ? n - 1 : n + 3]).slice(0, 2);
+      const answers = [n, ...wrong].sort((a, b) => a - b).map((x) => ({ id: String(x), text: String(x) }));
+      return [wait(500), this.ask({ id: 'matein', line: { key: 'askMateIn' }, answers, right: String(n), patience: 9000, data: { n } })];
+    }
+    if (o.check && this.chance(0.6)) {
+      spoke();
+      return [say('giveCheck')];
+    }
+    if (s.doom >= 2 && !this.asked('upset') && quiet >= 4 && this.chance(0.4)) {
+      spoke();
+      return [wait(500), say('singleTear'), wait(300), say('rainbow'), wait(600), this.ask({ id: 'upset', line: { key: 'askUpset' }, answers: [{ id: 'yes', key: 'yes' }, { id: 'no', key: 'noQuiet' }], patience: 8000 })];
+    }
+    if (s.doom >= 1 && !this.asked('closer') && quiet >= 4 && this.mayScare(o) && this.chance(0.3)) {
+      spoke();
+      s.lastScare = o.ply;
+      return [wait(700), this.ask({ id: 'closer', line: { key: 'askCloser' }, answers: [{ id: 'yes', key: 'closer' }, { id: 'no', key: 'no' }], patience: 9000 })];
+    }
+    const loose = hanging(o.fen, other(o.me));
+    if (quiet >= 4 && loose.length && loose[0].gain >= 3 && this.asked('threat') < 2 && this.chance(0.45)) {
+      spoke();
+      return [wait(300), this.askThreat(o.fen, o.me, loose[0].sq)];
+    }
+    if (o.captured && VALUE[o.captured] >= 3 && quiet >= 4 && this.chance(0.45)) {
+      spoke();
+      return [say('tookPiece')];
+    }
+    if (s.doom === 3 && quiet >= 6 && this.asked('continue') < 2 && this.chance(0.35)) {
+      spoke();
+      return [wait(600), this.ask({ id: 'continue', line: { key: 'askContinue' }, answers: [{ id: 'yes', key: 'yes' }, { id: 'no', key: 'no' }], patience: 9000 })];
+    }
+    if (quiet >= 8 && this.chance(0.55)) {
+      spoke();
+      if (o.ply >= 14 && this.asked('square') < 2 && this.chance(0.45)) return [wait(300), this.askSquare('square')];
+      if (o.ply >= 14 && this.asked('piece') < 2 && this.chance(0.4)) return [wait(300), this.askPiece(o.fen, o.me)];
+      return [say('cold')];
+    }
+    return [];
+  }
+
+  private askThreat(fen: string, me: Color, sq: string): Beat {
+    const board = parseFen(fen).board;
+    const player = other(me);
+    const type = board.get(sq)!.type;
+    // The piece itself, and two of the player's others that are standing safe.
+    const rest = [...board].filter(([s, p]) => p.color === player && s !== sq && p.type !== 'k' && !attackersOf(board, s, me).length);
+    const picks = this.shuffle(rest).slice(0, 2);
+    const answers = this.shuffle([[sq, { type }] as const, ...picks.map(([s, p]) => [s, { type: p.type }] as const)]).map(([s, p]) => ({ id: s, text: s, piece: p.type }));
+    return this.ask({ id: 'threat', line: { key: 'askThreat' }, answers, right: sq, patience: 9000 });
+  }
+
+  /**
+   * With a mate on the board he may play another move that also mates, to
+   * watch. `mates` holds the mate distances of the engine's lines, best first
+   * (null: that line is no mate for him). Returns the line to play.
+   */
+  chooseLine(mates: (number | null)[]): { index: number; spared: boolean } {
+    const s = this.state;
+    if (mates.length < 2 || mates[0] === null || s.spared >= MAX_SPARED || !this.chance(0.5)) return { index: 0, spared: false };
+    const alt = mates.findIndex((n, i) => i > 0 && n !== null && n > mates[0]! && n <= 8);
+    if (alt < 0) return { index: 0, spared: false };
+    s.spared++;
+    return { index: alt, spared: true };
+  }
+
+  // ------------------------------------------------------------------
+  // The player's side of the clock
+  // ------------------------------------------------------------------
+
+  /** The player has been thinking for a while. `step` counts the times this turn. */
+  idle(i: { step: number; ply: number; timed: boolean; scares: boolean }): Beat[] {
+    const s = this.state;
+    if (s.idles >= 9) return [];
+    s.idles++;
+    s.lastTalk = i.ply;
+    this.provoke(3);
+    if (i.step === 0) {
+      if (this.asked('stare') < 2 && this.chance(0.5)) return [this.ask({ id: 'stare', line: { key: 'askStare' }, answers: [{ id: 'think', key: 'thinking' }, { id: 'pray', key: 'praying' }], patience: 8000 })];
+      return [say(i.timed && this.chance(0.6) ? 'clockRuns' : 'waiting')];
+    }
+    if (i.step === 1) {
+      if (s.doom >= 1 && i.scares && s.scares.filter((x) => x === 'peek').length < 2) {
+        s.scares.push('peek');
+        return [{ do: 'scare', kind: 'peek' }, wait(600), say('behindYou')];
+      }
+      return [say('waiting')];
+    }
+    return [say('behindYou')];
+  }
+
+  /** The player moved while he was waiting for an answer. */
+  ignoredQuestion(q: Question): void {
+    // The quiet ones he lets go.
+    if (q.id !== 'elo' && q.id !== 'closer' && q.id !== 'continue') this.state.ignored = true;
+  }
+
+  denied(what: 'takeback' | 'draw'): Beat[] {
+    this.state.denied++;
+    this.provoke(10);
+    return [say(what === 'takeback' ? 'noTakeback' : 'noDraw')];
+  }
+
+  // ------------------------------------------------------------------
+  // The end
+  // ------------------------------------------------------------------
+
+  /** His last words. `playerWon` is rare; he does not take it well. */
+  ending(e: { reason: string; playerWon: boolean; draw: boolean; name: string }): Beat[] {
+    if (e.playerWon) {
+      return [wait(1200), this.ask({ id: 'win', line: { key: 'askWin' }, answers: [{ id: 'good', key: 'good' }, { id: 'dots', key: 'dots' }, { id: 'bad', key: 'bad' }], patience: 8000 })];
+    }
+    if (e.draw) return e.reason === 'stalemate' ? [say('endStalemate'), wait(500), say('endRook')] : [say('endDraw')];
+    if (e.reason === 'timeout') return [say('endTime'), wait(500), say('endMate', { name: e.name })];
+    if (e.reason === 'resign') return [say('endResign'), wait(500), say('endMate', { name: e.name })];
+    return [say('endMate', { name: e.name })];
+  }
+}

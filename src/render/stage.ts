@@ -470,8 +470,9 @@ export class Stage {
    * Swaps the backdrop and the tint of the ambient glow and the light beams
    * (the seasonal theme); called with no argument it restores the default.
    */
-  setAmbience(a?: { backdrop: Texture; glow: number; glowAlpha?: number; beams: number }): void {
+  setAmbience(a?: { backdrop: Texture; tint?: number; glow: number; glowAlpha?: number; beams: number }): void {
     this.backdrop.texture = a?.backdrop ?? backdropTexture();
+    this.backdrop.tint = a?.tint ?? 0xffffff;
     this.backdrop.width = this.lastW || window.innerWidth;
     this.backdrop.height = this.lastH || window.innerHeight;
     this.ambientGlow.tint = a?.glow ?? 0xc98f4f;

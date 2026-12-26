@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../../src/core/game.ts';
+import { planErase } from '../../src/evil/brain.ts';
+import { allAnswers, allLines, speak } from '../../src/evil/lines.ts';
+import { mateFor, sameAgain } from '../../src/evil/rules.ts';
+
+function sampleGame(): Game {
+  const g = new Game({ tc: null, opponent: { kind: 'ai', level: 8, color: 'b', persona: 'evil' } });
+  for (const [from, to] of [['e2', 'e4'], ['e7', 'e5'], ['d1', 'h5']]) assert.ok(g.move({ from, to }));
+  const plan = planErase(g.fen, 'b', ['h5'], 'ahead')!;
+  const r = g.forceMove({ from: 'h5', to: 'h5', piece: plan.piece, san: plan.san, fenAfter: plan.fenAfter, gpt: { illegal: true, kind: 'laser' } });
+  assert.ok(r && !r.result);
+  return g;
+}
+
+test('the laser is his move: the queen is gone and it is the player again', () => {
+  const g = sampleGame();
+  assert.equal(g.turn, 'w');
+  assert.equal(g.chess.get('h5'), undefined);
+  assert.equal(g.plies.length, 4);
+  assert.equal(g.plies[3].san, '✕Qh5');
+  assert.ok(g.move({ from: 'g1', to: 'f3' }));
+});
+
+test('a saved game keeps the laser move and what he remembers', () => {
+  const g = sampleGame();
+  g.evilState = { v: 1, anger: 40 };
+  const back = Game.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(back.fen, g.fen);
+  assert.deepEqual(back.evilState, { v: 1, anger: 40 });
+  assert.equal(back.opponent.kind === 'ai' && back.opponent.persona, 'evil');
+});
+
+test('the way back through a laser move restores the piece', () => {
+  const g = sampleGame();
+  g.undo();
+  assert.equal(g.chess.get('h5')?.type, 'q');
+});
+
+test('every line fills in, in both languages, and shouts are in capitals', () => {
+  const vars = { name: 'Neiman', san: 'Nxc4', piece: 'n', opening: 'Ruy Lopez', sq: 'e4', n: 3 };
+  for (const lang of ['tr', 'en'] as const) {
+    for (const [key, delivery, tpls] of allLines(lang)) {
+      for (let i = 0; i < tpls.length; i++) {
+        const s = speak({ key, vars }, lang, () => (i + 0.5) / tpls.length);
+        assert.ok(s.text.length > 0, `${lang}.${key}[${i}] is empty`);
+        assert.ok(!/[{}]|undefined/.test(s.text), `${lang}.${key}[${i}]: ${s.text}`);
+        assert.equal((s.text.match(/\*/g) ?? []).length % 2, 0, `${lang}.${key}[${i}]: ${s.text}`);
+        if (delivery === 'shout') assert.equal(s.text, s.text.toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US'));
+      }
+    }
+  }
+  for (const [key, both] of allAnswers()) for (const s of both) assert.ok(s.trim(), key);
+});
+
+test('a player without a name is addressed without one', () => {
+  for (const lang of ['tr', 'en'] as const) {
+    for (const [key, , tpls] of allLines(lang)) {
+      if (!tpls.some((x) => x.includes('{name}'))) continue;
+      for (const vars of [{ name: '', piece: 'q' }, { piece: 'q' }] as Record<string, string>[]) {
+        for (const r of [0, 0.5, 0.99]) {
+          const s = speak({ key, vars }, lang, () => r).text;
+          assert.ok(s && !/[{}]|undefined|,\s*[.?!~]|~\s*,/.test(s), `${lang}.${key}: ${s}`);
+        }
+      }
+    }
+  }
+  assert.equal(speak({ key: 'endMate' }, 'tr').text, 'Derslerini çalışmaya başla.');
+  assert.match(speak({ key: 'endMate', vars: { name: 'Ayşe' } }, 'tr').text, /Ayşe/);
+});
+
+test('the same sentence never comes twice in a row', () => {
+  for (const [key, , tpls] of allLines('tr')) {
+    if (tpls.length < 2) continue;
+    const vars = { name: 'Neiman', san: 'Nxc4', piece: 'n', opening: 'Ruy Lopez', sq: 'e4', n: 3 };
+    assert.notEqual(speak({ key, vars }, 'tr', () => 0.4).text, speak({ key, vars }, 'tr', () => 0.4).text, key);
+  }
+});
+
+test('mates are read from his side, and a piece on its third trip is noticed', () => {
+  assert.equal(mateFor({ mate: -3 }, 'b'), 3);
+  assert.equal(mateFor({ mate: 3 }, 'b'), null);
+  assert.equal(mateFor({ cp: 900 }, 'w'), null);
+  const g = new Game({ tc: null, opponent: { kind: 'ai', level: 8, color: 'b', persona: 'evil' } });
+  for (const [from, to] of [['g1', 'f3'], ['b8', 'c6'], ['f3', 'g5'], ['e7', 'e5']]) g.move({ from, to });
+  assert.equal(sameAgain(g.plies), false);
+  g.move({ from: 'g5', to: 'f3' });
+  assert.equal(sameAgain(g.plies), true);
+});

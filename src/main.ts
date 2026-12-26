@@ -12,6 +12,7 @@ import './styles/platform.css';
 import './styles/xmas.css';
 import './styles/lichess.css';
 import './styles/gpt.css';
+import './styles/evil.css';
 import { App } from './app.ts';
 import { markDocument } from './core/platform.ts';
 

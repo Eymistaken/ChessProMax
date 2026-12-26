@@ -2,10 +2,10 @@
 /* ChatGPT mode (a parody opponent): menu card, chat, move list marks  */
 /* ------------------------------------------------------------------ */
 
-/* --- New game: the third opponent card and its note ------------------ */
+/* --- New game: the opponent card and its note ------------------------- */
 
 .presets.opp-cards {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .opp-card[data-o='gpt'] .pc-glyph {

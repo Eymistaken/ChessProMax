@@ -951,6 +951,73 @@
         "gain": 1.24,
         "durationMs": 2000
       }
+    ],
+    "evil-laser": [
+      {
+        "file": "sfx/evil-laser/evil-laser-1.ogg",
+        "gain": 0.97,
+        "durationMs": 104
+      },
+      {
+        "file": "sfx/evil-laser/evil-laser-2.ogg",
+        "gain": 1.03,
+        "durationMs": 90
+      },
+      {
+        "file": "sfx/evil-laser/evil-laser-3.ogg",
+        "gain": 0.91,
+        "durationMs": 118
+      },
+      {
+        "file": "sfx/evil-laser/evil-laser-4.ogg",
+        "gain": 1.09,
+        "durationMs": 81
+      }
+    ],
+    "evil-blast": [
+      {
+        "file": "sfx/evil-blast/evil-blast-1.ogg",
+        "gain": 0.99,
+        "durationMs": 620
+      },
+      {
+        "file": "sfx/evil-blast/evil-blast-2.ogg",
+        "gain": 1.01,
+        "durationMs": 620
+      }
+    ],
+    "evil-scare": [
+      {
+        "file": "sfx/evil-scare/evil-scare-1.ogg",
+        "gain": 1.0,
+        "durationMs": 1050
+      },
+      {
+        "file": "sfx/evil-scare/evil-scare-2.ogg",
+        "gain": 1.0,
+        "durationMs": 1050
+      }
+    ],
+    "evil-hit": [
+      {
+        "file": "sfx/evil-hit/evil-hit-1.ogg",
+        "gain": 1.0,
+        "durationMs": 340
+      }
+    ],
+    "evil-lights": [
+      {
+        "file": "sfx/evil-lights/evil-lights-1.ogg",
+        "gain": 1.0,
+        "durationMs": 1150
+      }
+    ],
+    "evil-hum": [
+      {
+        "file": "sfx/evil-hum/evil-hum-1.ogg",
+        "gain": 1.0,
+        "durationMs": 6000
+      }
     ]
   },
   "music": [

@@ -271,3 +271,7 @@ Loudness-normalized (EBU R128, -16 LUFS) and re-encoded as Ogg Vorbis; otherwise
 ## Collage artwork
 
 The rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto Stöckli, NASA Earth Observatory (NASA/GSFC). The paper figures are original AI-generated artwork for ChessProMax.
+
+## Evil Gotham mode
+
+The `evil-*` sounds are synthesized by `scripts/assets/evil_sfx.py`. The portraits and scenes in `evil/` are original AI-generated cartoon artwork for ChessProMax, a parody of an internet meme.

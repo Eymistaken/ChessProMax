@@ -1,0 +1,669 @@
+/* ------------------------------------------------------------------ */
+/* Evil Gotham mode (a parody opponent): menu card, his face and        */
+/* speech bubble, the dark around the board, laser, scares, last scene  */
+/* ------------------------------------------------------------------ */
+
+:root {
+  --evil: #ff2418;
+}
+
+/* --- New game: groups, his card, the warning -------------------------- */
+
+.opp-group {
+  margin: 6px 0 10px;
+}
+
+.opp-cards + .opp-group {
+  margin-top: 18px;
+}
+
+.opp-card[data-o='evil'] {
+  position: relative;
+  overflow: hidden;
+}
+
+.opp-card[data-o='evil'] .pc-glyph {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: -8px 0 -6px -6px;
+}
+
+.opp-card[data-o='evil'] .pc-glyph img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.opp-card[data-o='evil'].on {
+  border-color: var(--evil);
+  background: rgba(255, 36, 24, 0.09);
+}
+
+.evil-menu-note {
+  border-left-color: var(--evil);
+  background: rgba(255, 36, 24, 0.07);
+}
+
+.evil-menu-note b {
+  color: #ff6a5e;
+}
+
+.evil-scares {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.evil-scares > span {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--bone-2);
+}
+
+.evil-scares .seg {
+  flex: none;
+}
+
+.evil-scares .seg-btn {
+  min-width: 78px;
+}
+
+/* --- His face, his bubble, the answers --------------------------------- */
+
+.evil-chat {
+  --face: clamp(112px, 22vh, 250px);
+  flex: 0 0 auto;
+  gap: 10px;
+  min-height: 0;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.ev-face {
+  position: relative;
+  flex: none;
+  height: var(--face);
+}
+
+.ev-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  visibility: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+.ev-face img.on {
+  visibility: visible;
+}
+
+/* The eyes light up before a shot (each sits on the portrait's pupil). */
+.ev-eye {
+  --s: var(--face);
+  position: absolute;
+  top: calc(var(--s) * 0.375);
+  left: calc(50% + var(--s) * var(--dx));
+  width: calc(var(--s) * 0.3);
+  height: calc(var(--s) * 0.3);
+  transform: translate(-50%, -50%) scale(0.2);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 8%, rgba(255, 70, 50, 0.9) 20%, rgba(255, 30, 16, 0.35) 45%, transparent 70%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.16s ease-out;
+  pointer-events: none;
+}
+
+.ev-eye-l {
+  --dx: -0.102;
+}
+
+.ev-eye-r {
+  --dx: 0.101;
+}
+
+.ev-face.charged .ev-eye {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.ev-talk {
+  position: relative;
+  min-height: 76px;
+}
+
+.ev-bubble {
+  position: relative;
+  padding: 11px 14px 12px;
+  border-radius: 10px;
+  background: #fff;
+  color: #101010;
+}
+
+/* The tail points up at his mouth. */
+.ev-bubble::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: calc(50% - 9px);
+  border: 9px solid transparent;
+  border-top: 0;
+  border-bottom-color: #fff;
+}
+
+.ev-bubble.empty {
+  visibility: hidden;
+}
+
+.ev-over {
+  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #6a6a6a;
+}
+
+.ev-over:empty {
+  display: none;
+}
+
+.ev-text {
+  margin: 0;
+  font-family: var(--f-body);
+  font-weight: 560;
+  font-size: 16px;
+  line-height: 1.36;
+  letter-spacing: 0;
+  text-wrap: pretty;
+}
+
+/* The whole line has its place from the start: only the letters appear. */
+.ev-text span {
+  opacity: 0;
+}
+
+.ev-text span.on {
+  opacity: 1;
+}
+
+.ev-text .em {
+  font-weight: 800;
+  font-style: italic;
+}
+
+.ev-bubble[data-d='shout'] .ev-text {
+  font-weight: 850;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.ev-bubble.shake {
+  animation: ev-shake 0.55s linear;
+}
+
+@keyframes ev-shake {
+  0% { transform: translate(0, 0) scale(1.06); }
+  12% { transform: translate(-5px, 2px) scale(1.06); }
+  24% { transform: translate(5px, -2px) scale(1.04); }
+  36% { transform: translate(-4px, -2px) scale(1.03); }
+  50% { transform: translate(4px, 1px) scale(1.02); }
+  66% { transform: translate(-2px, 1px); }
+  82% { transform: translate(1px, 0); }
+  100% { transform: none; }
+}
+
+/* His patience, running out along the bottom of the bubble. */
+.ev-patience {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 4px;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.ev-patience i {
+  display: block;
+  height: 100%;
+  background: #d3150b;
+  transform-origin: left;
+}
+
+.ev-bubble.waiting .ev-patience {
+  opacity: 1;
+}
+
+.ev-bubble.waiting .ev-patience i {
+  animation: ev-wait var(--wait, 6s) linear forwards;
+}
+
+@keyframes ev-wait {
+  to { transform: scaleX(0); }
+}
+
+.ev-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ev-answers:empty {
+  display: none;
+}
+
+.ev-btn {
+  flex: 1 1 auto;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 8px;
+  background: #0c0b0b;
+  color: #fff;
+  font-family: var(--f-body);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.2s;
+}
+
+.ev-btn:hover,
+.ev-btn:focus-visible {
+  border-color: var(--evil);
+  background: #230605;
+}
+
+.ev-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.ev-btn.picked {
+  opacity: 1;
+  border-color: #fff;
+  background: #fff;
+  color: #101010;
+}
+
+/* "Louder." Each time the answer has to be bigger. */
+.ev-answers[data-q='say2'] .ev-btn { font-size: 17px; }
+.ev-answers[data-q='say3'] .ev-btn { font-size: 22px; min-height: 52px; }
+.ev-answers[data-q='say4'] .ev-btn { font-size: 30px; font-weight: 850; min-height: 66px; background: #3a0705; border-color: var(--evil); }
+
+/* Side panel: the bubble's place stays free; the answers cover the end of the move list. */
+.hud.kind-side.evil-on .panel-mid {
+  gap: 10px;
+}
+
+.hud.kind-side.evil-on .moves-wrap {
+  overflow: hidden;
+}
+
+/* The clocks need room too: a smaller portrait leaves the move list its lines. */
+.hud.kind-side.evil-on:not(:has(.card[data-untimed])) .evil-chat {
+  --face: clamp(84px, 24vh - 82px, 230px);
+  gap: 8px;
+}
+
+.hud.kind-side.evil-on:not(:has(.card[data-untimed])) .ev-talk {
+  min-height: 62px;
+}
+
+/* Phones and tablets in portrait: he takes the whole dock; the moves are in the sheet. */
+.hud.kind-stack.evil-on:not(.rail):not(.nodock) {
+  --gch: var(--dh);
+}
+
+.hud.kind-stack.compact.evil-on:not(.rail):not(.nodock) .panel .moves-wrap {
+  display: none;
+}
+
+.hud.kind-stack:not(.compact).evil-on:not(.rail):not(.nodock) {
+  --gch: calc(var(--dh) * 0.68);
+}
+
+.hud.kind-stack .evil-chat,
+.hud.kind-flank .evil-chat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.hud.kind-stack .evil-chat.hidden,
+.hud.kind-flank .evil-chat.hidden {
+  display: none;
+}
+
+.hud.kind-stack:not(.rail):not(.nodock) .evil-chat {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+}
+
+.hud.kind-stack .ev-face,
+.hud.kind-flank .ev-face,
+.hud.kind-stack .ev-eye,
+.hud.kind-flank .ev-eye {
+  --s: 96px;
+}
+
+.hud.kind-stack .ev-face,
+.hud.kind-flank .ev-face {
+  grid-row: 1 / 3;
+  align-self: center;
+  width: var(--s);
+  height: var(--s);
+}
+
+.hud.kind-stack.rail .ev-face,
+.hud.kind-stack.nodock .ev-face,
+.hud.kind-flank .ev-face,
+.hud.kind-stack.rail .ev-eye,
+.hud.kind-stack.nodock .ev-eye,
+.hud.kind-flank .ev-eye {
+  --s: 74px;
+}
+
+.hud.kind-stack .ev-talk,
+.hud.kind-flank .ev-talk {
+  min-height: 0;
+}
+
+.hud.kind-stack .ev-bubble,
+.hud.kind-flank .ev-bubble {
+  padding: 8px 11px 10px;
+}
+
+/* The tail points left. */
+.hud.kind-stack .ev-bubble::before,
+.hud.kind-flank .ev-bubble::before {
+  top: calc(50% - 8px);
+  left: -8px;
+  border: 8px solid transparent;
+  border-left: 0;
+  border-right-color: #fff;
+}
+
+.hud.kind-stack .ev-text,
+.hud.kind-flank .ev-text {
+  font-size: 14.5px;
+  line-height: 1.3;
+}
+
+.hud.kind-stack .ev-bubble[data-d='shout'] .ev-text,
+.hud.kind-flank .ev-bubble[data-d='shout'] .ev-text {
+  font-size: 17px;
+}
+
+.hud.kind-stack .ev-btn,
+.hud.kind-flank .ev-btn {
+  min-height: 40px;
+  padding: 6px 9px;
+  font-size: 13.5px;
+}
+
+.hud.kind-stack .ev-answers[data-q='say4'] .ev-btn,
+.hud.kind-flank .ev-answers[data-q='say4'] .ev-btn {
+  min-height: 48px;
+  font-size: 24px;
+}
+
+/* Over the board (short phones, phones on their side): black, so the bubble reads. */
+.hud.kind-stack.rail .evil-chat,
+.hud.kind-stack.nodock .evil-chat,
+.hud.kind-flank .evil-chat {
+  max-height: none;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 36, 24, 0.35);
+  background: rgba(0, 0, 0, 0.9);
+}
+
+/* --- The HUD in his world ------------------------------------------------ */
+
+html.evil-world {
+  --gold: #d8d2c8;
+}
+
+/* His laser in the move list: no wavy line, a burn. */
+html.evil-world .move.gpt-illegal {
+  color: #ff5a4e;
+  text-decoration: none;
+  text-shadow: 0 0 8px rgba(255, 36, 24, 0.7);
+}
+
+/* --- The dark, the marks, the beams --------------------------------------- */
+
+.evil-scene {
+  pointer-events: none;
+}
+
+.ev-dark,
+.ev-behind,
+.ev-marks,
+.ev-beams,
+.ev-black,
+.ev-scare,
+.ev-card {
+  position: fixed;
+  inset: 0;
+}
+
+.ev-dark {
+  z-index: 5;
+}
+
+/* The deeper it gets, the less steady the light. */
+.evil-scene[data-level='3'] .ev-dark {
+  animation: ev-flicker 7s steps(1) infinite;
+}
+
+@keyframes ev-flicker {
+  0%, 100% { opacity: 1; }
+  61% { opacity: 0.86; }
+  62% { opacity: 1; }
+  63.5% { opacity: 0.72; }
+  64.5% { opacity: 1; }
+  88% { opacity: 0.9; }
+  88.8% { opacity: 1; }
+}
+
+.ev-behind {
+  z-index: 6;
+  overflow: hidden;
+}
+
+.ev-eye-pic {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100vw, 100vh);
+  transform: translate(-50%, -50%);
+  mix-blend-mode: screen;
+}
+
+.ev-peek {
+  position: absolute;
+  left: 0;
+  bottom: -6vh;
+  height: min(78vh, 150vw);
+  /* The picture's own black must not show as a box over the board. */
+  -webkit-mask-image: radial-gradient(38% 60% at 50% 52%, #000 55%, #0000);
+  mask-image: radial-gradient(38% 60% at 50% 52%, #000 55%, #0000);
+}
+
+.ev-marks {
+  z-index: 7;
+}
+
+.ev-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.ev-mark::before {
+  content: '';
+  position: absolute;
+  inset: 3%;
+  border: 3px solid var(--evil);
+  border-radius: 6px;
+  box-shadow: 0 0 14px rgba(255, 36, 24, 0.75), inset 0 0 14px rgba(255, 36, 24, 0.45);
+  animation: ev-mark 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes ev-mark {
+  from { opacity: 1; }
+  to { opacity: 0.55; }
+}
+
+.ev-beams {
+  z-index: 36;
+  width: 100%;
+  height: 100%;
+}
+
+.ev-black {
+  z-index: 37;
+  background: #000;
+  opacity: 0;
+}
+
+/* --- Scares ----------------------------------------------------------------- */
+
+/* Larger than the screen: a shake never shows the board at the edges. */
+.ev-scare {
+  z-index: 38;
+  inset: -40px;
+  display: none;
+  overflow: hidden;
+  background: #000;
+}
+
+.ev-scare.on {
+  display: grid;
+  place-items: center;
+}
+
+.ev-scare img {
+  width: max(100vmin, 72vmax);
+  max-width: none;
+  -webkit-mask-image: linear-gradient(#0000, #000 5%);
+  mask-image: linear-gradient(#0000, #000 5%);
+}
+
+.ev-scare.shadow img {
+  width: 100vmin;
+}
+
+/* --- The last picture --------------------------------------------------------- */
+
+.ev-card {
+  z-index: 39;
+  display: none;
+  background: #000;
+}
+
+.ev-card.on {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: clamp(10px, 2.4vh, 26px);
+  padding: 24px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.ev-card img {
+  width: min(62vh, 86vw);
+  height: auto;
+  animation: ev-rise 1.6s ease-out both;
+}
+
+.ev-card.defeat img {
+  animation: ev-rise 1.2s ease-out both, ev-broken 3.4s steps(1) 1.2s infinite;
+}
+
+.ev-card-text {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  color: #fff;
+}
+
+.ev-words {
+  margin: 0;
+  max-width: 24ch;
+  font-family: var(--f-body);
+  font-weight: 700;
+  font-size: clamp(22px, 3.6vh, 36px);
+  line-height: 1.2;
+  text-wrap: balance;
+  animation: ev-rise 0.9s ease-out 1.1s both;
+}
+
+.ev-card ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  color: #b9b4ac;
+  animation: ev-rise 0.9s ease-out 2s both;
+}
+
+.ev-card small {
+  font-size: 12.5px;
+  color: #77726b;
+  animation: ev-rise 0.9s ease-out 3s both;
+}
+
+@keyframes ev-rise {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ev-broken {
+  0%, 100% { transform: none; opacity: 1; }
+  44% { transform: translate(5px, -2px) skewX(2deg); opacity: 0.7; }
+  46% { transform: translate(-4px, 1px); opacity: 1; }
+  48% { transform: none; }
+  81% { transform: translate(-3px, 2px) skewX(-1.5deg); opacity: 0.6; }
+  83% { transform: none; opacity: 1; }
+}
+
+/* --- Gentle mode and reduced motion --------------------------------------------- */
+
+html.calm .ev-bubble.shake,
+html.calm .ev-mark::before,
+html.calm .ev-card.defeat img,
+html.calm .evil-scene[data-level='3'] .ev-dark {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ev-bubble.shake,
+  .ev-mark::before,
+  .ev-card.defeat img,
+  .evil-scene[data-level='3'] .ev-dark {
+    animation: none;
+  }
+}

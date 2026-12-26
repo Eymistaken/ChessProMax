@@ -8,6 +8,7 @@ import { toast } from './overlays.ts';
 import { championById, championOf, playedLine, positionSubtitle, positionTitle } from '../core/championship.ts';
 import { miniBoard } from './champions.ts';
 import { lt } from '../online/strings.ts';
+import { evilStats } from '../evil/brain.ts';
 
 export interface ReviewHandlers {
   highlights(): void;
@@ -116,6 +117,11 @@ export class Review {
       // The ChatGPT opponent's rule-breaking moves get a line of their own.
       const gptSide = game.opponent.kind === 'ai' && game.opponent.persona === 'gpt' && game.opponent.color === c;
       const illegal = game.plies.filter((p) => p.color === c && p.gpt?.illegal).length;
+      // Evil Gotham's column counts his shots, the player's what they put him through.
+      const evil = game.opponent.kind === 'ai' && game.opponent.persona === 'evil' ? evilStats(game.evilState) : null;
+      const evilRow = (label: string, n: number, glyph: string) =>
+        h('li', { class: 'rv-illegal' + (n ? '' : ' zero') }, h('i', { class: 'cls', style: '--c:#ff3b2f' }, glyph), h('span', {}, label), h('b', {}, String(n)));
+      const evilRows = !evil ? null : game.aiColor === c ? [evilRow(t('evilLaserCount'), illegal, '⌖')] : [evilRow(t('evilAngeredCount'), evil.angered, '!'), evilRow(t('evilUndoneCount'), evil.undone, '↺')];
       return h(
         'div',
         { class: `rv-col rv-${c}` },
@@ -136,6 +142,7 @@ export class Review {
           gptSide
             ? h('li', { class: 'rv-illegal' + (illegal ? '' : ' zero') }, h('i', { class: 'cls', style: '--c:#ff3b2f' }, '✗'), h('span', {}, t('gptIllegalCount')), h('b', {}, String(illegal)))
             : null,
+          evilRows,
         ),
       );
     };

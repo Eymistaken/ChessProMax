@@ -72,6 +72,8 @@ type Listener = (season: SeasonId | null) => void;
  */
 class SeasonState {
   current: SeasonId | null = null;
+  /** The game on the board does not celebrate (Evil Gotham): the theme steps aside for it. */
+  muted = false;
   private listeners = new Set<Listener>();
 
   /** Recomputes the season; returns true when it changed. */
@@ -98,3 +100,10 @@ export const season = new SeasonState();
 
 /** The piece set picked automatically while the New Year season runs. */
 export const XMAS_PIECE_SET = 'xmas';
+
+/** The piece set to show: the player's, or in a game that does not celebrate the one from before the holidays. */
+export function shownPieceSet(s: { pieceSet: string; holidayPieces: { prev: string } | null }): string {
+  if (!season.muted || s.pieceSet !== XMAS_PIECE_SET) return s.pieceSet;
+  const prev = s.holidayPieces?.prev;
+  return prev && prev !== XMAS_PIECE_SET ? prev : 'cburnett';
+}

@@ -955,23 +955,28 @@
     "evil-laser": [
       {
         "file": "sfx/evil-laser/evil-laser-1.ogg",
-        "gain": 0.97,
-        "durationMs": 104
+        "gain": 1.0,
+        "durationMs": 200
       },
       {
         "file": "sfx/evil-laser/evil-laser-2.ogg",
-        "gain": 1.03,
-        "durationMs": 90
+        "gain": 1.0,
+        "durationMs": 200
       },
       {
         "file": "sfx/evil-laser/evil-laser-3.ogg",
-        "gain": 0.91,
-        "durationMs": 118
+        "gain": 1.0,
+        "durationMs": 200
       },
       {
         "file": "sfx/evil-laser/evil-laser-4.ogg",
-        "gain": 1.09,
-        "durationMs": 81
+        "gain": 1.0,
+        "durationMs": 200
+      },
+      {
+        "file": "sfx/evil-laser/evil-laser-5.ogg",
+        "gain": 1.0,
+        "durationMs": 200
       }
     ],
     "evil-blast": [
@@ -984,23 +989,6 @@
         "file": "sfx/evil-blast/evil-blast-2.ogg",
         "gain": 1.01,
         "durationMs": 620
-      }
-    ],
-    "evil-scare": [
-      {
-        "file": "sfx/evil-scare/evil-scare-1.ogg",
-        "gain": 1.0,
-        "durationMs": 2000
-      },
-      {
-        "file": "sfx/evil-scare/evil-scare-2.ogg",
-        "gain": 1.0,
-        "durationMs": 2200
-      },
-      {
-        "file": "sfx/evil-scare/evil-scare-3.ogg",
-        "gain": 1.0,
-        "durationMs": 2600
       }
     ],
     "evil-hit": [
@@ -1150,6 +1138,40 @@
         "file": "sfx/evil-heart/evil-heart-1.ogg",
         "gain": 1.0,
         "durationMs": 5360
+      }
+    ],
+    "evil-bam": [
+      {
+        "file": "sfx/evil-bam/evil-bam-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2250
+      },
+      {
+        "file": "sfx/evil-bam/evil-bam-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2050
+      },
+      {
+        "file": "sfx/evil-bam/evil-bam-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2100
+      }
+    ],
+    "evil-ring": [
+      {
+        "file": "sfx/evil-ring/evil-ring-1.ogg",
+        "gain": 1.0,
+        "durationMs": 4750
+      },
+      {
+        "file": "sfx/evil-ring/evil-ring-2.ogg",
+        "gain": 1.0,
+        "durationMs": 4750
+      },
+      {
+        "file": "sfx/evil-ring/evil-ring-3.ogg",
+        "gain": 1.0,
+        "durationMs": 4750
       }
     ]
   },
@@ -2276,24 +2298,6 @@
       "source": "https://svs.gsfc.nasa.gov/2915/"
     },
     {
-      "what": "SFX \"JumpscareSound_Remake_Freesound.wav\" (freesound #753746) -> evil-scare-1",
-      "author": "TheTVBunny",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/TheTVBunny/sounds/753746/"
-    },
-    {
-      "what": "SFX \"Shock Stab 12\" (freesound #578382) -> evil-scare-2",
-      "author": "nomiqbomi",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/nomiqbomi/sounds/578382/"
-    },
-    {
-      "what": "SFX \"Jumpscare\" (freesound #814050) -> evil-scare-3",
-      "author": "qubodup",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/qubodup/sounds/814050/"
-    },
-    {
       "what": "SFX \"Dissonant Piano Sting 8\" (freesound #578358) -> evil-sting-1",
       "author": "nomiqbomi",
       "license": "CC0 1.0",
@@ -2412,6 +2416,78 @@
       "author": "daandraait",
       "license": "CC0 1.0",
       "source": "https://freesound.org/people/daandraait/sounds/249716/"
+    },
+    {
+      "what": "SFX \"enhanced blaster.wav\" (freesound #466834) -> evil-laser-1, evil-laser-2, evil-laser-4",
+      "author": "MikeE63",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/MikeE63/sounds/466834/"
+    },
+    {
+      "what": "SFX \"PGJ Breach. SFX - Blaster\" (freesound #397473) -> evil-laser-1, evil-laser-2, evil-laser-4",
+      "author": "Theogobbo",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Theogobbo/sounds/397473/"
+    },
+    {
+      "what": "SFX \"Recreated Star Wars Blaster\" (freesound #440665) -> evil-laser-3, evil-laser-5",
+      "author": "SeanSecret",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/SeanSecret/sounds/440665/"
+    },
+    {
+      "what": "SFX \"Jumpscare Scream\" (freesound #587354) -> evil-bam-1",
+      "author": "Breviceps",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Breviceps/sounds/587354/"
+    },
+    {
+      "what": "SFX \"Mutant Scream\" (freesound #396797) -> evil-bam-1",
+      "author": "scorpion67890",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/scorpion67890/sounds/396797/"
+    },
+    {
+      "what": "SFX \"Jumpscare Sound\" (freesound #442334) -> evil-bam-1, evil-bam-2, evil-bam-3",
+      "author": "LionGrill",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/LionGrill/sounds/442334/"
+    },
+    {
+      "what": "SFX \"Jumpscare SFX.wav\" (freesound #491210) -> evil-bam-1, evil-bam-2, evil-bam-3",
+      "author": "deleted_user_9768630",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/deleted_user_9768630/sounds/491210/"
+    },
+    {
+      "what": "SFX \"horror hit.wav\" (freesound #376204) -> evil-bam-1, evil-bam-2, evil-bam-3",
+      "author": "Maximum993",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Maximum993/sounds/376204/"
+    },
+    {
+      "what": "SFX \"Girl Screaming_01.wav\" (freesound #400183) -> evil-bam-2, evil-bam-3",
+      "author": "tomattka",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/tomattka/sounds/400183/"
+    },
+    {
+      "what": "SFX \"Monster Roar 02\" (freesound #347410) -> evil-bam-2",
+      "author": "zerokingfull",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/zerokingfull/sounds/347410/"
+    },
+    {
+      "what": "SFX \"Zombie Demon Scream\" (freesound #435651) -> evil-bam-3",
+      "author": "Wakerone",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Wakerone/sounds/435651/"
+    },
+    {
+      "what": "SFX \"Tinnitus sound\" (freesound #450620) -> evil-ring-1, evil-ring-2, evil-ring-3",
+      "author": "Breviceps",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Breviceps/sounds/450620/"
     },
     {
       "what": "Music \"Come Play with Me\" (music/evil-come-play.ogg)",

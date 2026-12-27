@@ -15,19 +15,30 @@
  *   played again stands.
  * - When the player gets ahead he stops playing fair: his laser spends his
  *   turn on removing a piece, or on putting one of his own back.
- * - Scares are rare and far apart, so they keep working.
+ * - Scares are rare and far apart, so they keep working. Nothing announces
+ *   them, or he announces something else.
+ * - He does not talk more the longer it goes on, but he says something else
+ *   each time. His most famous line comes once per game at most.
  */
 
 import { Chess } from 'chess.js';
 import type { Classification, Color, PieceType } from '../analysis/types.ts';
 import { buildFen, fenOk, isAttacked, attackersOf, kingAttacked, other, parseFen, SQUARES, VALUE, type Position } from '../gpt/position.ts';
 import type { AnswerKey, Face, Line, LineKey } from './lines.ts';
+import { heardTalk, memory } from './memory.ts';
+import { TALKS, type Said, type Slot, type TalkAsk, type Text } from './talks.ts';
 
-/** loud: lunge, dark, glass. quiet: eye (while he asks something) and peek (someone in the dark corner). */
-export type Scare = 'lunge' | 'dark' | 'glass' | 'eye' | 'peek';
+/**
+ * Loud ones, all of them over in a second: maw (out of nowhere), bait (the
+ * light goes out, nothing happens, it is back, and then), dark (two eyes far
+ * away, and then) and glass (he looks in from the other side of the screen,
+ * and then). Quiet: eye (while he asks something) and peek (someone in the
+ * dark corner).
+ */
+export type Scare = 'maw' | 'bait' | 'dark' | 'glass' | 'eye' | 'peek';
 
-/** What two of them were called in games saved before 1.16. */
-const OLD_SCARES: Record<string, Scare> = { scream: 'lunge', shadow: 'dark' };
+/** What some of them were called in games saved by older versions. */
+const OLD_SCARES: Record<string, Scare> = { scream: 'maw', lunge: 'maw', shadow: 'dark' };
 
 export type QuestionId =
   | 'elo'
@@ -55,7 +66,17 @@ export type QuestionId =
   | 'closer'
   | 'stare'
   | 'win'
-  | 'win2';
+  | 'win2'
+  /** One of the conversations in evil/talks.ts. */
+  | 'talk'
+  | 'whyplay'
+  | 'shade'
+  | 'left'
+  | 'favorite'
+  | 'choose'
+  | 'blink'
+  | 'tiny'
+  | 'scared';
 
 /** A button: a fixed answer, or text from the board (a square, a piece, an opening, a number). */
 export interface Answer {
@@ -66,6 +87,8 @@ export interface Answer {
   piece?: PieceType;
   /** An opening name, translated where the game has a translation. */
   opening?: string;
+  /** Its own words, in both languages. */
+  label?: Text;
 }
 
 export interface Question {
@@ -80,6 +103,8 @@ export interface Question {
   patience: number;
   /** What the follow-up needs. */
   data?: Record<string, string | number>;
+  /** id 'talk': the question, with what he says to each answer. */
+  talk?: TalkAsk;
 }
 
 export type Beat =
@@ -91,6 +116,10 @@ export type Beat =
   | { do: 'unmark' }
   /** 0 the void, 1 dim, 2 dark, 3 only the board is left. */
   | { do: 'dark'; level: number }
+  /** Somebody whispers. */
+  | { do: 'murmur' }
+  /** The music stops. */
+  | { do: 'hush' }
   | { do: 'scare'; kind: Scare };
 
 export interface LaserPlan {
@@ -128,17 +157,23 @@ export interface EvilState {
   ignored: boolean;
   idles: number;
   denied: number;
+  /** Conversations he has had in this game. */
+  talks: string[];
+  /** Lines that must not come back in the same game, and how often they came. */
+  said: Partial<Record<LineKey, number>>;
+  /** The piece the player likes best. He will remember it. */
+  favorite?: PieceType;
 }
 
 export const MAX_TAKEBACKS = 4;
 export const MAX_LASERS = 4;
-export const MAX_SCARES = 4;
+export const MAX_SCARES = 5;
 export const MAX_SPARED = 2;
 /** Plies between two loud scares, at least. */
-export const SCARE_GAP = 12;
+export const SCARE_GAP = 10;
 
 export function freshState(): EvilState {
-  return { v: 1, anger: 8, angered: 0, doom: 0, undone: [], lasers: 0, lastLaser: -99, scares: [], lastScare: -99, lastTalk: -99, asked: {}, spared: 0, streak: 0, ignored: false, idles: 0, denied: 0 };
+  return { v: 1, anger: 8, angered: 0, doom: 0, undone: [], lasers: 0, lastLaser: -99, scares: [], lastScare: -99, lastTalk: -99, asked: {}, spared: 0, streak: 0, ignored: false, idles: 0, denied: 0, talks: [], said: {} };
 }
 
 /** The state from a saved game (anything unknown falls back to a fresh one). */
@@ -146,7 +181,7 @@ export function restoreEvil(raw: unknown): EvilState {
   const f = freshState();
   if (!raw || typeof raw !== 'object' || (raw as EvilState).v !== 1) return f;
   const s = { ...f, ...(raw as EvilState) };
-  return { ...s, undone: [...(s.undone ?? [])], scares: (s.scares ?? []).map((k) => OLD_SCARES[k] ?? k), asked: { ...(s.asked ?? {}) } };
+  return { ...s, undone: [...(s.undone ?? [])], scares: (s.scares ?? []).map((k) => OLD_SCARES[k] ?? k), asked: { ...(s.asked ?? {}) }, talks: [...(s.talks ?? [])], said: { ...(s.said ?? {}) } };
 }
 
 /** What the review shows about a finished game. */
@@ -182,6 +217,8 @@ export interface Moment {
   sameAgain?: boolean;
   /** Loud scares are allowed. */
   scares: boolean;
+  /** Local time (hours, minutes). */
+  time?: [number, number];
 }
 
 export interface Reaction {
@@ -202,16 +239,25 @@ export interface OwnMove {
   san: string;
   piece: PieceType;
   captured?: PieceType;
+  to?: string;
   check: boolean;
   mateIn: number | null;
   spared: boolean;
   scares: boolean;
+  /** Local time (hours, minutes). */
+  time?: [number, number];
 }
 
 const say = (key: LineKey, vars?: Line['vars']): Beat => ({ do: 'say', line: vars ? { key, vars } : { key } });
 const wait = (ms: number): Beat => ({ do: 'wait', ms });
+const speak = (said: readonly Said[], vars?: Line['vars']): Beat[] => said.map((x) => ({ do: 'say', line: vars ? { said: x, vars } : { said: x } }));
+
+/** Piece counts at the start, without the king. */
+const FULL = 15;
 
 const GOOD = new Set<Classification>(['best', 'great', 'brilliant', 'excellent']);
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const OPENINGS = ['Sicilian Defense', 'French Defense', 'Caro-Kann Defense', 'Italian Game', 'Ruy Lopez', 'London System', "Queen's Gambit", 'English Opening', 'Scandinavian Defense', "King's Indian Defense", 'Bongcloud Attack'];
 
@@ -351,15 +397,61 @@ export class EvilBrain {
   // The start
   // ------------------------------------------------------------------
 
-  greet(name: string, how: 'first' | 'again' | 'resume'): Beat[] {
+  greet(name: string, how: 'first' | 'again' | 'resume', o: { fen?: string; me?: Color; time?: [number, number] } = {}): Beat[] {
     const s = this.state;
     if (how === 'resume') return [wait(500), say('introResume')];
     const beats: Beat[] = [wait(900), say(how === 'again' ? 'introAgain' : 'intro', { name })];
-    if (how === 'first' || this.chance(0.35)) {
+    // The first time he wants to know who he is dealing with; after that it is something else, or nothing.
+    if (how === 'again' && this.chance(0.6)) beats.push(...this.talk('greet', { fen: o.fen ?? START_FEN, me: o.me ?? 'b', ply: 0, name, time: o.time }));
+    else if (how === 'first' || this.chance(0.3)) {
       beats.push(wait(350), this.ask({ id: 'elo', line: { key: 'askElo' }, answers: [{ id: 'low', key: 'elo800' }, { id: 'mid', key: 'elo1500' }, { id: 'high', key: 'elo2000' }, { id: 'dunno', key: 'dunno' }], patience: 9000 }));
     }
     s.lastTalk = 0;
     return beats;
+  }
+
+  /** Has he said this line in this game? Counts it as said now. */
+  private once(key: LineKey): boolean {
+    const n = this.state.said[key] ?? 0;
+    this.state.said[key] = n + 1;
+    return n === 0;
+  }
+
+  /**
+   * One of the conversations that fit here, or nothing. Not one of this game's
+   * again, and out of the rest one of those the player heard longest ago.
+   */
+  private talk(at: Slot, o: { fen: string; me: Color; ply: number; name?: string; san?: string; to?: string; time?: [number, number] }): Beat[] {
+    const s = this.state;
+    const board = parseFen(o.fen).board;
+    const own = [...board].filter(([, p]) => p.color !== o.me && p.type !== 'k');
+    const [hour, minute] = o.time ?? [12, 0];
+    const games = Math.max(1, memory().games);
+    const facts = { ply: o.ply, doom: s.doom, games, hour, undone: s.undone.length, left: own.length, lost: Math.max(0, FULL - own.length), queen: own.some(([, p]) => p.type === 'q') };
+    const fits = TALKS.filter((t) => {
+      if (!t.at.includes(at) || s.talks.includes(t.id) || (t.when && !t.when(facts))) return false;
+      if (t.ask.text[0].includes('{san}') && !o.san) return false;
+      return t.mark !== 'pawn' || own.some(([, p]) => p.type === 'p');
+    });
+    if (!fits.length) return [];
+    const heard = memory().talks;
+    const age = (id: string) => heard.indexOf(id);
+    // Never heard is -1 and goes first.
+    fits.sort((a, b) => age(a.id) - age(b.id));
+    const fresh = fits.filter((t) => age(t.id) < 0);
+    const t = this.pick(fresh.length ? fresh : fits.slice(0, Math.ceil(fits.length / 3)));
+    s.talks.push(t.id);
+    heardTalk(t.id);
+    const vars = { name: o.name ?? '', san: o.san ?? '', games, clock: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` };
+    const mark = t.mark === 'pawn' ? this.pick(own.filter(([, p]) => p.type === 'p'))[0] : t.mark === 'last' ? o.to : undefined;
+    const beats: Beat[] = [wait(350)];
+    if (t.murmur) beats.push({ do: 'murmur' }, wait(1500));
+    beats.push(this.talkAsk(t.ask, vars, mark));
+    return beats;
+  }
+
+  private talkAsk(a: TalkAsk, vars: Line['vars'], mark?: string): Beat {
+    return this.ask({ id: 'talk', line: { said: a, vars }, answers: a.answers.map((r, i) => ({ id: String(i), label: r.label })), patience: a.patience ?? 9000, talk: a, ...(mark ? { mark } : {}) });
   }
 
   private ask(q: Question): Beat {
@@ -426,7 +518,7 @@ export class EvilBrain {
     if (s.doom > was) {
       const line: LineKey = s.doom === 3 ? 'lost' : s.doom === 2 ? 'losing' : 'slipping';
       B.push({ do: 'dark', level: this.darkness });
-      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['dark', 'glass', 'lunge']), wait(700));
+      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['maw', 'dark', 'glass', 'bait']), wait(700));
       B.push(say(line, { name: m.name }));
       spoke();
       return out;
@@ -455,8 +547,9 @@ export class EvilBrain {
       if (remark) {
         B.push(remark);
         spoke();
-      } else if (good && m.ply > 12 && this.chance(0.22)) {
-        B.push(say('luck'));
+      } else if (good && m.ply > 12 && this.chance(0.24)) {
+        const talk = this.chance(0.5) ? this.talk('good', { ...m, fen: m.fen }) : [];
+        B.push(...(talk.length ? talk : [say('luck')]));
         spoke();
       }
     }
@@ -503,7 +596,7 @@ export class EvilBrain {
     out.move = 'laser';
     out.laser = plan;
     // Silence first: the shot is all the louder for it.
-    out.before.push(wait(1100));
+    out.before.push(wait(450));
     if (plan.why === 'return') out.after.push(wait(900), say('placed', { piece: plan.piece }));
     else if (plan.why === 'check') out.after.push(wait(500), say('noCheck'));
     else if (!this.asked('erase')) {
@@ -526,10 +619,10 @@ export class EvilBrain {
     if (mayUndo && (first || this.chance(0.55))) {
       s.undone.push(`${m.fenBefore}|${m.uci}`);
       out.move = 'takeback';
-      B.push(wait(900));
-      if (first || this.chance(0.4)) B.push(this.goodBad(m));
+      B.push(wait(600));
+      if (first || (this.asked('goodbad') < 2 && this.chance(0.35))) B.push(this.goodBad(m));
       else if (hot) B.push(say('whatWasThat'));
-      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['lunge', 'glass', 'dark']), wait(500));
+      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['maw', 'bait', 'glass', 'dark']), wait(500));
       out.after.push(say(hot && !first ? 'takeBackAngry' : 'takeBack'));
       if (hot) this.vent();
       // The game itself goes back to where it was.
@@ -546,18 +639,29 @@ export class EvilBrain {
 
     B.push(wait(700));
     if (this.mayScare(m) && this.chance(0.5)) {
-      B.push(this.scare(m, ['lunge', 'dark', 'glass']), wait(600), say('willPay'));
+      B.push(this.scare(m, ['maw', 'dark', 'glass', 'bait']), wait(600), say('willPay'));
     } else if (s.anger >= 70) {
       B.push(say('tirade'), wait(500), say('willPay'));
       this.vent();
     } else if (m.piece === 'q' || hanging(m.fen, other(m.me))[0]?.type === 'q') {
       B.push(say('hungQueen'));
     } else if (quietBefore >= 2 && this.chance(0.75)) {
-      B.push(this.chance(0.55) ? this.goodBad(m) : this.askPiece(m.fen, m.me, m.to));
+      B.push(...this.question(m));
     } else {
       B.push(say('whatWasThat'), wait(400), say('willPay'));
     }
     return this.darken(out);
+  }
+
+  /** About a bad move that stays on the board. The same question does not come back all the time. */
+  private question(m: Moment): Beat[] {
+    if (!this.asked('goodbad')) return [this.goodBad(m)];
+    if (this.chance(0.62)) {
+      const talk = this.talk('mistake', m);
+      if (talk.length) return talk;
+    }
+    if (this.asked('piece') < 2 && this.chance(0.5)) return [this.askPiece(m.fen, m.me, m.to)];
+    return this.asked('goodbad') < 3 ? [this.goodBad(m)] : [say('poor', { san: m.san })];
   }
 
   private onMistake(out: Reaction, m: Moment, quiet: number): Reaction {
@@ -569,7 +673,8 @@ export class EvilBrain {
       B.push(wait(500));
       if (m.cls === 'miss' && this.chance(0.6)) B.push(say('missed'));
       else if (quiet >= 4 && this.chance(0.55)) {
-        B.push(!this.asked('whybad') && this.asked('goodbad') ? this.ask({ id: 'whybad', line: { key: 'askWhyBad' }, answers: [{ id: 'king', key: 'whyKing' }, { id: 'well', key: 'whyWell' }, { id: 'rush', key: 'whyRush' }], patience: 8000, mark: m.to }) : this.goodBad(m));
+        if (!this.asked('whybad') && this.asked('goodbad') && this.chance(0.5)) B.push(this.ask({ id: 'whybad', line: { key: 'askWhyBad' }, answers: [{ id: 'king', key: 'whyKing' }, { id: 'well', key: 'whyWell' }, { id: 'rush', key: 'whyRush' }], patience: 8000, mark: m.to }));
+        else B.push(...this.question(m));
       } else B.push(say('poor', { san: m.san }));
     }
     return this.darken(out);
@@ -615,6 +720,8 @@ export class EvilBrain {
       if (q.id === 'win' || q.id === 'win2') return [say('winBad')];
       if (q.id === 'upset' || q.id === 'care') return [say('upsetIcy')];
       if (q.id === 'closer') return this.closer(false);
+      if (q.id === 'blink' || q.id === 'tiny' || q.id === 'scared') return this.trap(q.id, null);
+      if (q.talk?.late) return speak(q.talk.late, q.line.vars);
       return [say('silent')];
     }
     const right = q.right !== undefined && a === q.right;
@@ -628,10 +735,7 @@ export class EvilBrain {
           this.provoke(6);
           return [say('sureYouDo'), wait(700), this.ask({ id: 'goodbad2', line: { key: 'askGoodBadAgain' }, answers: [{ id: 'good', key: q.id === 'moves' ? 'goodMany' : 'good' }, { id: 'bad', key: q.id === 'moves' ? 'badMany' : 'badQuiet' }], patience: 4500 })];
         }
-        if (a === 'bad') {
-          this.vent();
-          return this.chance(0.75) ? [wait(250), say('knowDifference'), wait(500), say('sabotage')] : [wait(250), say('knowDifference')];
-        }
+        if (a === 'bad') return this.saidBad();
         this.provoke(8);
         return [say(this.chance(0.5) ? 'martin' : 'separate')];
       case 'whybad':
@@ -643,7 +747,32 @@ export class EvilBrain {
         return [say('whyWeak')];
       case 'rush':
         this.vent();
-        return a === 'rushing' ? [wait(250), say('knowDifference')] : [say('dragging')];
+        return [say(a === 'rushing' ? 'rushed' : 'dragging')];
+      case 'whyplay':
+        if (a === 'purpose') {
+          this.provoke(6);
+          return [wait(400), say('sabotage')];
+        }
+        return [say(a === 'unseen' ? 'playUnseen' : 'playHope')];
+      case 'talk': {
+        const r = q.talk?.answers[Number(a)];
+        if (!r) return [say('silent')];
+        if (r.anger) this.provoke(r.anger);
+        return [...speak(r.then, q.line.vars), ...(r.next ? [wait(300), this.talkAsk(r.next, q.line.vars)] : [])];
+      }
+      case 'shade':
+        return [say(right ? 'shadeRight' : 'shadeWrong')];
+      case 'left':
+        return [say(right ? 'leftRight' : 'leftWrong', q.data)];
+      case 'favorite':
+        s.favorite = a as PieceType;
+        return q.data?.[a] ? [{ do: 'mark', sq: String(q.data[a]) }, say('favoriteOn'), wait(700), { do: 'unmark' }] : [say('favoriteGone')];
+      case 'choose':
+        return [{ do: 'mark', sq: a }, say('chooseBoth'), wait(700), { do: 'unmark' }];
+      case 'blink':
+      case 'tiny':
+      case 'scared':
+        return this.trap(q.id, a);
       case 'erase':
         if (a === 'cheat') return [say('myBoard')];
         if (a === 'dunno') return [say('sureYouDo'), wait(900), this.askMoves()];
@@ -698,6 +827,17 @@ export class EvilBrain {
     }
   }
 
+  /**
+   * "Bad move." The first time in a game that is all he wanted to hear, and
+   * it is the only time he says that line. After that he has other answers.
+   */
+  private saidBad(): Beat[] {
+    this.vent();
+    if (this.once('knowDifference')) return this.chance(0.7) ? [wait(250), say('knowDifference'), wait(500), say('sabotage')] : [wait(250), say('knowDifference')];
+    if (!this.asked('whyplay')) return [wait(300), this.ask({ id: 'whyplay', line: { key: 'askWhyPlay' }, answers: [{ id: 'unseen', key: 'unseen' }, { id: 'hoping', key: 'hoping' }, { id: 'purpose', key: 'purposely' }], patience: 7000 })];
+    return [wait(250), say('badAgain')];
+  }
+
   private askMoves(): Beat {
     return this.ask({ id: 'moves', line: { key: 'askMoves' }, answers: [{ id: 'good', key: 'goodMany' }, { id: 'bad', key: 'badMany' }], patience: 6500 });
   }
@@ -708,9 +848,58 @@ export class EvilBrain {
 
   private closer(came: boolean): Beat[] {
     const s = this.state;
-    const kind: Scare = came ? 'lunge' : 'glass';
+    const kind: Scare = came ? 'maw' : 'glass';
     s.scares.push(kind);
-    return came ? [wait(1700), { do: 'scare', kind }, wait(900), say('afterScare')] : [say('closerNo'), wait(1300), { do: 'scare', kind }, wait(800), say('afterScare')];
+    return came ? [{ do: 'hush' }, wait(this.lull()), { do: 'scare', kind }, ...this.aftermath()] : [say('closerNo'), wait(1300), { do: 'scare', kind }, ...this.aftermath(800)];
+  }
+
+  /** Half of the time he does not say a word about it, and that is worse. */
+  private aftermath(ms = 900): Beat[] {
+    return this.chance(0.45) ? [wait(ms), say('afterScare')] : [wait(ms)];
+  }
+
+  /** The silence before it. Never the same length, so nobody can count along. */
+  private lull(): number {
+    return 1100 + this.rng() * 3200;
+  }
+
+  /** One more after the king is gone. Not every time, or it would be no surprise. */
+  lastJump(allowed: boolean): boolean {
+    return allowed && this.chance(0.65);
+  }
+
+  /** Questions that only keep the player's eyes on the screen until it is time. */
+  private trap(id: 'blink' | 'tiny' | 'scared', a: string | null): Beat[] {
+    const s = this.state;
+    s.scares.push('maw');
+    const jump: Beat[] = [{ do: 'hush' }, wait(this.lull()), { do: 'scare', kind: 'maw' }, ...this.aftermath()];
+    if (id === 'blink') return [say(a === 'yes' ? 'blinked' : 'noBlink'), ...jump];
+    if (id === 'tiny') return [say('tinyLook'), ...jump];
+    return [say(a === 'yes' ? 'wasScared' : 'notScared'), ...jump];
+  }
+
+  /** A trap he has not used in this game, or nothing. */
+  private setTrap(o: OwnMove): Beat[] {
+    const s = this.state;
+    const open = (['closer', 'blink', 'tiny', 'count'] as const).filter((k) => (k === 'count' ? !s.said.countUp : !this.asked(k)));
+    if (!open.length) return [];
+    s.lastScare = o.ply;
+    const yesNo = (yes: AnswerKey, no: AnswerKey): Answer[] => [{ id: 'yes', key: yes }, { id: 'no', key: no }];
+    switch (this.pick(open)) {
+      case 'closer':
+        return [wait(700), this.ask({ id: 'closer', line: { key: 'askCloser' }, answers: yesNo('closer', 'no'), patience: 9000 })];
+      case 'blink':
+        return [wait(700), this.ask({ id: 'blink', line: { key: 'askBlink' }, answers: yesNo('did', 'didNot'), patience: 5000 })];
+      case 'tiny': {
+        const free = SQUARES.filter((sq) => !parseFen(o.fen).board.has(sq));
+        return [wait(500), this.ask({ id: 'tiny', line: { key: 'askTiny' }, mark: this.pick(free), answers: yesNo('seeIt', 'seeNot'), patience: 8000 })];
+      }
+      case 'count':
+        this.once('countUp');
+        s.scares.push('maw');
+        // He never gets to three.
+        return [wait(600), say('countUp'), wait(300 + this.rng() * 500), { do: 'scare', kind: 'maw' }, ...this.aftermath()];
+    }
   }
 
   // ------------------------------------------------------------------
@@ -730,7 +919,8 @@ export class EvilBrain {
   private scare(m: { ply: number }, kinds: Scare[]): Beat {
     const s = this.state;
     const fresh = kinds.filter((k) => !s.scares.includes(k));
-    const kind = fresh.length ? fresh[0] : this.pick(kinds.filter((k) => k !== s.scares[s.scares.length - 1]));
+    const other = kinds.filter((k) => k !== s.scares[s.scares.length - 1]);
+    const kind = this.pick(fresh.length ? fresh : other.length ? other : kinds);
     s.scares.push(kind);
     s.lastScare = m.ply;
     return { do: 'scare', kind };
@@ -751,6 +941,12 @@ export class EvilBrain {
     }
     // He spoke a moment ago: the silence does the work.
     if (quiet < 2) return [];
+    if (o.captured && o.captured === s.favorite) {
+      // He asked for a reason.
+      s.favorite = undefined;
+      spoke();
+      return [wait(500), say('tookFavorite', { piece: o.captured })];
+    }
     if (o.captured === 'q') {
       spoke();
       return [wait(400), say('tookQueen')];
@@ -770,11 +966,15 @@ export class EvilBrain {
       spoke();
       return [wait(500), say('singleTear'), wait(300), say('rainbow'), wait(600), this.ask({ id: 'upset', line: { key: 'askUpset' }, answers: [{ id: 'yes', key: 'yes' }, { id: 'no', key: 'noQuiet' }], patience: 8000 })];
     }
-    if (s.doom >= 1 && !this.asked('closer') && quiet >= 4 && this.mayScare(o) && this.chance(0.3)) {
-      spoke();
-      s.lastScare = o.ply;
-      return [wait(700), this.ask({ id: 'closer', line: { key: 'askCloser' }, answers: [{ id: 'yes', key: 'closer' }, { id: 'no', key: 'no' }], patience: 9000 })];
+    if (s.doom >= 1 && quiet >= 4 && this.mayScare(o) && this.chance(0.2)) {
+      const trap = this.setTrap(o);
+      if (trap.length) {
+        spoke();
+        return trap;
+      }
     }
+    // Out of nowhere, without a word before or after it.
+    if (s.doom >= 1 && this.mayScare(o) && this.chance(0.05)) return [wait(this.lull()), this.scare(o, ['maw'])];
     const loose = hanging(o.fen, other(o.me));
     if (quiet >= 4 && loose.length && loose[0].gain >= 3 && this.asked('threat') < 2 && this.chance(0.45)) {
       spoke();
@@ -782,7 +982,8 @@ export class EvilBrain {
     }
     if (o.captured && VALUE[o.captured] >= 3 && quiet >= 4 && this.chance(0.45)) {
       spoke();
-      return [say('tookPiece')];
+      const talk = this.chance(0.45) ? this.talk('took', o) : [];
+      return talk.length ? talk : [say('tookPiece')];
     }
     if (s.doom === 3 && quiet >= 6 && this.asked('continue') < 2 && this.chance(0.35)) {
       spoke();
@@ -790,11 +991,51 @@ export class EvilBrain {
     }
     if (quiet >= 8 && this.chance(0.55)) {
       spoke();
-      if (o.ply >= 14 && this.asked('square') < 2 && this.chance(0.45)) return [wait(300), this.askSquare('square')];
-      if (o.ply >= 14 && this.asked('piece') < 2 && this.chance(0.4)) return [wait(300), this.askPiece(o.fen, o.me)];
-      return [say('cold')];
+      return this.smallTalk(o);
     }
     return [];
+  }
+
+  /** Nothing has happened for a while. A remark, a conversation or a bit of drill, whatever has not come up yet. */
+  private smallTalk(o: OwnMove): Beat[] {
+    const drill = this.chance(0.5) ? this.drill(o) : [];
+    if (drill.length) return drill;
+    const last = this.chance(0.6) ? this.talk('mine', { ...o, san: undefined }) : [];
+    return last.length ? last : [say('cold')];
+  }
+
+  /** Questions about the board. */
+  private drill(o: OwnMove): Beat[] {
+    const board = parseFen(o.fen).board;
+    const own = [...board].filter(([, p]) => p.color !== o.me && p.type !== 'k');
+    const open = (['square', 'piece', 'shade', 'left', 'favorite', 'choose'] as const).filter((id) => {
+      if (this.asked(id)) return false;
+      if (id === 'square' || id === 'piece') return o.ply >= 14;
+      if (id === 'left') return own.length <= 11 && own.length >= 3;
+      if (id === 'choose') return own.filter(([, p]) => p.type !== 'p').length >= 2;
+      return true;
+    });
+    if (!open.length) return [];
+    const id = this.pick(open);
+    if (id === 'square') return [wait(300), this.askSquare('square')];
+    if (id === 'piece') return [wait(300), this.askPiece(o.fen, o.me)];
+    if (id === 'shade') {
+      const sq = this.pick(SQUARES);
+      const light = (sq.charCodeAt(0) - 97 + Number(sq[1])) % 2 === 0;
+      return [wait(300), this.ask({ id, line: { key: 'askShade', vars: { sq } }, answers: [{ id: 'light', key: 'light' }, { id: 'dark', key: 'dark' }], right: light ? 'light' : 'dark', patience: 7000 })];
+    }
+    if (id === 'left') {
+      const n = own.length;
+      const answers = this.shuffle([n, n + 1, n - 1]).map((x) => ({ id: String(x), text: String(x) }));
+      return [wait(300), this.ask({ id, line: { key: 'askLeft' }, answers, right: String(n), patience: 9000, data: { left: n, less: n - 1 } })];
+    }
+    if (id === 'favorite') {
+      const data: Record<string, string> = {};
+      for (const [sq, p] of own) data[p.type] = sq;
+      return [wait(300), this.ask({ id, line: { key: 'askFavorite' }, answers: (['n', 'b', 'r', 'q'] as PieceType[]).map((t) => ({ id: t, piece: t })), patience: 9000, data })];
+    }
+    const two = this.shuffle(own.filter(([, p]) => p.type !== 'p')).slice(0, 2);
+    return [wait(300), this.ask({ id, line: { key: 'askChoose' }, answers: two.map(([sq, p]) => ({ id: sq, text: sq, piece: p.type })), patience: 9000 })];
   }
 
   private askThreat(fen: string, me: Color, sq: string): Beat {
@@ -827,14 +1068,17 @@ export class EvilBrain {
   // ------------------------------------------------------------------
 
   /** The player has been thinking for a while. `step` counts the times this turn. */
-  idle(i: { step: number; ply: number; timed: boolean; scares: boolean }): Beat[] {
+  idle(i: { step: number; ply: number; timed: boolean; scares: boolean; fen?: string; me?: Color; name?: string; time?: [number, number] }): Beat[] {
     const s = this.state;
     if (s.idles >= 9) return [];
     s.idles++;
     s.lastTalk = i.ply;
     this.provoke(3);
+    const talk = () => (i.fen && i.me ? this.talk('idle', { ...i, fen: i.fen, me: i.me }) : []);
     if (i.step === 0) {
-      if (this.asked('stare') < 2 && this.chance(0.5)) return [this.ask({ id: 'stare', line: { key: 'askStare' }, answers: [{ id: 'think', key: 'thinking' }, { id: 'pray', key: 'praying' }], patience: 8000 })];
+      const t = this.chance(0.45) ? talk() : [];
+      if (t.length) return t;
+      if (this.asked('stare') < 1 && this.chance(0.5)) return [this.ask({ id: 'stare', line: { key: 'askStare' }, answers: [{ id: 'think', key: 'thinking' }, { id: 'pray', key: 'praying' }], patience: 8000 })];
       return [say(i.timed && this.chance(0.6) ? 'clockRuns' : 'waiting')];
     }
     if (i.step === 1) {
@@ -842,15 +1086,18 @@ export class EvilBrain {
         s.scares.push('peek');
         return [{ do: 'scare', kind: 'peek' }, wait(600), say('behindYou')];
       }
-      return [say('waiting')];
+      const t = this.chance(0.5) ? talk() : [];
+      return t.length ? t : [say('waiting')];
     }
+    // Long gone from the screen, perhaps. That is when it works best.
+    if (s.doom >= 1 && this.mayScare(i)) return [say('behindYou'), wait(this.lull()), this.scare(i, ['maw']), ...this.aftermath()];
     return [say('behindYou')];
   }
 
   /** The player moved while he was waiting for an answer. */
   ignoredQuestion(q: Question): void {
     // The quiet ones he lets go.
-    if (q.id !== 'elo' && q.id !== 'closer' && q.id !== 'continue') this.state.ignored = true;
+    if (!['elo', 'closer', 'continue', 'talk', 'favorite', 'choose', 'blink', 'tiny', 'scared'].includes(q.id)) this.state.ignored = true;
   }
 
   denied(what: 'takeback' | 'draw'): Beat[] {

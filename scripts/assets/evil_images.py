@@ -5,9 +5,9 @@ Usage: python3 evil_images.py <folder with the source PNGs> <assets_root>
 The portraits share one silhouette (transparent background) with the eyes on
 the same spot, so the game can swap them in a single frame. The full-screen
 scenes sit on pure black and are composed here from the portraits: the face
-in the dark, the one that comes too close, the one behind the glass and the
-one holding the king. Nobody is angry in any of them: they are calm, and that
-is the point. Needs Pillow and numpy.
+in the dark, the one behind the glass and the one holding the king. Nobody is
+angry in any of them: they are calm, and that is the point. The pictures of
+the jump (his mouth) are used nearly as they were drawn. Needs Pillow and numpy.
 """
 import os
 import sys
@@ -27,6 +27,9 @@ SOURCES = {
 OLD_GLASS = "avatar_glass_1024.png"
 OLD_KING = "avatar_king_1024.png"
 OLD_EYE = "avatar_eye_1024.png"
+# The jump: two moments of the same mouth, and the way down. Shown larger than the rest, so kept as they are.
+JUMP = {"maw": "scene_maw_1024.png", "maw2": "scene_maw2_1024.png", "throat": "scene_throat_1024.png"}
+OTHER = "avatar_maw_1024.png"
 EYES = ((0.3965, 0.378), (0.6035, 0.378))
 
 
@@ -222,26 +225,14 @@ def dark(beam):
     return out * ellipse(0.5, 0.47, 0.5, 0.52, 0.22)[..., None] * np.array((1.0, 0.985, 0.95), np.float32)
 
 
-def lunge(gape):
-    """Far too close: the middle of the face comes out of the screen."""
-    x, y = grid()
-    cx, cy = 0.5, 0.50
-    # The eyes stay round and get bigger than they should be.
-    u, v = 0.5 + (x - 0.5) / 1.42, cy + (y - 0.52) / 1.42
-    dx, dy = u - cx, v - cy
-    r = np.hypot(dx * 1.05, dy * 0.9) / 0.46
-    k = 0.62 + 0.38 * np.clip(r, 0, 1.4) ** 1.25
-    u, v = cx + dx * k, cy + dy * k
-    for ex, ey in EYES:
-        d = np.hypot(u - ex, v - ey) / 0.088
-        s = 1 - 0.34 * (1 - smooth(d, 0.25, 1.0))
-        u, v = ex + (u - ex) * s, ey + (v - ey) * s
-    a = cold(remap(gape, u, v), 0.62)
-    a[..., :3] = np.clip((a[..., :3] - 0.10) * 1.30, 0, 1)
-    light = ellipse(0.5, 0.53, 0.47, 0.50, 0.38) * (0.62 + 0.5 * smooth(y, 0.15, 0.75))
-    out = over_black(a, light)
-    out = out * (1 - smooth(y, 0.88, 0.995))[..., None]
-    return np.asarray(image(out).filter(ImageFilter.UnsharpMask(3, 90, 2))).astype(np.float32) / 255
+def jump(a):
+    """The mouth: harder light, and nothing else in the picture is as bright as the teeth."""
+    x, y = grid(a.shape[0])
+    a = a[..., :3]
+    red = smooth(a[..., 0] - np.maximum(a[..., 1], a[..., 2]), 0.12, 0.4) * smooth(y, 0.55, 0.7)
+    a = np.clip((a - 0.03) * 1.14, 0, 1) * (1 - 0.45 * red)[..., None]
+    a = a * (1 - 0.8 * smooth(np.abs(x - 0.5), 0.36, 0.5) * smooth(y, 0.5, 0.75))[..., None]
+    return np.asarray(image(a).filter(ImageFilter.UnsharpMask(2, 70, 2))).astype(np.float32) / 255
 
 
 def glass(stare, old):
@@ -297,11 +288,15 @@ def main():
         image(pic[name]).resize((640, 640), Image.LANCZOS).save(os.path.join(out, name + ".webp"), quality=84, alpha_quality=90, method=6)
     scenes = {
         "dark": dark(pic["beam"]),
-        "lunge": lunge(lenses(pic["stare"], pic["gape"])),
         "glass": glass(pic["stare"], load(src, OLD_GLASS)),
         "king": king(pic["smile"], load(src, OLD_KING)),
         "eye": load(src, OLD_EYE)[..., :3],
     }
+    for name, file in JUMP.items():
+        a = load(src, file, 1024)
+        image(a[..., :3] if name == "throat" else jump(a)).save(os.path.join(out, name + ".webp"), quality=84, method=6)
+    # The portrait that is there for the blink of an eye.
+    image(load(src, OTHER)).resize((640, 640), Image.LANCZOS).save(os.path.join(out, "other.webp"), quality=84, alpha_quality=90, method=6)
     for name, a in scenes.items():
         image(a).resize((960, 960), Image.LANCZOS).save(os.path.join(out, name + ".webp"), quality=82, method=6)
 

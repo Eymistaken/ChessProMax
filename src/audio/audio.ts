@@ -244,6 +244,11 @@ export class AudioEngine {
     }
   }
 
+  /** The length of each recording of a sound (ms), for pictures that must end with it. */
+  lengths(cat: string): number[] {
+    return (this.manifest.sfx[cat] ?? []).map((e) => e.durationMs ?? 0);
+  }
+
   /** Play a random variant of a category. Falls back to a synthesized sound. */
   play(cat: string, opts: PlayOpts = {}): void {
     if (!this.ctx) return;

@@ -5,10 +5,9 @@ Usage: python3 evil_sfx.py <assets_root> <sfx_build.json>
 Writes public/assets/sfx/evil-*/ and records the files in sfx_build.json, so
 build_manifest.py picks them up. Needs numpy and ffmpeg with libvorbis.
 
-- evil-laser: a dry, clipped zap (45-75 ms body), detuned saw and square
-  sweeping down, a band of noise on top and a short sub thump.
-- evil-blast: six detuned copies of the zap a few milliseconds apart, with a
-  heavier sub: the one shot that rebuilds the whole board.
+- evil-blast: six detuned copies of a dry, clipped zap (detuned saw and square
+  sweeping down, noise on top) a few milliseconds apart, with a heavy sub:
+  under the one shot that means it.
 - evil-hit: the thump under a shouted line.
 - evil-lights: a breaker falling and a tube dying: the lights go out.
 - evil-hum: a seamless, very quiet hiss with a low hum (looped by the game).
@@ -150,7 +149,6 @@ def hum():
 
 
 FILES = {
-    "evil-laser": [zap(), zap(1300, 190, 0.05, 0.02), zap(980, 140, 0.07, 0.028), zap(1400, 210, 0.045, 0.016, 1.04)],
     "evil-blast": [blast(3), blast(8)],
     "evil-hit": [hit()],
     "evil-lights": [lights()],

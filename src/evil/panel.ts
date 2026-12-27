@@ -77,6 +77,7 @@ export class EvilPanel {
   onFace: ((f: Face) => void) | null = null;
   /** The face he waits with (see RESTING). */
   private rest: Face = 'idle';
+  private other = h('img', { class: 'ev-other', alt: '', draggable: 'false', decoding: 'async' }) as HTMLImageElement;
   /** 1 = normal, 2 = twice as fast (short clocks). */
   speed = 1;
 
@@ -87,7 +88,7 @@ export class EvilPanel {
       this.imgs.set(f, img);
       this.faceEl.appendChild(img);
     }
-    this.faceEl.append(h('i', { class: 'ev-eye ev-eye-l' }), h('i', { class: 'ev-eye ev-eye-r' }));
+    this.faceEl.append(this.other, h('i', { class: 'ev-eye ev-eye-l' }), h('i', { class: 'ev-eye ev-eye-r' }));
     this.over = h('div', { class: 'ev-over' });
     this.text = h('p', { class: 'ev-text' });
     this.patience = h('div', { class: 'ev-patience' }, h('i', {}));
@@ -105,6 +106,7 @@ export class EvilPanel {
   /** Loads the portraits (once), so a face never pops in late. */
   load(): void {
     for (const [f, img] of this.imgs) if (!img.src) img.src = portrait(f);
+    if (!this.other.src) this.other.src = `${ART}other.webp`;
   }
 
   show(on: boolean): void {
@@ -158,6 +160,12 @@ export class EvilPanel {
     if (this.el.dataset.face !== f) this.onFace?.(f);
     this.el.dataset.face = f;
     for (const [k, img] of this.imgs) img.classList.toggle('on', k === f);
+  }
+
+  /** For a moment there is something else where his mouth was. Nobody mentions it. */
+  glimpse(ms: number): void {
+    this.faceEl.classList.add('other');
+    window.setTimeout(() => this.faceEl.classList.remove('other'), ms);
   }
 
   /** The eyes light up (just before a shot). */

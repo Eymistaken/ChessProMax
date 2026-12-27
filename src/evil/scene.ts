@@ -20,8 +20,8 @@ import { ART, portrait } from './panel.ts';
 
 type Pt = { x: number; y: number };
 
-const SCENES = ['lunge', 'dark', 'glass', 'king', 'eye'] as const;
-const SOUNDS = ['laser', 'blast', 'scare', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
+const SCENES = ['maw', 'maw2', 'throat', 'dark', 'glass', 'king', 'eye'] as const;
+const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
 
 /** His music at each level of darkness. */
 const MOODS: Mood[] = ['calm', 'tense', 'intense', 'epic'];
@@ -40,6 +40,11 @@ const FACE_SOUND: Partial<Record<Face, { cat: string; gain: number; chance: numb
   stare: { cat: 'evil-crack', gain: 0.4, chance: 0.3 },
   broken: { cat: 'evil-crack', gain: 0.9, chance: 1 },
 };
+
+/** How long the room rings on after the scream stops (scripts/assets/evil_audio.py): the picture goes with the scream. */
+const BAM_TAIL = 550;
+/** The view falls down his throat at the end. */
+const SWALLOW = 330;
 
 /** Darkness at the middle of the board, at its corners and around it, for each level. */
 const DARK: [number, number, number][] = [
@@ -67,6 +72,8 @@ export class EvilScene {
   private hum: LoopHandle | null = null;
   private roomTimer = 0;
   private scaring = false;
+  private hushed = false;
+  private lastBam = -1;
   private lastFaceSound = 0;
   private offResize: (() => void) | null = null;
   private marked: { el: HTMLElement; sq: string }[] = [];
@@ -125,7 +132,8 @@ export class EvilScene {
   leave(): void {
     this.life++;
     this.stopHum(300);
-    if (this.scaring) audio.unduck(300);
+    if (this.scaring || this.hushed) audio.unduck(300);
+    this.hushed = false;
     cancelAnimationFrame(this.darkRaf);
     cancelAnimationFrame(this.beamRaf);
     this.beams = [];
@@ -364,6 +372,20 @@ export class EvilScene {
     return this.pics.get(name)!.cloneNode() as HTMLImageElement;
   }
 
+  /** The music stops. Whatever comes next, it is quiet until then. */
+  hush(on: boolean): void {
+    if (on === this.hushed || this.scaring) return;
+    this.hushed = on;
+    if (on) audio.duck(1, 1400);
+    else audio.unduck(2500);
+  }
+
+  /**
+   * The loud ones all end with his mouth, at full size in a single frame.
+   * What differs is what comes before: nothing at all (maw), a light that goes
+   * out for nothing (bait), two eyes at the end of the room (dark) or his face
+   * against the glass (glass). None of it says when.
+   */
   async scare(kind: Scare): Promise<void> {
     if (!this.root) return;
     if (kind === 'eye') return void this.eye();
@@ -372,86 +394,110 @@ export class EvilScene {
     const life = this.life;
     const alive = () => life === this.life && !!this.root;
     const box = this.scareEl;
-    const img = this.picture(kind);
-    box.className = `ev-scare on ${kind}`;
     this.scaring = true;
-    // Nothing is as loud as the music stopping.
-    audio.duck(1, 90);
+    this.hushed = false;
     try {
-      if (kind === 'lunge') {
-        // Black. Then he stands there and does nothing, for a while that is never the same.
-        audio.play('evil-lights', { gain: 0.5 });
-        await sleep(650);
-        if (!alive()) return;
-        const far = this.portrait('stare');
-        far.className = 'far';
-        box.replaceChildren(far);
-        await sleep(1100 + Math.random() * 1100);
-        if (!alive()) return;
-        // He smiles.
-        const smile = this.portrait('beam');
-        smile.className = 'far';
-        box.replaceChildren(smile);
-        audio.play('evil-teeth', { gain: 0.5 });
-        await sleep(620);
-        if (!alive()) return;
-        box.replaceChildren(img);
-        audio.play('evil-scare', { gain: 1 });
-        audio.play('evil-hit', { gain: 0.6 });
-        img.animate([{ transform: 'scale(0.6)' }, { transform: 'scale(1.18)', offset: 0.13 }, { transform: 'scale(1.36)' }], { duration: 860, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)', fill: 'forwards' });
-        box.animate(shakeFrames(18), { duration: 800 });
-        await sleep(840);
-      } else if (kind === 'dark') {
-        // The light goes, and each time it is back someone stands closer.
+      const pics = await this.arm();
+      if (!alive()) return;
+      if (kind === 'bait') {
+        audio.duck(1, 90);
         audio.play('evil-lights', { gain: 0.6 });
-        await sleep(650);
-        box.replaceChildren(img);
-        for (const [scale, y, light, pan] of [[0.34, 12, 0.6, -0.7], [0.66, 8, 0.8, 0.7]] as const) {
-          if (!alive()) return;
-          img.style.transform = `translateY(${y}%) scale(${scale})`;
-          img.style.opacity = String(light);
-          audio.play('evil-creak', { gain: 0.55, pan });
-          await sleep(780);
-          img.style.opacity = '0';
-          audio.play('evil-lights', { gain: 0.4 });
-          await sleep(560);
-        }
+        box.classList.add('black');
+        await sleep(520 + Math.random() * 500);
         if (!alive()) return;
-        // Now he is right behind the glass, and only breathes.
-        audio.play('evil-breath', { gain: 0.9 });
-        await sleep(900 + Math.random() * 500);
+        // The light is back. That was all.
+        box.classList.remove('black');
+        await sleep(900 + Math.random() * 2300);
+      } else if (kind === 'dark') {
+        audio.duck(1, 90);
+        audio.play('evil-lights', { gain: 0.6 });
+        box.classList.add('black');
+        await sleep(700 + Math.random() * 500);
         if (!alive()) return;
-        img.style.opacity = '1';
-        img.style.transform = 'translateY(6%) scale(1.6)';
-        audio.play('evil-scare', { gain: 0.85 });
-        box.animate(shakeFrames(12), { duration: 620 });
-        await sleep(700);
-      } else {
-        // He is on the other side of the screen.
-        box.replaceChildren(img);
-        audio.play('evil-glass', { gain: 0.8 });
-        img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 0.8, transform: 'scale(1)' }], { duration: 1900, easing: 'ease-in', fill: 'forwards' });
-        await sleep(2300);
-        if (!alive()) return;
-        audio.play('evil-blast', { gain: 0.5 });
-        audio.play('evil-hit', { gain: 0.8 });
-        audio.play('evil-crack', { gain: 0.8 });
-        img.animate([{ opacity: 1, transform: 'scale(1.18)' }, { opacity: 1, transform: 'scale(1.1)' }], { duration: 480, fill: 'forwards' });
-        box.animate(shakeFrames(22), { duration: 420 });
-        await sleep(900);
+        const far = this.picture('dark');
+        far.className = 'far';
+        box.appendChild(far);
+        audio.play('evil-breath', { gain: 0.55, pan: Math.random() < 0.5 ? -0.6 : 0.6 });
+        await sleep(1100 + Math.random() * 900);
+        // He is not there anymore.
+        far.remove();
+        await sleep(350 + Math.random() * 1500);
+      } else if (kind === 'glass') {
+        audio.duck(1, 90);
+        const face = this.picture('glass');
+        face.className = 'behind-glass';
+        box.appendChild(face);
+        audio.play('evil-glass', { gain: 0.7 });
+        await sleep(650 + Math.random() * 350);
+        face.remove();
+        await sleep(500 + Math.random() * 1700);
       }
       if (!alive()) return;
-      box.replaceChildren();
-      await sleep(kind === 'glass' ? 160 : 300);
+      await this.bam(pics, alive);
     } finally {
       this.scaring = false;
       // The music finds its way back slowly.
-      audio.unduck(5000);
+      audio.unduck(6000);
       if (alive()) {
         box.className = 'ev-scare';
         box.replaceChildren();
       }
     }
+  }
+
+  /**
+   * The pictures are on the screen before the jump, as good as invisible:
+   * decoded and uploaded, so that it takes one frame and not a few.
+   */
+  private async arm(): Promise<HTMLImageElement[]> {
+    const pics = (['maw', 'maw2', 'throat'] as const).map((n) => {
+      const img = this.picture(n);
+      img.className = `jump ${n}`;
+      return img;
+    });
+    this.scareEl.className = 'ev-scare on armed';
+    this.scareEl.replaceChildren(h('div', { class: 'jaw' }, pics[0], pics[1]), pics[2]);
+    await Promise.race([Promise.all(pics.map((p) => p.decode().catch(() => {}))), sleep(500)]);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return pics;
+  }
+
+  /** BAM. */
+  private async bam([maw, maw2, throat]: HTMLImageElement[], alive: () => boolean): Promise<void> {
+    const box = this.scareEl;
+    const jaw = maw.parentElement!;
+    const takes = audio.lengths('evil-bam');
+    let take = Math.floor(Math.random() * Math.max(1, takes.length));
+    if (takes.length > 1 && take === this.lastBam) take = (take + 1) % takes.length;
+    this.lastBam = take;
+    const scream = Math.max(900, (takes[take] || 2050) - BAM_TAIL);
+    const hold = scream - SWALLOW;
+    audio.duck(1, 20);
+    audio.play('evil-bam', { variant: take, jitter: 0 });
+    maw.style.opacity = '1';
+    box.className = 'ev-scare on bam';
+    const start = performance.now();
+    jaw.animate([{ transform: 'scale(0.92)', easing: 'cubic-bezier(0.05, 0.9, 0.2, 1)' }, { transform: 'scale(1.2)', offset: 75 / scream, easing: 'linear' }, { transform: 'scale(1.42)', offset: hold / scream, easing: 'cubic-bezier(0.6, 0, 1, 0.6)' }, { transform: 'scale(4)' }], { duration: scream, fill: 'forwards' });
+    box.animate(shakeFrames(38, Math.round(scream / 36), 0.55), { duration: scream });
+    // The jaws work: two pictures, never in an even rhythm.
+    let wide = false;
+    while (performance.now() - start < hold && alive()) {
+      await sleep(Math.min(55 + Math.random() * 75, Math.max(1, hold - (performance.now() - start))));
+      wide = !wide;
+      maw2.style.opacity = wide ? '1' : '0';
+    }
+    if (!alive()) return;
+    // The teeth fill the screen: nothing of him is left at the edges.
+    throat.style.opacity = '1';
+    jaw.style.visibility = 'hidden';
+    throat.animate([{ transform: 'scale(1.12)' }, { transform: 'scale(3.6)' }], { duration: SWALLOW, easing: 'cubic-bezier(0.5, 0, 0.9, 0.5)', fill: 'forwards' });
+    await sleep(Math.max(0, scream - (performance.now() - start)));
+    if (!alive()) return;
+    // Nothing. Only the ears still ring. Then the light is on, and he sits there as if nothing had happened.
+    box.className = 'ev-scare on black';
+    box.replaceChildren();
+    audio.play('evil-ring', { variant: take, jitter: 0 });
+    await sleep(850 + Math.random() * 900);
   }
 
   /** One of his portraits, as a new element. */
@@ -460,10 +506,11 @@ export class EvilScene {
   }
 
   /** The same pictures without the jump: they fade in and out. */
-  private async softScare(kind: Scare): Promise<void> {
+  private async softScare(kind: Exclude<Scare, 'eye' | 'peek'>): Promise<void> {
     const life = this.life;
-    const img = this.picture(kind);
-    this.scareEl.className = `ev-scare on soft ${kind}`;
+    this.hush(false);
+    const img = this.picture(kind === 'dark' || kind === 'glass' ? kind : 'maw');
+    this.scareEl.className = 'ev-scare on soft';
     this.scareEl.replaceChildren(img);
     const a = this.scareEl.animate([{ opacity: 0 }, { opacity: 0.85, offset: 0.4 }, { opacity: 0.85, offset: 0.65 }, { opacity: 0 }], { duration: 2400, easing: 'ease-in-out' });
     audio.play('evil-breath', { gain: 0.4 });
@@ -523,10 +570,11 @@ export class EvilScene {
   }
 }
 
-function shakeFrames(px: number): Keyframe[] {
-  const n = 14;
+/** `rest` is how much of the shaking is left at the end. */
+function shakeFrames(px: number, n = 14, rest = 0): Keyframe[] {
   return Array.from({ length: n + 1 }, (_, i) => {
-    const k = 1 - i / n;
-    return { transform: `translate(${((Math.random() * 2 - 1) * px * k).toFixed(1)}px, ${((Math.random() * 2 - 1) * px * k).toFixed(1)}px)` };
+    const k = 1 - (1 - rest) * (i / n);
+    const by = (v: number) => ((Math.random() * 2 - 1) * v * k).toFixed(1);
+    return { transform: `translate(${by(px)}px, ${by(px)}px) rotate(${by(px / 16)}deg)` };
   });
 }

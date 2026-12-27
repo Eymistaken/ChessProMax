@@ -67,8 +67,10 @@ test('a player without a name is addressed without one', () => {
       }
     }
   }
-  assert.equal(speak({ key: 'endMate' }, 'tr').text, 'Derslerini çalışmaya başla.');
-  assert.match(speak({ key: 'endMate', vars: { name: 'Ayşe' } }, 'tr').text, /Ayşe/);
+  const [, , mates] = allLines('tr').find(([k]) => k === 'endMate')!;
+  const ends = mates.map(() => speak({ key: 'endMate' }, 'tr').text);
+  assert.ok(ends.includes('Derslerini çalışmaya başla.') && ends.every((s) => !s.includes('Ayşe')));
+  assert.ok(mates.map(() => speak({ key: 'endMate', vars: { name: 'Ayşe' } }, 'tr').text).some((s) => s.includes('Ayşe')));
 });
 
 test('the same sentence never comes twice in a row', () => {
@@ -97,7 +99,7 @@ test('every face he makes has its picture', () => {
   const source = readFileSync(new URL('../../src/evil/lines.ts', import.meta.url), 'utf8');
   const faces = new Set([...source.matchAll(/L\('\w+', '(\w+)'/g)].map((m) => m[1]));
   assert.ok(faces.size >= 6);
-  for (const f of [...faces, 'lunge', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
+  for (const f of [...faces, 'maw', 'maw2', 'throat', 'other', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
 });
 
 test('no screen asks for a picture of his that is gone', () => {
@@ -116,7 +118,7 @@ test('his music and sounds are there, credited, and only his', () => {
   assert.ok(m.music.every((x: { id: string; world?: string }) => x.id.startsWith('evil-') === (x.world === 'evil')));
   const used = new Set([...['scene', 'mode'].map((f) => readFileSync(new URL(`../../src/evil/${f}.ts`, import.meta.url), 'utf8')).join('').matchAll(/'(evil-(?!scene)\w+)'/g)].map((x) => x[1]));
   const credits = m.credits.map((c: { what: string }) => c.what).join('\n');
-  const synthesized = ['evil-laser', 'evil-blast', 'evil-hit', 'evil-lights', 'evil-hum'];
+  const synthesized = ['evil-blast', 'evil-hit', 'evil-lights', 'evil-hum'];
   for (const cat of used) {
     assert.ok(m.sfx[cat]?.length, cat);
     for (const e of m.sfx[cat]) {

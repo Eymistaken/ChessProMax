@@ -21,6 +21,7 @@ import { trOpening } from '../gpt/lines.ts';
 import { EvilBrain, restoreEvil, type Answer, type Beat, type LaserPlan, type Moment, type Question } from './brain.ts';
 import { hitFx } from './laser.ts';
 import { answerLabel, pieceLabel, speak, type Face, type Lang } from './lines.ts';
+import { memory, newGame } from './memory.ts';
 import { EvilPanel } from './panel.ts';
 import { mateFor, sameAgain } from './rules.ts';
 import { EvilScene } from './scene.ts';
@@ -59,6 +60,17 @@ export interface EvilHost {
 
 type Alive = () => boolean;
 
+/** One shot of a salvo: the square, and what is different on the board once it hits. */
+interface Shot {
+  sq: string;
+  hit?: () => void;
+}
+
+/** From one shot of a salvo to the next (ms). The meme fires twelve a second. */
+const RATE = 78;
+
+const now = (): [number, number] => [new Date().getHours(), new Date().getMinutes()];
+
 export class EvilMode {
   readonly panel = new EvilPanel();
   readonly scene: EvilScene;
@@ -75,6 +87,8 @@ export class EvilMode {
   private greeting: Promise<void> | null = null;
   private open: Question | null = null;
   private quit = false;
+  /** How often his mouth was something else for a moment in this game. */
+  private glimpses = 0;
 
   constructor(private host: EvilHost) {
     this.scene = new EvilScene(host.stage);
@@ -99,6 +113,7 @@ export class EvilMode {
     this.open = null;
     this.seen = null;
     this.quit = false;
+    this.glimpses = 0;
     this.retry = { ply: -1, n: 0 };
     this.panel.reset();
     this.game = g;
@@ -220,7 +235,10 @@ export class EvilMode {
   greet(g: Game, how: 'first' | 'again' | 'resume'): void {
     const brain = this.brain;
     if (!brain) return;
-    const beats = brain.greet(this.name(g), how);
+    // He remembers whoever has been here before, also from another day.
+    const known = memory().games > 0;
+    if (how !== 'resume') newGame();
+    const beats = brain.greet(this.name(g), how === 'first' && known ? 'again' : how, { fen: g.fen, me: g.aiColor!, time: now() });
     g.holdClock();
     const p = this.playerTime(g, beats, { greeting: true });
     this.greeting = p;
@@ -236,7 +254,14 @@ export class EvilMode {
   // ------------------------------------------------------------------
 
   private async play(beats: Beat[], alive: Alive): Promise<void> {
-    const list = [...beats];
+    try {
+      await this.playBeats([...beats], alive);
+    } finally {
+      this.scene.hush(false);
+    }
+  }
+
+  private async playBeats(list: Beat[], alive: Alive): Promise<void> {
     const brain = this.brain;
     while (list.length && alive() && brain) {
       const b = list.shift()!;
@@ -255,6 +280,12 @@ export class EvilMode {
           break;
         case 'unmark':
           this.scene.unmark();
+          break;
+        case 'hush':
+          this.scene.hush(true);
+          break;
+        case 'murmur':
+          this.scene.murmur();
           break;
         case 'scare':
           await this.scene.scare(b.kind);
@@ -277,6 +308,7 @@ export class EvilMode {
 
   private label(a: Answer): string {
     const lang = this.lang;
+    if (a.label) return a.label[lang === 'tr' ? 0 : 1];
     if (a.key) return answerLabel(a.key, lang);
     if (a.opening) return trOpening(a.opening, lang);
     if (a.piece) return a.text ? `${pieceLabel(a.piece, lang)} · ${a.text}` : pieceLabel(a.piece, lang);
@@ -347,11 +379,22 @@ export class EvilMode {
       const ms = base * (step === 0 ? 1 : 1.3);
       // The player looks at the board for a while. When they look back, his face is a little different.
       await this.sleep(ms * 0.6, alive);
-      if (alive() && !this.open) this.panel.creep();
+      if (alive() && !this.open) {
+        this.panel.creep();
+        void this.glimpse(alive);
+      }
       await this.sleep(ms * 0.4, alive);
       if (!alive() || !(await this.free(g, alive)) || !this.brain) return;
-      await this.play(this.brain.idle({ step, ply: g.plies.length, timed: g.isTimed, scares: this.scares }), alive);
+      await this.play(this.brain.idle({ step, ply: g.plies.length, timed: g.isTimed, scares: this.scares, fen: g.fen, me: g.aiColor!, name: this.name(g), time: now() }), alive);
     }
+  }
+
+  /** Late in a lost game, while the player looks at the board: for a blink of an eye that is not his mouth. */
+  private async glimpse(alive: Alive): Promise<void> {
+    if (!this.scares || this.scene.safe || !this.brain || this.brain.darkness < 2 || this.glimpses >= 2 || Math.random() < 0.4) return;
+    this.glimpses++;
+    await this.sleep(1500 + Math.random() * 6000, alive);
+    if (alive() && !this.open) this.panel.glimpse(70);
   }
 
   private hurry(g: Game, c: Color): boolean {
@@ -466,7 +509,9 @@ export class EvilMode {
       check: own.san.includes('+'),
       mateIn: mateIn || null,
       spared: !!pick?.spared,
+      to: own.to,
       scares: this.scares,
+      time: now(),
     });
     this.darken(brain.darkness);
     this.host.persist();
@@ -495,6 +540,7 @@ export class EvilMode {
       opening: v?.opening?.name.split(':')[0],
       sameAgain: sameAgain(g.plies),
       scares: this.scares,
+      time: now(),
     };
   }
 
@@ -533,40 +579,76 @@ export class EvilMode {
     this.panel.wake();
     this.panel.setFace(face);
     this.panel.charge(true);
-    await new Promise((r) => setTimeout(r, 170));
-    this.shootAt(sq, power > 1 ? 260 : 100, power);
+    await new Promise((r) => setTimeout(r, 70));
+    this.shootAt(sq, power > 1 ? 220 : 90, power);
     if (power > 1) audio.play('evil-blast', { gain: this.scene.safe ? 0.25 : 0.6 });
     onHit();
     hitFx(this.host.fx(), sq, power);
-    await new Promise((r) => setTimeout(r, power > 1 ? 320 : 150));
+    await new Promise((r) => setTimeout(r, power > 1 ? 240 : 80));
     this.panel.charge(false);
   }
 
-  /** He burns the player's move off the board and puts everything back. */
+  /** A salvo: one shot after the other, and the next one before the last one has faded. It gets faster. */
+  private async salvo(shots: Shot[]): Promise<void> {
+    const many = shots.length > 6;
+    this.panel.wake();
+    this.panel.setFace('lamps');
+    this.panel.charge(true);
+    await new Promise((r) => setTimeout(r, 70));
+    const end = many ? RATE * 0.5 : RATE * 0.9;
+    let at = performance.now();
+    for (const [i, s] of shots.entries()) {
+      this.shootAt(s.sq, 80, many ? 0.8 : 1);
+      s.hit?.();
+      hitFx(this.host.fx(), s.sq, many ? 0.5 : 0.8);
+      // By the clock: a slow frame does not slow him down.
+      at += this.scene.safe ? 340 : RATE + (end - RATE) * (i / shots.length);
+      await new Promise((r) => setTimeout(r, Math.max(0, at - performance.now())));
+    }
+    this.panel.charge(false);
+  }
+
+  /**
+   * He burns the player's move off the board and puts everything back. Each
+   * time he does it he also takes more of the other pieces off and writes them
+   * back where they were, only because he can.
+   */
   private async takeBack(g: Game, p: PlyRecord, alive: Alive): Promise<void> {
     const mine: Color = p.color === 'w' ? 'b' : 'w';
+    const nth = this.brain?.state.undone.length ?? 1;
     await this.host.queue(async () => {
       if (!alive()) return;
       const board = this.host.board();
       this.host.clearBadge();
-      await this.shot(p.to, 1, () => board.detach(p.to)?.destroy());
-      await new Promise((r) => setTimeout(r, 140));
-      await this.shot(p.from, 1, () => void (board.pieceAt(p.from) ?? board.addPiece(p.from, p.color, p.promotion ? 'p' : p.piece)));
-      const ep = p.piece === 'p' && p.captured && !new Chess(p.fenBefore).get(p.to as Parameters<Chess['get']>[0]);
+      const extra = this.scene.safe ? 0 : [2, 5, 9, 16][Math.min(3, nth - 1)];
+      const others = [...board.pieces]
+        .filter(([sq, v]) => sq !== p.to && v.color === p.color && v.type !== 'k')
+        .map(([sq, v]) => ({ sq, type: v.type }))
+        .sort(() => Math.random() - 0.5)
+        .slice(0, extra);
+      const gone = (sq: string): Shot => ({ sq, hit: () => board.detach(sq)?.destroy() });
+      const back = (sq: string, color: Color, type: PieceType): Shot => ({ sq, hit: () => void (board.pieceAt(sq) ?? board.addPiece(sq, color, type)) });
+      const shots: Shot[] = [gone(p.to), ...others.map((o) => gone(o.sq))];
+      others.sort(() => Math.random() - 0.5);
+      shots.push(...others.map((o) => back(o.sq, p.color, o.type)));
       if (p.captured) {
-        const sq = ep ? p.to[0] + p.from[1] : p.to;
-        await this.shot(sq, 1, () => void (board.pieceAt(sq) ?? board.addPiece(sq, mine, p.captured!)));
+        const ep = p.piece === 'p' && !new Chess(p.fenBefore).get(p.to as Parameters<Chess['get']>[0]);
+        shots.push(back(ep ? p.to[0] + p.from[1] : p.to, mine, p.captured));
       }
+      shots.push(back(p.from, p.color, p.promotion ? 'p' : p.piece));
+      await this.salvo(shots);
+      await new Promise((r) => setTimeout(r, 90));
     });
     if (alive()) this.host.undo(g);
   }
 
-  /** The laser is his move. */
+  /** The laser is his move: a few shots into the square, and the last one changes the board. */
   private async laserMove(g: Game, plan: LaserPlan): Promise<void> {
     await this.host.laser(g, plan, async () => {
       const board = this.host.board();
       this.scene.mark(plan.sq);
-      await new Promise((r) => setTimeout(r, 420));
+      await new Promise((r) => setTimeout(r, 160));
+      if (!this.scene.safe) await this.salvo([{ sq: plan.sq }, { sq: plan.sq }, { sq: plan.sq }]);
       await this.shot(plan.sq, plan.kind === 'erase' ? 1.9 : 1.2, () => {
         if (plan.kind === 'erase') board.detach(plan.sq)?.destroy();
         else if (!board.pieceAt(plan.sq)) board.addPiece(plan.sq, plan.color, plan.piece);
@@ -614,6 +696,13 @@ export class EvilMode {
         this.scene.cutBlack(true);
         await this.sleep(this.scene.safe ? 500 : 700, alive);
         if (!alive()) return;
+        if (r.reason === 'checkmate' && !this.quit && brain.lastJump(this.scares)) {
+          // It is over, one would think.
+          await this.sleep(900 + Math.random() * 2200, alive);
+          if (alive()) await this.scene.scare('maw');
+          await this.sleep(700, alive);
+          if (!alive()) return;
+        }
         this.scene.lullaby();
         const words = last?.do === 'say' ? speak(last.line, this.lang).text : '';
         await this.scene.card(r.reason === 'checkmate' ? 'king' : 'dark', words, this.count(g, brain), t('evilTap'));
@@ -658,16 +747,17 @@ export class EvilMode {
     this.panel.wake();
     this.panel.setFace('lamps');
     this.panel.charge(true);
-    await this.sleep(500, alive);
-    const step = this.scene.safe ? 190 : 85;
-    for (const sq of squares) {
+    await this.sleep(350, alive);
+    let at = performance.now();
+    for (const [i, sq] of squares.entries()) {
       if (!alive() || this.quit) break;
       this.shootAt(sq, 70, 1);
       board.detach(sq)?.destroy();
       const fx = this.host.fx();
       fx.burst(fx.center(sq), 'sparks', [0xffffff, 0xff6a4d, 0xff2418], 0.6);
       fx.shake(0.12);
-      await this.sleep(step, alive);
+      at += this.scene.safe ? 340 : Math.max(42, RATE - i * 4);
+      await this.sleep(Math.max(4, at - performance.now()), alive);
     }
     this.panel.charge(false);
     if (!alive()) return;

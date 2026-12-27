@@ -20,6 +20,8 @@ import {
   type Question,
 } from '../../src/evil/brain.ts';
 import { answerLabel, pieceLabel, speak } from '../../src/evil/lines.ts';
+import { freshMemory, memory, newGame, nextVersion, parseMemory, resetMemory } from '../../src/evil/memory.ts';
+import { TALKS, type Said, type TalkAsk } from '../../src/evil/talks.ts';
 import { fenOk, kingAttacked, parseFen } from '../../src/gpt/position.ts';
 import type { Classification, Color, PieceType } from '../../src/analysis/types.ts';
 
@@ -59,6 +61,7 @@ function moment(over: Partial<Moment> = {}): Moment {
   };
 }
 
+const KINDS = ['maw', 'bait', 'dark', 'glass', 'eye', 'peek'];
 const scaresIn = (beats: Beat[]) => beats.flatMap((b) => (b.do === 'scare' && b.kind !== 'eye' && b.kind !== 'peek' ? [b.kind] : []));
 
 /** Every sentence and button of a script must come out complete in both languages. */
@@ -66,11 +69,12 @@ function checkBeats(beats: Beat[]): void {
   const whole = (s: string) => assert.ok(s.length > 0 && !/[{}]|undefined|NaN/.test(s), s);
   for (const b of beats) {
     if (b.do === 'dark') assert.ok(b.level >= 0 && b.level <= 3);
+    if (b.do === 'scare') assert.ok(KINDS.includes(b.kind), String(b.kind));
     if (b.do === 'mark') assert.match(b.sq, /^[a-h][1-8]$/);
     const line = b.do === 'say' ? b.line : b.do === 'ask' ? b.q.line : null;
     for (const lang of ['tr', 'en'] as const) {
       if (line) whole(speak(line, lang).text);
-      if (b.do === 'ask') for (const a of b.q.answers) whole(a.key ? answerLabel(a.key, lang) : (a.opening ?? (a.piece ? pieceLabel(a.piece, lang) : a.text) ?? ''));
+      if (b.do === 'ask') for (const a of b.q.answers) whole(a.label ? a.label[lang === 'tr' ? 0 : 1] : a.key ? answerLabel(a.key, lang) : (a.opening ?? (a.piece ? pieceLabel(a.piece, lang) : a.text) ?? ''));
     }
     if (b.do !== 'ask') continue;
     assert.ok(b.q.answers.length >= 1 && b.q.answers.length <= 4, `${b.q.id} has ${b.q.answers.length} answers`);
@@ -210,8 +214,8 @@ function simulate(seed: number, me: Color, scares: boolean) {
       fen = c.fen();
       ply++;
       if (c.isGameOver()) break;
-      hear(brain.afterMove({ fen, ply, me, name: 'Neiman', san: m.san, piece: m.piece as PieceType, captured: m.captured as PieceType | undefined, check: c.isCheck(), mateIn: rng() < 0.04 ? 1 + Math.floor(rng() * 6) : null, spared: rng() < 0.03, scares }));
-      if (rng() < 0.15) hear(brain.idle({ step: Math.floor(rng() * 3), ply, timed: rng() < 0.5, scares }));
+      hear(brain.afterMove({ fen, ply, me, name: 'Neiman', san: m.san, piece: m.piece as PieceType, captured: m.captured as PieceType | undefined, check: c.isCheck(), mateIn: rng() < 0.04 ? 1 + Math.floor(rng() * 6) : null, spared: rng() < 0.03, to: m.to, scares, time: [23, 7] }));
+      if (rng() < 0.15) hear(brain.idle({ step: Math.floor(rng() * 3), ply, timed: rng() < 0.5, scares, fen, me, name: 'Neiman', time: [23, 7] }));
       continue;
     }
     const fenBefore = fen;
@@ -259,7 +263,7 @@ test('60 random games: every script is complete and the limits hold', () => {
     for (const k of Object.keys(s.asked)) asked.add(k);
   }
   assert.ok(total.lasers > 15 && total.loud > 40 && total.undone > 40, JSON.stringify(total));
-  for (const q of ['goodbad', 'goodbad2', 'moves', 'whybad', 'erase', 'opening', 'piece', 'square', 'threat', 'matein', 'upset', 'closer', 'continue', 'stare', 'who']) assert.ok(asked.has(q), `${q} was never asked`);
+  for (const q of ['goodbad', 'goodbad2', 'moves', 'whybad', 'erase', 'opening', 'piece', 'square', 'threat', 'matein', 'upset', 'closer', 'continue', 'stare', 'who', 'talk', 'whyplay', 'shade', 'left', 'favorite', 'choose', 'blink', 'tiny']) assert.ok(asked.has(q), `${q} was never asked`);
 });
 
 test('castling gets the question once, and only a remark after that', () => {
@@ -272,11 +276,13 @@ test('castling gets the question once, and only a remark after that', () => {
 });
 
 test('every answer to every question leads somewhere', () => {
-  const ids = ['elo', 'goodbad', 'goodbad2', 'moves', 'whybad', 'rush', 'erase', 'who', 'castle', 'opening', 'piece', 'square', 'square2', 'threat', 'matein', 'upset', 'care', 'say1', 'say2', 'say3', 'say4', 'continue', 'closer', 'stare', 'win', 'win2'] as const;
-  const answers = ['low', 'mid', 'high', 'dunno', 'good', 'bad', 'king', 'well', 'rush', 'rushing', 'dragging', 'cheat', 'moves', 'me', 'nobody', 'engine', 'yes', 'no', 'care', 'dots', 'x', 'think', 'pray', 'e4', null];
+  const ids = ['elo', 'goodbad', 'goodbad2', 'moves', 'whybad', 'rush', 'erase', 'who', 'castle', 'opening', 'piece', 'square', 'square2', 'threat', 'matein', 'upset', 'care', 'say1', 'say2', 'say3', 'say4', 'continue', 'closer', 'stare', 'win', 'win2', 'whyplay', 'shade', 'left', 'favorite', 'choose', 'blink', 'tiny', 'scared'] as const;
+  const answers = ['low', 'mid', 'high', 'dunno', 'good', 'bad', 'king', 'well', 'rush', 'rushing', 'dragging', 'cheat', 'moves', 'me', 'nobody', 'engine', 'yes', 'no', 'care', 'dots', 'x', 'think', 'pray', 'e4', 'unseen', 'hoping', 'purpose', 'light', 'dark', 'q', null];
   for (const id of ids) {
     for (const a of answers) {
-      const q: Question = { id, line: { key: 'askElo' }, answers: [], right: 'e4', patience: 1, data: { opening: 'Ruy Lopez', piece: 'n', sq: 'e4', n: 3 } };
+      // Its answers are squares.
+      if (id === 'choose' && a !== null && a !== 'e4') continue;
+      const q: Question = { id, line: { key: 'askElo' }, answers: [], right: 'e4', patience: 1, data: { opening: 'Ruy Lopez', piece: 'n', sq: 'e4', n: 3, left: 6, less: 5 } };
       const beats = new EvilBrain(freshState(), rngOf(5)).answered(q, a);
       assert.ok(beats.length > 0, `${id} / ${a}`);
       checkBeats(beats);
@@ -286,5 +292,142 @@ test('every answer to every question leads somewhere', () => {
 
 test('a game saved before the scares were renamed still knows which ones were used', () => {
   const s = restoreEvil({ ...freshState(), scares: ['scream', 'shadow', 'glass', 'peek'] });
-  assert.deepEqual(s.scares, ['lunge', 'dark', 'glass', 'peek']);
+  assert.deepEqual(s.scares, ['maw', 'dark', 'glass', 'peek']);
+  assert.deepEqual(restoreEvil({ ...freshState(), scares: ['lunge'] }).scares, ['maw']);
+  // Saved by a version without conversations.
+  const { talks: _t, said: _s, ...old } = freshState();
+  assert.deepEqual(restoreEvil(old), freshState());
+});
+
+/** Everything he says and is told in one game, in order. */
+function simulateKeys(seed: number): { beats: Beat[]; plies: number } {
+  const rng = rngOf(seed);
+  const brain = new EvilBrain(freshState(), rng);
+  const beats: Beat[] = [];
+  const hear = (b: Beat[]) => beats.push(...run(brain, b, rng));
+  const classes: Classification[] = ['best', 'excellent', 'good', 'good', 'inaccuracy', 'mistake', 'miss', 'blunder'];
+  const c = new Chess();
+  let plies = 0;
+  while (!c.isGameOver() && plies < 120) {
+    const fenBefore = c.fen();
+    const mine = c.turn() === 'b';
+    const legal = c.moves();
+    const m = c.move(legal[Math.floor(rng() * legal.length)]);
+    if (c.isGameOver()) break;
+    plies++;
+    if (mine) hear(brain.afterMove({ fen: c.fen(), ply: plies, me: 'b', name: '', san: m.san, piece: m.piece as PieceType, captured: m.captured as PieceType | undefined, to: m.to, check: c.isCheck(), mateIn: null, spared: false, scares: false }));
+    else {
+      const r = brain.react(moment({ fenBefore, fen: c.fen(), ply: plies, name: '', san: m.san, uci: m.lan, piece: m.piece as PieceType, to: m.to, captured: m.captured as PieceType | undefined, check: c.isCheck(), cls: classes[Math.floor(rng() * classes.length)], winAfter: 45, scares: false }));
+      hear(r.before);
+      hear(r.after);
+      if (r.move === 'takeback') {
+        c.undo();
+        plies--;
+      }
+    }
+  }
+  return { beats, plies };
+}
+
+test('"so you do know the difference" is an answer, and he says it once per game at most', () => {
+  let heard = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const { beats } = simulateKeys(seed);
+    const at = beats.flatMap((b, i) => (b.do === 'say' && b.line.key === 'knowDifference' ? [i] : []));
+    assert.ok(at.length <= 1, `seed ${seed}: ${at.length} times`);
+    for (const i of at) {
+      heard++;
+      // Nothing but a pause between the player's answer and the line.
+      const before = beats.slice(0, i).filter((b) => b.do !== 'wait').pop();
+      assert.ok(before?.do === 'ask' && ['goodbad', 'goodbad2', 'moves'].includes(before.q.id), `seed ${seed}: after ${JSON.stringify(before)}`);
+    }
+  }
+  assert.ok(heard > 5, 'it still has to be heard now and then');
+});
+
+test('he does not repeat himself, and he does not talk all the time', () => {
+  resetMemory();
+  let talked = 0;
+  let plies = 0;
+  const last = new Map<string, number>();
+  let n = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const { beats, plies: p } = simulateKeys(seed);
+    const first = beats.flatMap((b) => (b.do === 'ask' && b.q.id === 'talk' ? [b.q.line.said!.text[1]] : []));
+    assert.equal(new Set(first).size, first.length, `seed ${seed}: a conversation came twice`);
+    for (const b of beats) if (b.do === 'ask' || b.do === 'say') talked++;
+    plies += p;
+    for (const text of first) {
+      if (!TALKS.some((t) => t.ask.text[1] === text)) continue;
+      assert.ok(!last.has(text) || n - last.get(text)! >= 3, `"${text}" again after ${n - (last.get(text) ?? 0)} others`);
+      last.set(text, n++);
+    }
+  }
+  assert.ok(last.size >= 15, `only ${last.size} different conversations`);
+  assert.ok(talked / plies < 0.75, `${(talked / plies).toFixed(2)} lines per ply`);
+  resetMemory();
+});
+
+test('every conversation is complete in both languages and ends', () => {
+  const ids = new Set<string>();
+  const whole = (s: Said) => {
+    for (const x of s.text) assert.ok(x.trim() && (x.match(/\*/g) ?? []).length % 2 === 0 && !/undefined/.test(x), x);
+    if (s.d === 'shout') for (const [i, lang] of (['tr-TR', 'en-US'] as const).entries()) assert.ok(s.text[i].toLocaleUpperCase(lang));
+    for (const [, k] of s.text.join(' ').matchAll(/\{(\w+)\}/g)) assert.ok(['san', 'games', 'clock', 'name'].includes(k), k);
+  };
+  const ask = (a: TalkAsk, depth: number) => {
+    assert.ok(depth < 4);
+    whole(a);
+    assert.ok(a.answers.length >= 1 && a.answers.length <= 4);
+    a.late?.forEach(whole);
+    for (const r of a.answers) {
+      assert.ok(r.label.every((x) => x.trim() && x.length <= 34), r.label.join(' / '));
+      assert.ok(r.then.length || r.next, r.label[1]);
+      r.then.forEach(whole);
+      if (r.next) ask(r.next, depth + 1);
+    }
+  };
+  for (const t of TALKS) {
+    assert.ok(!ids.has(t.id), t.id);
+    ids.add(t.id);
+    ask(t.ask, 0);
+  }
+  assert.ok(TALKS.length >= 30);
+  for (const at of ['greet', 'mine', 'took', 'mistake', 'good', 'idle'] as const) assert.ok(TALKS.filter((t) => t.at.includes(at)).length >= 3, at);
+});
+
+test('he takes the piece the player likes best, and says so', () => {
+  const brain = new EvilBrain(freshState(), () => 0.9);
+  brain.answered({ id: 'favorite', line: { key: 'askFavorite' }, answers: [], patience: 1, data: { n: 'g1' } }, 'n');
+  const b = brain.afterMove({ fen: START, ply: 20, me: 'b', name: '', san: 'Bxf3', piece: 'b', captured: 'n', check: false, mateIn: null, spared: false, scares: true });
+  assert.ok(b.some((x) => x.do === 'say' && x.line.key === 'tookFavorite'));
+  assert.equal(brain.state.favorite, undefined);
+});
+
+test('a scare is never announced with a time, and the music stops before a trap', () => {
+  const lulls = new Set<number>();
+  for (let seed = 1; seed <= 30; seed++) {
+    const b = new EvilBrain(freshState(), rngOf(seed)).answered({ id: 'blink', line: { key: 'askBlink' }, answers: [], patience: 1 }, 'yes');
+    const i = b.findIndex((x) => x.do === 'scare');
+    const lull = b[i - 1];
+    assert.ok(b[i - 2].do === 'hush' && lull.do === 'wait' && lull.ms >= 1000);
+    lulls.add(Math.round(lull.do === 'wait' ? lull.ms : 0));
+  }
+  assert.ok(lulls.size > 20);
+});
+
+test('what he remembers between games survives junk', () => {
+  for (const junk of [null, '', '{', '[]', '3', '{"v":2}', '{"v":1,"lines":{"a":3},"talks":[1,"x"],"games":-4}']) {
+    const m = parseMemory(junk);
+    assert.equal(m.games, 0);
+    assert.deepEqual(m.lines, {});
+  }
+  resetMemory({ ...freshMemory(), lines: { 'tr:poor': { n: [4, 0], last: 9 } } });
+  // Three versions now, two when it was saved: the new one counts as never used.
+  const seen = new Set([0, 1, 2].map(() => nextVersion('tr:poor', 3, () => 0.5)));
+  assert.ok(seen.has(1) && seen.has(2));
+  resetMemory();
+  assert.equal(newGame(), 1);
+  assert.equal(memory().games, 1);
+  resetMemory();
 });

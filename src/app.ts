@@ -506,8 +506,8 @@ export class App {
   private syncSeason(): void {
     const changed = season.refresh(settings.get().holiday !== 'off');
     audio.music.season = season.current;
-    // Evil Gotham does not celebrate: no season while his world is on.
-    const xmas = season.xmas && !this.evilWorld;
+    // Evil Gotham does not celebrate: no season from the first moment of his game.
+    const xmas = season.xmas && !season.muted;
     captionSeason.xmas = xmas;
     document.documentElement.classList.toggle('xmas', xmas);
     this.syncHolidayPieces();
@@ -1635,12 +1635,20 @@ export class App {
     return this.applyForced(g, input, 80, shoot);
   }
 
+  /** The New Year decorations and the holiday pieces go, or come back. */
+  private muteSeason(on: boolean): void {
+    if (season.muted === on) return;
+    const pieces = shownPieceSet(settings.get());
+    season.muted = on;
+    if (shownPieceSet(settings.get()) !== pieces) void this.showPieceSet();
+    this.syncSeason();
+  }
+
   /** The New Year decorations, the game's music (he has his own) and the warm backdrop go while he is here. */
   private setEvilWorld(on: boolean): void {
+    this.muteSeason(on);
     if (on === this.evilWorld) return;
-    const pieces = shownPieceSet(settings.get());
-    this.evilWorld = season.muted = on;
-    if (shownPieceSet(settings.get()) !== pieces) void this.showPieceSet();
+    this.evilWorld = on;
     document.documentElement.classList.toggle('evil-world', on);
     audio.music.setWorld(on ? 'evil' : null, on ? 30 : 600);
     this.director.musicOn = settings.get().musicVolume > 0.01 && !on;
@@ -1654,6 +1662,7 @@ export class App {
     this.setupGpt(g);
     const evil = this.isEvil(g);
     if (!evil && (this.evilWorld || this.evil.scene.active)) this.evil.disappear();
+    this.muteSeason(evil);
     this.evil.setup(evil ? g : null);
     this.attachPersona(g);
   }

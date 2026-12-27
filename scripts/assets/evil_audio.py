@@ -1,6 +1,9 @@
 """Builds Evil Gotham's recorded sounds and his music from downloaded files.
 
-Usage: python3 -I evil_audio.py <dl_root> <meta_dir> <assets_root>
+Usage: python3 -I evil_audio.py <dl_root> <meta_dir> <assets_root> [category ...]
+
+With categories (evil-laser evil-bam ..., or "music") only those are rendered
+again; the manifest and the credits are always written for all of them.
 
 The sounds are CC0 recordings from freesound.org, fetched with fs_get.py
 (which checks the license of each one); the music is by Kevin MacLeod
@@ -26,8 +29,6 @@ KM = "Kevin MacLeod (incompetech.com)"
 
 # category: [(freesound id, start s, length s, fade in s, fade out s, ffmpeg filters)]
 SOUNDS = {
-    # The jump itself.
-    "evil-scare": [("753746", 0.0, 2.0, 0.0, 0.8, ""), ("578382", 0.12, 2.2, 0.0, 1.2, ""), ("814050", 0.0, 2.6, 0.0, 1.4, "")],
     # Something is wrong: he comes, or it gets worse.
     "evil-sting": [("578358", 0.08, 2.2, 0.0, 0.7, ""), ("640854", 0.0, 2.05, 0.02, 0.6, ""), ("683665", 0.0, 4.2, 0.0, 2.0, ""), ("721432", 0.0, 2.2, 0.0, 0.8, "")],
     "evil-whisper": [("193812", 1.3, 3.4, 0.5, 0.9, "highpass=f=180"), ("193812", 5.1, 3.6, 0.6, 1.0, "highpass=f=180"), ("143902", 0.9, 4.2, 0.6, 1.2, "highpass=f=180"), ("377743", 2.0, 3.6, 0.5, 1.1, "highpass=f=250")],
@@ -38,10 +39,39 @@ SOUNDS = {
     "evil-glass": [("540146", 1.9, 2.8, 0.1, 0.4, "highpass=f=350")],
     "evil-riser": [("683667", 1.1, 2.9, 0.5, 0.02, "")],
 }
+# Several recordings on top of each other: ([(freesound id, start s, length s, at s, dB, speed, ffmpeg filters)],
+# length s, fade out s, room dB). Each recording starts at its first loud sample, so all of it hits at once.
+# WIRE is the steel cable the blaster in the film was made of, synthesized.
+WIRE = "wire"
+
+
+def blaster(speed, crack):
+    """A crisp shot with the snap of a whip on top."""
+    return [("466834", 0.0, 0.4, 0.0, 0, speed, "highpass=f=230,equalizer=f=2200:t=q:w=0.8:g=3"), ("397473", 0.0, 0.12, 0.0, crack, speed * 1.08, "highpass=f=1400")], 0.2, 0.12, None
+
+
+def heavy(speed):
+    """The same gun with more body: a recreated film blaster and the wire."""
+    return [("440665", 0.0, 0.4, 0.0, -2, speed, "highpass=f=260"), (WIRE, 0.0, 0.3, 0.0, 1, speed, "")], 0.2, 0.12, None
+
+
+def jump(voice, scream, creature, growl, metal, slam, sub, sec, voice_speed=1.0, creature_speed=1.0):
+    """The jump: a real scream, something that snarls under it, bowed metal and a slam (levels in dB)."""
+    return [(voice, 0.0, sec, 0.0, scream, voice_speed, "highpass=f=220"), (creature, 0.0, sec, 0.0, growl, creature_speed, "highpass=f=70,lowpass=f=3500"),
+            ("442334", 0.0, sec, 0.0, metal, 1.0, "highpass=f=400"), ("491210", 0.0, 1.2, 0.0, sub, 1.0, "lowpass=f=900"), ("376204", 0.0, 0.8, 0.0, slam, 1.0, "")], sec, 0.05, -13
+
+
+MIXES = {
+    # His eyes: short enough to come a dozen times a second.
+    "evil-laser": [blaster(1.0, -10), blaster(1.05, -11), heavy(1.0), blaster(0.96, -10), heavy(1.05)],
+    "evil-bam": [jump("587354", 2, "396797", 2, -7, -1, -1, 1.7), jump("400183", 3, "347410", 3, -8, -3, 0.5, 1.5), jump("400183", 2, "435651", -1, -5, -2, -1, 1.55, voice_speed=0.84)],
+    # The ringing in the ears afterwards, dull and far away.
+    "evil-ring": [([("450620", 0.0, 4.2, 0.0, 0, speed, "lowpass=f=5000")], 4.2, 3.6, -8) for speed in (0.8, 0.71, 0.89)],
+}
 # One beat, repeated with small differences and cut in the silence: it loops without a seam.
 HEART = "249716"
 # The loudest 300 ms of each category (dBFS, RMS).
-LEVEL = {"evil-scare": -11, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
+LEVEL = {"evil-laser": -18, "evil-bam": -9, "evil-ring": -37, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
 
 # id, title, mood, start s, length s (None: to the end), what it is for
 MUSIC = [
@@ -93,6 +123,79 @@ def write(x, path, q="4"):
                     "-c:a", "libvorbis", "-q:a", q, "-map_metadata", "-1", path], input=data.astype(np.float32).tobytes(), check=True)
 
 
+def sub_drop(sec=0.9):
+    """A falling sine under the hit, felt more than heard."""
+    t = np.arange(int(SR * sec)) / SR
+    f = 95 * np.exp(-t / 0.16) + 34
+    x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.32)
+    return np.stack([x, x], 1).astype(np.float32)
+
+
+def wire(sec, speed=1.0):
+    """A steel cable hit with a hammer: the high notes run ahead of the low ones."""
+    t = np.arange(int(SR * sec)) / SR
+    x = np.zeros(len(t))
+    for i, (at, gain) in enumerate([(0, 1.0), (0, 0.5), (0.021, 0.45), (0.043, 0.25)]):
+        late = np.maximum(t - at, 0)
+        f = speed * (380 + 10600 / (1 + late / 0.011) ** 2) * (1 + 0.006 * i)
+        ph = 2 * np.pi * np.cumsum(f) / SR
+        x += gain * (t >= at) * np.sin(ph + 0.6 * np.sin(ph / 2)) * np.exp(-late / 0.055)
+    snap = np.random.default_rng(1).standard_normal(len(t)) * np.exp(-t / 0.004) * 0.5
+    x += np.diff(snap, prepend=0)
+    return np.stack([x, x], 1).astype(np.float32)
+
+
+def onset(x):
+    """Without whatever comes before the first loud sample."""
+    a = np.abs(x).max(1)
+    return x[max(0, int(np.argmax(a > 0.12 * a.max())) - 8):]
+
+
+def room(x, tail=0.55):
+    """A dark, short room around it (the noise of a room that dies away, folded into the sound)."""
+    n = int(SR * tail)
+    rng = np.random.default_rng(7)
+    ir = rng.standard_normal((n, 2)) * np.exp(-np.arange(n) / SR / 0.16)[:, None]
+    ir = np.stack([np.convolve(ir[:, c], np.ones(14) / 14, "same") for c in (0, 1)], 1)
+    size = len(x) + n
+    y = np.fft.irfft(np.fft.rfft(np.pad(x, ((0, n), (0, 0))), size, axis=0) * np.fft.rfft(ir, size, axis=0), size, axis=0)
+    return y.astype(np.float32)
+
+
+def limit(x, top=0.9):
+    """Turns the peaks down instead of cutting them off: loud, but not broken."""
+    hop = 64
+    n = int(np.ceil(len(x) / hop))
+    peak = np.array([np.abs(x[i * hop:(i + 1) * hop]).max() if i * hop < len(x) else 0 for i in range(n)])
+    near = np.max([np.pad(peak, 3, mode="edge")[i:i + n] for i in range(7)], axis=0)
+    gain = np.minimum(1, top / np.maximum(near, 1e-6))
+    gain = np.convolve(np.pad(gain, 3, mode="edge"), np.ones(7) / 7, "valid")
+    return x * np.interp(np.arange(len(x)), np.arange(n) * hop + hop / 2, gain)[:, None].astype(np.float32)
+
+
+def mix(layers, sec, out, wet, source):
+    x = np.zeros((int(SR * sec), 2), np.float32)
+    for sid, start, length, at, db, speed, filters in layers:
+        f = ",".join(([] if speed == 1 else ["aresample=%d,asetrate=%d,aresample=%d" % (SR, SR * speed, SR)]) + ([filters] if filters else []))
+        y = wire(length, speed) if sid == WIRE else onset(read(source(sid), start, length + 0.6, f))
+        # Every layer the same loudness first, then its own level.
+        y = y / loudest(y) * 10 ** (db / 20) * 0.12
+        i = int(SR * at)
+        n = min(len(y), len(x) - i)
+        x[i:i + n] += y[:n]
+    if sec > 1 and len(layers) > 1:
+        d = sub_drop()
+        n = min(len(d), len(x))
+        x[:n] += d[:n] * 0.3
+    x = fade(x, 0, out)
+    if wet is not None:
+        r = room(x)
+        r *= loudest(x) / loudest(r) * 10 ** (wet / 20)
+        r[:len(x)] += x
+        x = fade(r, 0, 0.3)
+    return x
+
+
 def heart(path):
     beat = fade(read(path, 0, 0.92), 0.0, 0.2)
     pause = np.zeros((int(SR * 0.42), 2), np.float32)
@@ -109,32 +212,47 @@ def music(src, dst, start, length):
         m["input_i"], m["input_tp"], m["input_lra"], m["input_thresh"], m["target_offset"])
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:a", "-af", pre + ln, "-ar", str(SR), "-ac", "2",
                     "-c:a", "libvorbis", "-q:a", "3", "-map_metadata", "-1", dst], check=True)
-    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", dst], capture_output=True, text=True, check=True).stdout)
+
+
+def seconds(path):
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], capture_output=True, text=True, check=True).stdout)
 
 
 def main():
     dl, meta, assets = sys.argv[1:4]
+    only = set(sys.argv[4:])
     path = os.path.join(assets, "manifest.json")
     manifest = json.load(open(path))
     info = lambda sid: json.load(open(os.path.join(meta, sid + ".json")))
     source = lambda sid: info(sid)["file"] if os.path.isabs(info(sid)["file"]) else os.path.join(dl, sid, os.path.basename(info(sid)["file"]))
     used = {}
-    for cat, takes in {**SOUNDS, "evil-heart": None}.items():
+    for cat, takes in {**SOUNDS, "evil-heart": [(HEART,)], **MIXES}.items():
         recs = []
-        for i, take in enumerate(takes or [(HEART,)], 1):
-            sid = take[0]
-            assert info(sid)["license"] == "CC0 1.0", sid
-            x = heart(source(sid)) if takes is None else fade(read(source(sid), take[1], take[2], take[5]), take[3], take[4])
+        for i, take in enumerate(takes, 1):
             rel = "sfx/%s/%s-%d.ogg" % (cat, cat, i)
-            write(level(x, LEVEL[cat]), os.path.join(assets, rel))
-            used.setdefault(sid, []).append("%s-%d" % (cat, i))
-            recs.append({"file": rel, "gain": 1.0, "durationMs": round(len(x) / SR * 1000)})
+            path_out = os.path.join(assets, rel)
+            ids = [layer[0] for layer in take[0] if layer[0] != WIRE] if cat in MIXES else [take[0]]
+            for sid in ids:
+                assert info(sid)["license"] == "CC0 1.0", sid
+                used.setdefault(sid, []).append("%s-%d" % (cat, i))
+            if not only or cat in only or not os.path.exists(path_out):
+                if cat in MIXES:
+                    x = mix(*take, source)
+                elif cat == "evil-heart":
+                    x = heart(source(HEART))
+                else:
+                    x = fade(read(source(take[0]), take[1], take[2], take[5]), take[3], take[4])
+                write(limit(x * (10 ** (LEVEL[cat] / 20) / loudest(x))) if cat in MIXES else level(x, LEVEL[cat]), path_out)
+            recs.append({"file": rel, "gain": 1.0, "durationMs": round(seconds(path_out) * 1000)})
         manifest["sfx"][cat] = recs
     manifest["music"] = [m for m in manifest["music"] if m.get("world") != "evil"]
     tracks = []
     for mid, title, mood, start, length in MUSIC:
         rel = "music/%s.ogg" % mid
-        dur = music(os.path.join(dl, "music-" + SLUG[mid], "track.mp3"), os.path.join(assets, rel), start, length)
+        dst = os.path.join(assets, rel)
+        if not only or "music" in only or not os.path.exists(dst):
+            music(os.path.join(dl, "music-" + SLUG[mid], "track.mp3"), dst, start, length)
+        dur = seconds(dst)
         url = "https://incompetech.com/music/royalty-free/mp3-royaltyfree/" + quote(title + ".mp3")
         tracks.append({"id": mid, "file": rel, "title": title, "artist": KM, "license": "CC BY 4.0", "source": url,
                        "mood": mood, "durationSec": round(dur, 1), "loop": True, "world": "evil"})
@@ -151,7 +269,7 @@ def main():
 
     lines = ["## Evil Gotham mode", "",
              "The portraits and scenes in `evil/` are original AI-generated cartoon artwork for ChessProMax, a parody of an internet meme; some of them are composed from the others by `scripts/assets/evil_images.py`.", "",
-             "`evil-laser`, `evil-blast`, `evil-hit`, `evil-lights` and `evil-hum` are synthesized by `scripts/assets/evil_sfx.py`. The other sounds are recordings from freesound.org, all CC0 1.0 (credit is given as a courtesy), cut, faded, filtered and leveled by `scripts/assets/evil_audio.py`:", ""]
+             "`evil-blast`, `evil-hit`, `evil-lights` and `evil-hum` are synthesized by `scripts/assets/evil_sfx.py`. The other sounds are recordings from freesound.org, all CC0 1.0 (credit is given as a courtesy), cut, faded, filtered, leveled and in part layered by `scripts/assets/evil_audio.py` (which also adds the steel wire in some of the laser shots):", ""]
     for sid, files in sorted(used.items(), key=lambda kv: info(kv[0])["author"].lower()):
         m = info(sid)
         lines.append('- "%s" (freesound #%s) by **%s** ([link](%s)): %s' % (m["title"], sid, m["author"], m["source"], ", ".join("`%s`" % f for f in files)))

@@ -276,12 +276,14 @@ The rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto S
 
 The portraits and scenes in `evil/` are original AI-generated cartoon artwork for ChessProMax, a parody of an internet meme; some of them are composed from the others by `scripts/assets/evil_images.py`.
 
-`evil-laser`, `evil-blast`, `evil-hit`, `evil-lights` and `evil-hum` are synthesized by `scripts/assets/evil_sfx.py`. The other sounds are recordings from freesound.org, all CC0 1.0 (credit is given as a courtesy), cut, faded, filtered and leveled by `scripts/assets/evil_audio.py`:
+`evil-blast`, `evil-hit`, `evil-lights` and `evil-hum` are synthesized by `scripts/assets/evil_sfx.py`. The other sounds are recordings from freesound.org, all CC0 1.0 (credit is given as a courtesy), cut, faded, filtered, leveled and in part layered by `scripts/assets/evil_audio.py` (which also adds the steel wire in some of the laser shots):
 
 - "Ringer Stinger" (freesound #721432) by **9voltplasma** ([link](https://freesound.org/people/9voltplasma/sounds/721432/)): `evil-sting-4`
 - "Glass Cleaning Squeak.wav" (freesound #540146) by **aidansamuel** ([link](https://freesound.org/people/aidansamuel/sounds/540146/)): `evil-glass-1`
 - "Ghost Breath.wav" (freesound #338344) by **Argon098** ([link](https://freesound.org/people/Argon098/sounds/338344/)): `evil-breath-2`
 - "indistinctwhispering.wav" (freesound #377743) by **BlueSiren** ([link](https://freesound.org/people/BlueSiren/sounds/377743/)): `evil-whisper-4`
+- "Jumpscare Scream" (freesound #587354) by **Breviceps** ([link](https://freesound.org/people/Breviceps/sounds/587354/)): `evil-bam-1`
+- "Tinnitus sound" (freesound #450620) by **Breviceps** ([link](https://freesound.org/people/Breviceps/sounds/450620/)): `evil-ring-1`, `evil-ring-2`, `evil-ring-3`
 - "Teeth chattering.wav" (freesound #238258) by **ChildProof_Food** ([link](https://freesound.org/people/ChildProof_Food/sounds/238258/)): `evil-teeth-2`
 - "Spooky Stinger" (freesound #640854) by **ChristopherJngs** ([link](https://freesound.org/people/ChristopherJngs/sounds/640854/)): `evil-sting-2`
 - "BreakingNeck.wav" (freesound #144159) by **cinevid** ([link](https://freesound.org/people/cinevid/sounds/144159/)): `evil-crack-1`
@@ -289,18 +291,25 @@ The portraits and scenes in `evil/` are original AI-generated cartoon artwork fo
 - "dark riser buildup" (freesound #683667) by **CogFireStudios** ([link](https://freesound.org/people/CogFireStudios/sounds/683667/)): `evil-riser-1`
 - "SLOW HEARTBEAT" (freesound #249716) by **daandraait** ([link](https://freesound.org/people/daandraait/sounds/249716/)): `evil-heart-1`
 - "Chattering Teeth" (freesound #517676) by **danlucaz** ([link](https://freesound.org/people/danlucaz/sounds/517676/)): `evil-teeth-1`
+- "Jumpscare SFX.wav" (freesound #491210) by **deleted_user_9768630** ([link](https://freesound.org/people/deleted_user_9768630/sounds/491210/)): `evil-bam-1`, `evil-bam-2`, `evil-bam-3`
 - "Ominous breathe" (freesound #221800) by **draperz** ([link](https://freesound.org/people/draperz/sounds/221800/)): `evil-breath-3`
 - "Four_Voices_Whispering_6.wav" (freesound #193812) by **geoneo0** ([link](https://freesound.org/people/geoneo0/sounds/193812/)): `evil-whisper-1`, `evil-whisper-2`
 - "Four_Voices_Whispering.wav" (freesound #143902) by **geoneo0** ([link](https://freesound.org/people/geoneo0/sounds/143902/)): `evil-whisper-3`
 - "Door Creak" (freesound #607912) by **IENBA** ([link](https://freesound.org/people/IENBA/sounds/607912/)): `evil-creak-1`, `evil-creak-4`
-- "Shock Stab 12" (freesound #578382) by **nomiqbomi** ([link](https://freesound.org/people/nomiqbomi/sounds/578382/)): `evil-scare-2`
+- "Jumpscare Sound" (freesound #442334) by **LionGrill** ([link](https://freesound.org/people/LionGrill/sounds/442334/)): `evil-bam-1`, `evil-bam-2`, `evil-bam-3`
+- "horror hit.wav" (freesound #376204) by **Maximum993** ([link](https://freesound.org/people/Maximum993/sounds/376204/)): `evil-bam-1`, `evil-bam-2`, `evil-bam-3`
+- "enhanced blaster.wav" (freesound #466834) by **MikeE63** ([link](https://freesound.org/people/MikeE63/sounds/466834/)): `evil-laser-1`, `evil-laser-2`, `evil-laser-4`
 - "Dissonant Piano Sting 8" (freesound #578358) by **nomiqbomi** ([link](https://freesound.org/people/nomiqbomi/sounds/578358/)): `evil-sting-1`
-- "Jumpscare" (freesound #814050) by **qubodup** ([link](https://freesound.org/people/qubodup/sounds/814050/)): `evil-scare-3`
 - "Creaking Floorboards 13 Long Slow" (freesound #802595) by **qubodup** ([link](https://freesound.org/people/qubodup/sounds/802595/)): `evil-creak-2`
 - "knuckles cracking.wav" (freesound #217656) by **Reitanna** ([link](https://freesound.org/people/Reitanna/sounds/217656/)): `evil-crack-2`
 - "Creaky Door Closing Slowly" (freesound #590950) by **Rudmer_Rotteveel** ([link](https://freesound.org/people/Rudmer_Rotteveel/sounds/590950/)): `evil-creak-3`
+- "Mutant Scream" (freesound #396797) by **scorpion67890** ([link](https://freesound.org/people/scorpion67890/sounds/396797/)): `evil-bam-1`
+- "Recreated Star Wars Blaster" (freesound #440665) by **SeanSecret** ([link](https://freesound.org/people/SeanSecret/sounds/440665/)): `evil-laser-3`, `evil-laser-5`
 - "inhale/exhale.wav" (freesound #273979) by **superEGsonic** ([link](https://freesound.org/people/superEGsonic/sounds/273979/)): `evil-breath-1`
-- "JumpscareSound_Remake_Freesound.wav" (freesound #753746) by **TheTVBunny** ([link](https://freesound.org/people/TheTVBunny/sounds/753746/)): `evil-scare-1`
+- "PGJ Breach. SFX - Blaster" (freesound #397473) by **Theogobbo** ([link](https://freesound.org/people/Theogobbo/sounds/397473/)): `evil-laser-1`, `evil-laser-2`, `evil-laser-4`
+- "Girl Screaming_01.wav" (freesound #400183) by **tomattka** ([link](https://freesound.org/people/tomattka/sounds/400183/)): `evil-bam-2`, `evil-bam-3`
+- "Zombie Demon Scream" (freesound #435651) by **Wakerone** ([link](https://freesound.org/people/Wakerone/sounds/435651/)): `evil-bam-3`
+- "Monster Roar 02" (freesound #347410) by **zerokingfull** ([link](https://freesound.org/people/zerokingfull/sounds/347410/)): `evil-bam-2`
 
 His music, loudness-normalized (EBU R128, -19 LUFS), faded at both ends and re-encoded as Ogg Vorbis ("Darkest Child" and "Right Behind You" are shortened):
 

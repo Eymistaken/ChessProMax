@@ -1,5 +1,5 @@
 import { Chess, type Square } from 'chess.js';
-import type { Analyzer, Color, DramaContext, MoveFacts, PieceType } from './analysis/types.ts';
+import type { Analyzer, Color, DramaContext, MoveFacts, MoveVerdict, PieceType } from './analysis/types.ts';
 import { createAnalyzer, scoreToString, JUDGE_LEVELS } from './analysis/index.ts';
 import { Bot, botLevel, type BotMove } from './analysis/bot.ts';
 import { Analyst, terminalState } from './analysis/lines.ts';
@@ -16,7 +16,7 @@ import { BoardInput } from './render/input.ts';
 import { BoardShapes } from './render/shapes.ts';
 import { premoveDests } from './core/premove.ts';
 import { Fx } from './fx/kit.ts';
-import { Director } from './fx/director.ts';
+import { Director, type Follow } from './fx/director.ts';
 import { acceptedRookSacrifice, cinematicFacts } from './fx/rookSacrifice.ts';
 import { verdictIsBig } from './fx/sequences.ts';
 import { clock } from './fx/tween.ts';
@@ -127,6 +127,9 @@ const BADGED = new Set<string>(['brilliant', 'great', 'best', 'blunder', 'mistak
 
 type Mode = 'boot' | 'menu' | 'game' | 'replay';
 
+/** Face-to-face: how long the pieces take to spin around to the other player (ms). */
+const TURN_MS = 560;
+
 const SAVE_KEY = 'current-game';
 
 export class App {
@@ -163,6 +166,8 @@ export class App {
   /** Stockfish opponent (its own engine worker, separate from the move judge). */
   private bot = new Bot();
   private botThink: Promise<BotMove | null> | null = null;
+  /** The last cinematic ran too slowly: the next quiet moment lowers the quality. */
+  private slow = false;
   /** The pieces are turning to face the other player. */
   private turning = false;
   /** A full cinematic plays over the board (taps skip it). */
@@ -610,6 +615,7 @@ export class App {
       else if (g.opponent.kind === 'tv') flipped = g.opponent.orientation === 'b';
       else if (this.faceToFace(g)) flipped = rotated = g.turn === 'b';
     }
+    if (!this.faceToFace()) this.stage.dropGhost();
     this.setView(flipped, rotated);
   }
 
@@ -818,17 +824,32 @@ export class App {
       const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: g.plies.slice(Math.max(0, i - 8), i).map((x) => x.drama ?? 0) });
       this.moveBusy++;
       try {
+        const follow = this.knownVerdict(p.verdict, facts, () => settings.get().verdicts !== 'off' && this.game === g);
         await this.director.playMove({
           facts: cinematicFacts(facts), drama, applied, replay: true, card: p.card,
-          rookSacrifice: acceptedRookSacrifice(g.plies, i, facts),
+          rookSacrifice: acceptedRookSacrifice(g.plies, i, facts), follow,
         });
-        if (p.verdict && settings.get().verdicts !== 'off' && this.game === g) await this.director.playVerdict(p.verdict, facts, true, 'live');
+        if (p.verdict && !follow.taken && settings.get().verdicts !== 'off' && this.game === g) await this.director.playVerdict(p.verdict, facts, true, 'live');
       } finally {
         this.moveBusy--;
       }
     } catch (err) {
       console.warn('[analysis step]', err);
     }
+  }
+
+  /** A verdict that is known before its move plays (analysis, highlights): its scene follows the move's at once. */
+  private knownVerdict(v: MoveVerdict | undefined, facts: MoveFacts, wanted: () => boolean): Follow & { taken: boolean } {
+    const follow = {
+      taken: false,
+      ready: Promise.resolve(),
+      take: () => {
+        if (follow.taken || !v || !wanted() || !this.director.hasScene(v)) return null;
+        follow.taken = true;
+        return () => this.director.playVerdict(v, facts, true, 'live', true);
+      },
+    };
+    return follow;
   }
 
   /** Slides the pieces one ply forward or back, with the move's sound. */
@@ -1222,11 +1243,17 @@ export class App {
     this.turning = true;
     try {
       audio.play('swoosh', { gain: 0.32, rate: 0.85 });
-      await this.board.turnPieces(560);
-      this.setView(want, want);
-      this.board.resetTurn();
+      void clock.wait(TURN_MS - 190, false).then(() => this.hud.setTurning(this.turning));
+      await this.board.turnPieces(TURN_MS);
+      // The new view shows in one picture: canvas, coordinates, badge and toolbar together.
+      await this.stage.dissolve(() => {
+        if (this.mode === 'game' && this.faceToFace()) this.setView(want, want);
+        this.board.resetTurn();
+        this.hud.setTurning(false);
+      });
     } finally {
       this.turning = false;
+      this.hud.setTurning(false);
     }
   }
 
@@ -1702,6 +1729,7 @@ export class App {
       }
     }
     clock.update(dt);
+    if (!this.director.busy && this.moveBusy === 0 && !this.board.held && this.mode !== 'boot') this.fx.warmUp(dt);
     this.fx.update();
     this.winter.update(dt);
     const g = this.game;
@@ -1734,10 +1762,14 @@ export class App {
         const avg = this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length;
         this.fpsSamples = [];
         if (avg > 26 && this.qualityLevel > 0) {
-          this.applyQuality((this.qualityLevel - 1) as QualityLevel);
-          console.info('[quality] lowered to', this.qualityLevel, 'avg frame', avg.toFixed(1));
+          this.slow = true;
+          console.info('[quality] too slow, avg frame', avg.toFixed(1));
         }
       }
+    } else if (this.slow && !this.director.busy && this.moveBusy === 0) {
+      // Applied between the cinematics: it resizes the canvas, which would show as a stop in the middle of one.
+      this.slow = false;
+      if (settings.get().quality === 'auto' && this.qualityLevel > 0) this.applyQuality((this.qualityLevel - 1) as QualityLevel);
     }
   }
 
@@ -2151,6 +2183,35 @@ export class App {
     }
     const faceToFace = this.faceToFace(g);
 
+    // The judge's scene plays in one piece with the move's when it is ready in time
+    // (Director.finish takes it); otherwise it waits its turn in the queue.
+    let judged: (() => Promise<void>) | null | undefined;
+    let judgeIn!: () => void;
+    let followed = false;
+    const follow: Follow | undefined = verdictP && !evil
+      ? {
+          ready: new Promise<void>((res) => (judgeIn = res)),
+          take: () => {
+            // The board went on to something else meanwhile.
+            const scene = this.game === g && this.mode === 'game' && this.viewPly === null ? judged : null;
+            if (scene) followed = true;
+            return scene;
+          },
+        }
+      : undefined;
+    let landed = false;
+    const land = () => {
+      if (landed || this.game !== g) return;
+      landed = true;
+      this.board.sync(g.chess.board());
+      this.shownPly = this.settledPly = plyIndex + 1;
+      this.board.setLastMove([applied.ply.from, applied.ply.to]);
+      this.updateCheck();
+      if (this.viewPly === null) this.hud.updateMaterial(g);
+      // The player went back in the history while this move was waiting to play.
+      else this.queueHistoryRender();
+    };
+
     const seq = this.enqueue(async () => {
       // The board moved on to another game (or a rebuilt one) while this move waited.
       if (this.game !== g) return;
@@ -2163,15 +2224,9 @@ export class App {
       else await this.director.playMove({
         facts: shown, drama, applied, card: story.card, intro: story.intro, forceLevel: quick ? 0 : evil ? 1 : undefined,
         rookSacrifice: !fair && !quick && !evil && acceptedRookSacrifice(g.plies, plyIndex, facts),
+        follow, onLanded: land,
       });
-      if (this.game !== g) return;
-      this.board.sync(g.chess.board());
-      this.shownPly = this.settledPly = plyIndex + 1;
-      this.board.setLastMove([applied.ply.from, applied.ply.to]);
-      this.updateCheck();
-      if (this.viewPly === null) this.hud.updateMaterial(g);
-      // The player went back in the history while this move was waiting to play.
-      else this.queueHistoryRender();
+      land();
     });
     const post = seq.then(async () => {
       if (applied.result || !(faceToFace || botNext)) return;
@@ -2215,8 +2270,11 @@ export class App {
               this.hud.evalSlam(whiteWin, scoreToString(v.evalAfter), cls === 'blunder' ? 'blunder' : cls === 'brilliant' ? 'brilliant' : 'swing');
             }
           }
+          const live = settings.get().verdicts;
+          if (follow && live === 'live' && latest() && !this.tvPlain(g) && this.director.hasScene(v))
+            judged = () => this.director.playVerdict(v, facts, true, live, true);
           void this.enqueue(async () => {
-            if (this.game !== g || this.tvPlain(g)) return;
+            if (followed || this.game !== g || this.tvPlain(g)) return;
             if (evil) {
               // Only the player is graded: he knows how good he is.
               if (latest() && this.mode === 'game' && settings.get().verdicts === 'live' && facts.color !== g.aiColor && BADGED.has(v.classification)) this.director.pinBadge(applied.ply.to, v.classification);
@@ -2227,6 +2285,8 @@ export class App {
         })
         .catch((err) => console.warn('[verdict]', err))
         .finally(() => {
+          judged ??= null;
+          judgeIn?.();
           gateOpen();
           if (this.game === g && !g.isOver && g.plies.length - 1 === plyIndex && this.mode === 'game') {
             this.analyzer.watch(g.fen, (ev) => this.mode === 'game' && this.game === g && this.hud.setEval(ev));
@@ -3559,15 +3619,21 @@ export class App {
     if (g.result?.reason === 'checkmate' && !picks.some((p) => p.i === lastIdx)) picks.push({ i: lastIdx, d: 100 });
     picks.sort((a, b) => a.i - b.i);
     audio.music.play('epic', { force: true, fadeMs: 1200 });
+    this.fx.floating = true;
     try {
       for (const pk of picks) {
         if (token !== this.replayToken) break;
         const p = g.plies[pk.i];
         const tmp = new Game({ tc: null, startFen: p.fenBefore });
-        this.board.setPosition(tmp.chess.board());
-        this.board.setLastMove(null);
-        this.board.setCheck(tmp.chess.inCheck() ? tmp.kingSquare(tmp.turn) : null);
-        this.director.clearBadge();
+        // One moment melts into the next.
+        await this.stage.dissolve(() => {
+          if (token !== this.replayToken) return;
+          this.board.setPosition(tmp.chess.board());
+          this.board.setLastMove(null);
+          this.board.setCheck(tmp.chess.inCheck() ? tmp.kingSquare(tmp.turn) : null);
+          this.director.clearBadge();
+        }, 420);
+        if (token !== this.replayToken) break;
         await this.fx.caption(`${p.fenBefore.split(' ')[5] ?? Math.floor(pk.i / 2) + 1}${p.color === 'w' ? '.' : '...'} ${p.san}`, 'subtitle', { color: C.bone, accent: C.gold, hold: 650, size: 1.5, sub: (p.color === 'w' ? g.names.w || t('white') : g.names.b || t('black')).toUpperCase() });
         if (token !== this.replayToken) break;
         if (p.gpt?.illegal) {
@@ -3580,17 +3646,20 @@ export class App {
         const facts = this.analyzer.facts(p.fenBefore, p.uci);
         const drama = this.analyzer.drama(facts, p.verdict ?? null, { recentScores: [] });
         const lv = Math.max(3, this.director.computeLevel(drama, facts));
+        const follow = this.knownVerdict(p.verdict, facts, () => token === this.replayToken);
         await this.director.playMove({
           facts: cinematicFacts(facts), drama, applied, replay: true, forceLevel: lv, card: p.card,
-          rookSacrifice: acceptedRookSacrifice(g.plies, pk.i, facts),
+          rookSacrifice: acceptedRookSacrifice(g.plies, pk.i, facts), follow,
         });
-        if (p.verdict && verdictIsBig(p.verdict) && token === this.replayToken) await this.director.playVerdict(p.verdict, facts, true, 'live');
+        if (p.verdict && !follow.taken && verdictIsBig(p.verdict) && token === this.replayToken) await this.director.playVerdict(p.verdict, facts, true, 'live');
         await this.fx.settle(300);
-        await clock.wait(500, false);
+        await clock.wait(320, false);
       }
     } catch (err) {
       console.error('[highlights]', err);
     }
+    this.fx.floating = false;
+    this.stage.dropGhost();
     this.fx.reset();
     this.closeReelButton();
     if (this.game !== g) return;

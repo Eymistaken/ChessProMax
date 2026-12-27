@@ -533,6 +533,11 @@ export class Hud {
     cl.toggle('facing-b', o.facingBlack);
   }
 
+  /** The board is turning to the other player: the buttons fade out until they face them. */
+  setTurning(on: boolean): void {
+    this.root.classList.toggle('turning', on);
+  }
+
   /** The computer is thinking (a pulsing dot on its strip). */
   setThinking(color: Color | null): void {
     this.cards.w.setThinking(color === 'w');

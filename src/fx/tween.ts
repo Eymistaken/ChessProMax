@@ -5,6 +5,9 @@
  * - `skipping` fast-forwards everything (tap-to-skip during cinematics).
  * - Animations always end by calling their update with k = 1, so cleanup code
  *   that runs at the end of an animation is reliable even when skipped.
+ * - Animations chain without a seam: the part of a frame left over when one
+ *   ends goes to the one that starts next, and `lead` hands over to the next
+ *   step while the end of this one still plays.
  */
 
 export type Ease = (t: number) => number;
@@ -42,14 +45,39 @@ export const E = {
   },
   inOutSine: (t: number) => -(Math.cos(Math.PI * t) - 1) / 2,
   outSine: (t: number) => Math.sin((t * Math.PI) / 2),
-  /** Fast start, long hold near the end, then settle (edit-style "velocity"). */
-  velocity: (t: number) => {
-    if (t < 0.35) return E.outExpo(t / 0.35) * 0.82;
-    return 0.82 + 0.18 * E.inOutCubic((t - 0.35) / 0.65);
-  },
-  /** Slow approach then a snap (anticipation). */
-  snap: (t: number) => (t < 0.7 ? 0.12 * E.inOutSine(t / 0.7) : 0.12 + 0.88 * E.outExpo((t - 0.7) / 0.3)),
+  /**
+   * Fast start, then a slow glide into place (edit-style "velocity"). It never
+   * stops on the way: a burst and a glide that both run the whole time.
+   */
+  velocity: (t: number) => 0.8 * (1 - Math.pow(1 - t, 7)) + 0.2 * E.inOutSine(t),
+  /** Slow approach then a snap (anticipation); the creep keeps gathering speed until the snap. */
+  snap: (t: number) => snapAt(t, 0.7),
 };
+
+/** The snap ease with the release at `at` (0..1). */
+export function snapAt(t: number, at: number): number {
+  return t < at ? 0.12 * (1 - Math.cos((Math.PI / 2) * (t / at))) : 0.12 + 0.88 * E.outExpo((t - at) / (1 - at));
+}
+
+/**
+ * How a new move takes over the speed of the one it replaces: add
+ * `v * momentum(t, span)` to the new path (v: the old speed, per ms). It starts
+ * at that speed and has faded, with no speed left, after `span` ms.
+ */
+export function momentum(t: number, span: number): number {
+  if (t <= 0 || t >= span || span <= 0) return 0;
+  const s = 1 - t / span;
+  return t * s * s;
+}
+
+export interface AnimOpts {
+  /** On the effects' clock (slow motion, hit stops); otherwise in real time. */
+  scaled?: boolean;
+  delay?: number;
+  group?: number;
+  /** Resolves this many ms before the end; the animation still plays to its end. */
+  lead?: number;
+}
 
 interface Anim {
   elapsed: number;
@@ -61,6 +89,7 @@ interface Anim {
   scaled: boolean;
   canceled: boolean;
   group: number;
+  lead: number;
 }
 
 let groupCounter = 1;
@@ -71,9 +100,17 @@ export class FxClock {
   /** Multiplier applied to all fx durations (settings / quality). */
   private hitStopMs = 0;
   private anims: Anim[] = [];
+  /** The animations of the update in progress (a callback may cancel one of them). */
+  private running: Anim[] = [];
   private repeaters: { every: number; acc: number; left: number; fn: () => void; scaled: boolean; resolve: () => void }[] = [];
   /** Elapsed scaled time in seconds (for shaders). */
   time = 0;
+  /**
+   * Time left over in the frame an animation ended in. Whatever its end starts
+   * (the next step of a sequence) begins that far in, so a chain of steps runs
+   * on time, without a frame lost at every joint.
+   */
+  private carry = 0;
   /** Scaled / real delta of the last update (ms). */
   lastScaledDt = 0;
   lastRealDt = 0;
@@ -97,8 +134,11 @@ export class FxClock {
     this.time += scaledDt / 1000;
     this.lastScaledDt = scaledDt;
     this.lastRealDt = realDt;
+    this.carry = 0;
+    let over = Infinity;
     if (this.anims.length) {
       const list = this.anims;
+      this.running = list;
       this.anims = [];
       const keep: Anim[] = [];
       for (const a of list) {
@@ -122,11 +162,17 @@ export class FxClock {
           a.resolve();
           continue;
         }
-        if (raw >= 1) a.resolve();
-        else keep.push(a);
+        if (raw >= 1) {
+          if (!a.lead) over = Math.min(over, t - a.dur);
+          a.resolve();
+        } else {
+          if (a.lead && t >= a.dur - a.lead) a.resolve();
+          keep.push(a);
+        }
       }
       // Animations created during callbacks were pushed to this.anims.
       this.anims = keep.concat(this.anims);
+      this.running = [];
     }
     if (this.repeaters.length) {
       this.repeaters = this.repeaters.filter((r) => {
@@ -148,6 +194,7 @@ export class FxClock {
         return true;
       });
     }
+    if (over < Infinity) this.carry = Math.min(over, realDt);
   }
 
   /** Run fn(k) over `dur` ms. */
@@ -155,11 +202,11 @@ export class FxClock {
     dur: number,
     fn: (k: number, raw: number) => void,
     ease: Ease = E.outCubic,
-    opts: { scaled?: boolean; delay?: number; group?: number } = {},
+    opts: AnimOpts = {},
   ): Promise<void> {
     return new Promise((resolve) => {
       this.anims.push({
-        elapsed: 0,
+        elapsed: this.carry,
         delay: opts.delay ?? 0,
         dur,
         ease,
@@ -168,6 +215,7 @@ export class FxClock {
         scaled: opts.scaled ?? true,
         canceled: false,
         group: opts.group ?? 0,
+        lead: opts.lead ?? 0,
       });
     });
   }
@@ -178,7 +226,7 @@ export class FxClock {
     to: Record<string, number>,
     dur: number,
     ease: Ease = E.outCubic,
-    opts: { scaled?: boolean; delay?: number; group?: number } = {},
+    opts: AnimOpts = {},
   ): Promise<void> {
     const keys = Object.keys(to);
     let from: number[] | null = null;
@@ -223,6 +271,7 @@ export class FxClock {
   /** Cancel animations of a group (they resolve without completing). */
   cancelGroup(group: number): void {
     for (const a of this.anims) if (a.group === group) a.canceled = true;
+    for (const a of this.running) if (a.group === group) a.canceled = true;
   }
 
   get busy(): boolean {

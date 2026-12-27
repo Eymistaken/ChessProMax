@@ -10,7 +10,7 @@ import type { AppliedMove } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
 import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions.ts';
-import { clock, clamp, E, chance, lerp, pick, rand, type Ease } from './tween.ts';
+import { clock, clamp, E, chance, lerp, pick, rand, snapAt, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
 import { blackCut, reticle, ribbons } from './shots.ts';
 
@@ -217,15 +217,7 @@ function fitShot(fx: Fx, pts: readonly Pt[], maxZoom: number, o: { pad?: number;
  */
 function shoot(fx: Fx, shot: Shot, dur: number, ease: Ease = E.outExpo, cap = 520): Promise<void> {
   if (!fx.on.camera) return Promise.resolve();
-  const cam = fx.stage.camera;
-  let a: Shot | null = null;
-  return fx.camAnim(Math.min(dur, cap), (k) => {
-    a ??= { cx: cam.cx, cy: cam.cy, zoom: cam.zoom, rot: cam.rot };
-    cam.cx = lerp(a.cx, shot.cx, k);
-    cam.cy = lerp(a.cy, shot.cy, k);
-    cam.zoom = lerp(a.zoom, shot.zoom, k);
-    cam.rot = lerp(a.rot, shot.rot, k);
-  }, ease);
+  return fx.camMove({ cx: shot.cx, cy: shot.cy, zoom: shot.zoom, rot: shot.rot }, Math.min(dur, cap), ease);
 }
 
 /** Hard cut to a shot. Takes the camera: a move still running would pull it off the cut. */
@@ -237,6 +229,7 @@ function cutTo(fx: Fx, shot: Shot): void {
     cam.cy = shot.cy;
     cam.zoom = shot.zoom;
     cam.rot = shot.rot;
+    cam.cut();
   };
   set();
   void fx.camAnim(1, set);
@@ -431,8 +424,8 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
     }
     case 'snap': {
       fx.sfx('reverse', { gain: 0.6 });
-      // A short creep (E.snap holds the piece for 70% of the time), then the snap.
-      await board.moveView(view, to, { dur: 420, ease: (t) => (t < 0.5 ? 0.12 * E.inOutSine(t / 0.5) : 0.12 + 0.88 * E.outExpo((t - 0.5) / 0.5)), lift: 0.8 });
+      // A short creep (E.snap creeps for 70% of the time), then the snap.
+      await board.moveView(view, to, { dur: 420, ease: (t) => snapAt(t, 0.5), lift: 0.8 });
       fx.hitStop(70);
       break;
     }

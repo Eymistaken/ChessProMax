@@ -314,7 +314,8 @@ export class BoardSnow {
         tw.u = N - tw.u;
         tw.v = N - tw.v;
       }
-      this.dirty = true;
+      // Painted at once: a picture of the old side would lie mirrored under the pieces until the next refresh.
+      this.render();
     }
     // The pieces get fresh tracks; their caps go too (a cap left on a piece
     // without a track would stay there, stale, beside the new one).

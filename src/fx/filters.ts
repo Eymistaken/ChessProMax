@@ -1,4 +1,4 @@
-import { ColorMatrixFilter, Filter, GlProgram, defaultFilterVert, Rectangle } from 'pixi.js';
+import { BlurFilter, ColorMatrixFilter, Container, Filter, GlProgram, RenderTexture, defaultFilterVert, Rectangle, Sprite, Texture } from 'pixi.js';
 import {
   RGBSplitFilter,
   GlitchFilter,
@@ -15,6 +15,8 @@ import {
   TwistFilter,
   MotionBlurFilter,
   AdjustmentFilter,
+  GlowFilter,
+  OutlineFilter,
 } from 'pixi-filters';
 import type { Stage } from '../render/stage.ts';
 
@@ -568,6 +570,48 @@ export class FilterBank {
       case 'ink':
         return inkFilter();
     }
+  }
+
+  /**
+   * One step per shader the cinematics use: each draws a few pixels through it
+   * out of sight, which makes the browser compile it. Left to its first real
+   * use, that happens in the middle of a scene and stops the picture (tens of
+   * milliseconds on a computer, more on a phone).
+   */
+  warmSteps(): (() => void)[] {
+    const holder = new Container();
+    const dot = new Sprite(Texture.WHITE);
+    dot.width = dot.height = 16;
+    dot.position.set(8);
+    holder.addChild(dot);
+    let target: RenderTexture | null = null;
+    const draw = (f: Filter) => {
+      target ??= RenderTexture.create({ width: 32, height: 32 });
+      dot.filters = [f];
+      this.stage.app.renderer.render({ container: holder, target, clear: true });
+      dot.filters = null;
+    };
+    const own = ORDER.filter((n) => this.allowHeavy || !HEAVY.includes(n)).map((n) => () => draw(this.get(n)));
+    // Those the scenes put on single pieces; every distance and quality is a shader of its own.
+    const single: (() => Filter)[] = [
+      pieceLightFilter,
+      rimLightFilter,
+      () => new GlowFilter({ distance: 10, quality: 0.25 }),
+      () => new GlowFilter({ distance: 10, quality: 0.2 }),
+      () => new GlowFilter({ distance: 10, quality: 0.15 }),
+      () => new GlowFilter({ distance: 12, quality: 0.2 }),
+      () => new OutlineFilter({ thickness: 3, quality: 0.2 }),
+      () => new BlurFilter({ strength: 6 }),
+    ];
+    const others = single.map((make) => () => {
+      const f = make();
+      draw(f);
+      f.destroy();
+    });
+    return [...own, ...others, () => {
+      holder.destroy({ children: true });
+      target?.destroy(true);
+    }];
   }
 
   /** Add a filter to the scene (ref-counted). Returns null if not allowed. */

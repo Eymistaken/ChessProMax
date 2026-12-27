@@ -1,4 +1,4 @@
-import { Application, Container, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter, type Texture } from 'pixi.js';
+import { Application, Container, RenderTexture, Sprite, TilingSprite, UPDATE_PRIORITY, type Filter, type Texture } from 'pixi.js';
 import { backdropTexture, noiseTexture, radialTexture, beamTexture } from './textures.ts';
 
 /** Safe-area insets in px (notches, rounded corners, gesture bars). */
@@ -249,6 +249,14 @@ export function computeLayout(w: number, h: number, showEval: boolean, mode: Lay
   };
 }
 
+/** The parts of the camera a move animates. */
+export interface CamPose {
+  cx: number;
+  cy: number;
+  zoom: number;
+  rot: number;
+}
+
 /**
  * Trauma-based camera. World coordinates equal screen coordinates at rest.
  */
@@ -270,6 +278,17 @@ export class Camera {
   shakeScale = 1;
   kickX = 0;
   kickY = 0;
+  /**
+   * How much the camera lives (0..1): a slow, handheld float on top of every
+   * move, so the picture never stands dead still while a scene holds. It comes
+   * and goes smoothly after this value.
+   */
+  life = 0;
+  private lifeNow = 0;
+  private lifeT = Math.random() * 100;
+  /** Speed of the pose over the last frame (per ms), and the pose it is measured from. */
+  private vel: CamPose = { cx: 0, cy: 0, zoom: 0, rot: 0 };
+  private last: CamPose | null = null;
   private kvx = 0;
   private kvy = 0;
   private t = 0;
@@ -290,6 +309,45 @@ export class Camera {
     this.kvy += dy * this.shakeScale;
   }
 
+  /** The pose's speed (per ms), for a move that takes over from another one. */
+  velocity(): CamPose {
+    return { ...this.vel };
+  }
+
+  /** The pose was set by a cut, not by a move: it has no speed. */
+  cut(): void {
+    this.last = null;
+    this.vel = { cx: 0, cy: 0, zoom: 0, rot: 0 };
+  }
+
+  /** How far the camera is from rest: 0 at rest, about 1 for a full punch-in. */
+  offRest(layout: Layout): number {
+    const r = this.rest(layout);
+    const far = Math.max(
+      Math.abs(this.zoom - 1) / 0.35,
+      Math.hypot(this.cx - r.cx, this.cy - r.cy) / (layout.boardSize * 0.3),
+      Math.abs(this.rot) / 0.08,
+      Math.hypot(this.offX, this.offY) / (layout.boardSize * 0.3),
+    );
+    return far < 0.004 ? 0 : Math.min(1, far);
+  }
+
+  private measure(dtMs: number): void {
+    const l = this.last;
+    if (l && dtMs > 0) {
+      this.vel.cx = (this.cx - l.cx) / dtMs;
+      this.vel.cy = (this.cy - l.cy) / dtMs;
+      this.vel.zoom = (this.zoom - l.zoom) / dtMs;
+      this.vel.rot = (this.rot - l.rot) / dtMs;
+    }
+    if (l) {
+      l.cx = this.cx;
+      l.cy = this.cy;
+      l.zoom = this.zoom;
+      l.rot = this.rot;
+    } else this.last = { cx: this.cx, cy: this.cy, zoom: this.zoom, rot: this.rot };
+  }
+
   private noise(seed: number, t: number): number {
     return (
       Math.sin(t * 1.7 + seed) * 0.5 +
@@ -300,6 +358,18 @@ export class Camera {
 
   apply(world: Container, layout: Layout, dtMs: number): void {
     const dt = dtMs / 1000;
+    this.measure(dtMs);
+    // In over about half a second, out a little faster (the board must be still again for the next move).
+    const step = dtMs / (this.life > this.lifeNow ? 500 : 320);
+    this.lifeNow += Math.max(-step, Math.min(step, this.life - this.lifeNow));
+    const lk = this.lifeNow * this.lifeNow * (3 - 2 * this.lifeNow);
+    this.lifeT += dt;
+    const lt = this.lifeT;
+    // Zoomed in at all times, by more than it sways: no edge of the frame can show.
+    const lz = 1 + lk * (0.011 + 0.007 * Math.sin(lt * 1.15));
+    const lx = lk * layout.w * 0.0045 * Math.sin(lt * 0.83 + 1.3);
+    const ly = lk * layout.w * 0.0045 * Math.sin(lt * 1.07 + 4.1);
+    const lr = lk * 0.0024 * Math.sin(lt * 0.71 + 2.2);
     this.t += dt * 28;
     this.trauma = Math.max(0, this.trauma - this.traumaDecay * dt);
     // Critically damped spring for kicks.
@@ -316,9 +386,9 @@ export class Camera {
     const sr = s * this.maxShakeRot * this.noise(this.seeds[2], this.t);
 
     world.pivot.set(this.cx, this.cy);
-    world.position.set(layout.w / 2 + sx + this.kickX + this.offX, layout.h / 2 + sy + this.kickY + this.offY);
-    world.scale.set(this.zoom * this.pulse);
-    world.rotation = this.rot + sr;
+    world.position.set(layout.w / 2 + sx + this.kickX + this.offX + lx, layout.h / 2 + sy + this.kickY + this.offY + ly);
+    world.scale.set(this.zoom * this.pulse * lz);
+    world.rotation = this.rot + sr + lr;
   }
 
   snapToRest(layout: Layout): void {
@@ -330,18 +400,7 @@ export class Camera {
     this.rot = 0;
     this.offX = 0;
     this.offY = 0;
-  }
-
-  isAtRest(layout: Layout): boolean {
-    const r = this.rest(layout);
-    return (
-      Math.abs(this.cx - r.cx) < 0.5 &&
-      Math.abs(this.cy - r.cy) < 0.5 &&
-      Math.abs(this.zoom - 1) < 0.002 &&
-      Math.abs(this.pulse - 1) < 0.002 &&
-      Math.abs(this.rot) < 0.001 &&
-      this.trauma < 0.01
-    );
+    this.cut();
   }
 }
 
@@ -388,6 +447,12 @@ export class Stage {
   grain!: TilingSprite;
   private resizeCbs = new Set<(l: Layout) => void>();
   private tickCbs = new Set<(dtMs: number) => void>();
+  /** Work waiting for the start of the next frame (see inFrame). */
+  private frameQueue: (() => void)[] = [];
+  /** The turn the canvas element has on the page; follows `rotated` when a frame is drawn. */
+  private shownRotated = false;
+  /** Picture of the view before a dissolve, fading out on top of the new one. */
+  private ghost: { sprite: Sprite; tex: RenderTexture; left: number; dur: number } | null = null;
   private filterList: Filter[] = [];
   private lastW = 0;
   private lastH = 0;
@@ -438,6 +503,7 @@ export class Stage {
     this.app.ticker.add((ticker) => {
       const dt = Math.min(ticker.deltaMS, 50);
       if (window.innerWidth !== this.lastW || window.innerHeight !== this.lastH) this.relayout();
+      if (this.frameQueue.length) for (const fn of this.frameQueue.splice(0)) fn();
       // One failing callback must never stop the frame loop.
       for (const cb of this.tickCbs) {
         try {
@@ -449,6 +515,7 @@ export class Stage {
       try {
         this.camera.apply(this.world, this.layout, dt);
         this.animateAmbient(dt);
+        this.fadeGhost(dt);
       } catch (err) {
         this.reportError('camera', err);
       }
@@ -458,6 +525,12 @@ export class Stage {
     const app = this.app;
     app.ticker.remove(app.render, app);
     app.ticker.add(() => {
+      // The element turns in the frame that draws the turned picture. Turned any
+      // earlier, the browser shows the old picture upside down for a frame.
+      if (this.shownRotated !== this.rotated) {
+        this.shownRotated = this.rotated;
+        app.canvas.style.transform = this.rotated ? 'rotate(180deg)' : '';
+      }
       try {
         app.render();
       } catch (err) {
@@ -497,6 +570,7 @@ export class Stage {
     const w = window.innerWidth;
     const h = window.innerHeight;
     if (!force && w === this.lastW && h === this.lastH) return;
+    if (w !== this.lastW || h !== this.lastH) this.dropGhost();
     this.lastW = w;
     this.lastH = h;
     this.physLayout = computeLayout(w, h, this.showEval, this.layoutMode);
@@ -524,13 +598,89 @@ export class Stage {
    * Sets the board orientation and whether the canvas is turned 180°.
    * Flipped + turned shows the board in the same physical place, with every
    * piece, caption and cinematic upright for the player sitting across.
+   * While the player watches, change it inside dissolve().
    */
   setView(flipped: boolean, rotated: boolean): void {
     if (this.flipped === flipped && this.rotated === rotated) return;
     this.flipped = flipped;
     this.rotated = rotated;
-    this.app.canvas.style.transform = rotated ? 'rotate(180deg)' : '';
     this.relayout(true);
+  }
+
+  /**
+   * Runs `fn` at the start of the next frame, so that everything it changes, on
+   * the page and on the canvas, shows in one and the same picture. (Code that
+   * waits for an animation goes on after that frame was drawn: what it changes
+   * on the page shows at once, what it changes on the canvas one frame later.)
+   */
+  inFrame(fn: () => void): Promise<void> {
+    return new Promise((resolve) => {
+      this.frameQueue.push(() => {
+        try {
+          fn();
+        } catch (err) {
+          this.reportError('frame', err);
+        }
+        resolve();
+      });
+    });
+  }
+
+  /**
+   * Changes the view (`change` runs at the start of a frame) and lets the old
+   * picture melt into the new one. A picture of the old view stays on top, where
+   * it was on the physical screen, and fades: what is the same in both (the
+   * pieces) stays still, what is not (coordinates, light, backdrop) crossfades.
+   */
+  dissolve(change: () => void, dur = 260): Promise<void> {
+    return this.inFrame(() => {
+      const was = this.rotated;
+      this.takeGhost(dur);
+      change();
+      const g = this.ghost;
+      if (g && was !== this.rotated) {
+        g.sprite.rotation = Math.PI;
+        g.sprite.position.set(this.layout.w, this.layout.h);
+      }
+    });
+  }
+
+  private takeGhost(dur: number): void {
+    const L = this.layout;
+    const r = this.app.renderer;
+    if (this.ghost && (this.ghost.tex.width !== L.w || this.ghost.tex.height !== L.h || this.ghost.tex.source.resolution !== r.resolution)) this.dropGhost();
+    if (!this.ghost) {
+      const tex = RenderTexture.create({ width: L.w, height: L.h, resolution: r.resolution });
+      this.ghost = { sprite: new Sprite(tex), tex, left: 0, dur };
+      this.app.stage.addChild(this.ghost.sprite);
+    }
+    const g = this.ghost;
+    // Not in its own picture.
+    g.sprite.visible = false;
+    r.render({ container: this.app.stage, target: g.tex, clear: true, clearColor: r.background.color });
+    g.sprite.visible = true;
+    g.sprite.alpha = 1;
+    g.sprite.rotation = 0;
+    g.sprite.position.set(0, 0);
+    g.left = g.dur = dur;
+  }
+
+  private fadeGhost(dt: number): void {
+    const g = this.ghost;
+    if (!g || !g.sprite.visible) return;
+    const k = Math.max(0, g.left / g.dur);
+    g.sprite.alpha = k * k * (3 - 2 * k);
+    if (k <= 0) g.sprite.visible = false;
+    // The next scene is moving the camera already: the old picture, which stands still, has to go.
+    g.left -= this.camera.offRest(this.layout) > 0 ? dt * 3 : dt;
+  }
+
+  /** Frees the dissolve's picture (it is as large as the screen). */
+  dropGhost(): void {
+    if (!this.ghost) return;
+    this.ghost.sprite.destroy();
+    this.ghost.tex.destroy(true);
+    this.ghost = null;
   }
 
   /** Client (CSS px) point -> canvas point, undoing the 180° turn. */

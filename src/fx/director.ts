@@ -33,6 +33,18 @@ import { playFlourish } from './edits/flourish.ts';
 /** Events whose on-board reveal (arrows to the targets, the pinned line) carries chess information. */
 const TACTICAL: ReadonlySet<EditEvent> = new Set(['fork', 'royalFork', 'pin', 'skewer', 'discovered']);
 
+/**
+ * The judge's verdict on a move that is playing. When the verdict gets a scene
+ * of its own, that scene follows the move's without a break: the camera, the
+ * bars and the dimmed HUD stay in place instead of going home and coming back.
+ */
+export interface Follow {
+  /** Resolves once it is known whether a scene follows. */
+  ready: Promise<void>;
+  /** The scene (whoever takes it plays it), null when there is none, undefined while the judge is still at work. */
+  take(): (() => Promise<void>) | null | undefined;
+}
+
 export interface MovePlay {
   facts: MoveFacts;
   drama: DramaReport;
@@ -45,6 +57,9 @@ export interface MovePlay {
   card?: CardText;
   /** First big moment of this piece: introduce it like a fighting-game character. */
   intro?: IntroInfo;
+  follow?: Follow;
+  /** Called when the move itself is over and a following scene is about to start. */
+  onLanded?: () => void;
 }
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
@@ -82,11 +97,12 @@ export class Director {
   fx: Fx;
   board: BoardView;
   busy = false;
+  private heavy = false;
   onBusy: ((busy: boolean, heavy: boolean) => void) | null = null;
   tension = 0;
   private levels: number[] = [];
   private sides: Record<Color, SchemeName> = { w: 'gold', b: 'violet' };
-  private badgeRemover: (() => void) | null = null;
+  private badgeRemover: ((now?: boolean) => void) | null = null;
   private moveCounter = 0;
   private chapter = 0;
   private lastShotPly = -10;
@@ -203,10 +219,47 @@ export class Director {
   }
 
   private setBusy(b: boolean, heavy = true): void {
-    if (this.busy === b) return;
+    // A big scene can follow a small one without a break in between.
+    const grows = b && heavy && !this.heavy;
+    if (this.busy === b && !grows) return;
     this.busy = b;
+    this.heavy = b && heavy;
+    this.fx.alive = this.heavy;
     if (!b) clock.skipping = false;
     this.onBusy?.(b, heavy);
+  }
+
+  /**
+   * Ends a move's cinematic: straight into the judge's scene when there is one,
+   * otherwise back to rest. A verdict that comes in while the board is still on
+   * its way back takes over from there.
+   */
+  private async finish(p: MovePlay, level: number): Promise<void> {
+    const fx = this.fx;
+    const ms = level >= 3 ? 420 : 260;
+    let scene = this.busy ? p.follow?.take() : null;
+    if (!scene) {
+      // The judge is still at work on a big scene: the way home takes longer, so there is
+      // still a movement for its scene to take over.
+      const slow = scene === undefined && !!p.follow && this.heavy;
+      // A small move ends when its landing does; there is no camera to wait for.
+      const home = Promise.all([fx.settle(slow ? Math.max(ms, 680) : ms, 110), level === 1 || level === 2 ? clock.wait(200) : null]);
+      if (scene === undefined && p.follow) {
+        await Promise.race([home, p.follow.ready]);
+        scene = p.follow.take();
+        // Nothing follows: the rest of the way at the usual pace.
+        if (!scene && slow) await fx.settle(ms, 110);
+      }
+      if (!scene) {
+        await home;
+        return;
+      }
+    }
+    p.onLanded?.();
+    // Skipping the move does not skip what the judge has to say about it.
+    clock.skipping = false;
+    await scene();
+    await fx.settle(ms, 110);
   }
 
   /** Tap-to-skip: fast-forward the running sequence. */
@@ -234,8 +287,8 @@ export class Director {
   refreshBadge(): void {
     const b = this.badgeInfo;
     if (!b) return;
-    this.badgeRemover?.();
-    this.badgeRemover = this.fx.badge(b.sq, b.cls);
+    this.badgeRemover?.(true);
+    this.badgeRemover = this.fx.badge(b.sq, b.cls, true);
     this.badgeInfo = b;
   }
 
@@ -362,7 +415,7 @@ export class Director {
         await playFlourish(this.editCtx(p, scene, event, 2));
       } else await motifReveal(scene);
       if (facts.promotion && !view.destroyed && view.type !== facts.promotion) board.promote(view, facts.promotion as PieceType);
-      if (!facts.isMate) await fx.settle(level >= 3 ? 420 : 260);
+      if (!facts.isMate) await this.finish(p, level);
     } catch (err) {
       console.error('[director] sequence failed', err);
       fx.reset();
@@ -489,8 +542,37 @@ export class Director {
     }
   }
 
-  /** Engine verdict arrived for a move. `latest` = no newer move since. */
-  async playVerdict(v: MoveVerdict, facts: MoveFacts, latest: boolean, mode: 'live' | 'end' | 'off'): Promise<void> {
+  /** A move that turned a lost game around. */
+  private isComeback(v: MoveVerdict): boolean {
+    return v.winBefore <= 30 && v.winAfter >= 62 && ['best', 'great', 'brilliant', 'excellent'].includes(v.classification) &&
+      v.classification !== 'brilliant' && this.fx.I > 0.04 && this.fx.F >= 0.3;
+  }
+
+  /** The verdict is worth stopping for at the current effect settings. */
+  private isSceneVerdict(v: MoveVerdict): boolean {
+    const F = this.fx.F;
+    const cls = v.classification;
+    if (!verdictIsBig(v) || this.fx.I < 0.04) return false;
+    if ((cls === 'mistake' || cls === 'miss') && F < 0.45) return false;
+    return !(cls === 'great' && F < 0.3);
+  }
+
+  /** Whether playVerdict() would play a scene for this verdict, not only pin a badge. */
+  hasScene(v: MoveVerdict): boolean {
+    return v.basis !== 'none' && (this.isComeback(v) || this.isSceneVerdict(v));
+  }
+
+  /**
+   * Engine verdict arrived for a move. `latest` = no newer move since.
+   * `chained`: it plays as part of the move's own cinematic, which ends the
+   * scene (finish()) once this is over.
+   */
+  async playVerdict(v: MoveVerdict, facts: MoveFacts, latest: boolean, mode: 'live' | 'end' | 'off', chained = false): Promise<void> {
+    const release = () => {
+      clock.timeScale = 1;
+      if (!chained) this.setBusy(false);
+    };
+    const settle = (ms: number) => (chained ? Promise.resolve() : fx.settle(ms, 110));
     if (!latest || v.basis === 'none') return;
     const fx = this.fx;
     // Opening names are information, not judgement: show them in every mode.
@@ -529,13 +611,13 @@ export class Director {
           await playSignature(film, ctx);
           await revealMateHint(fx, v);
         } finally {
-          this.setBusy(false);
+          release();
         }
         return;
       }
     }
-    const comeback = v.winBefore <= 30 && v.winAfter >= 62 && ['best', 'great', 'brilliant', 'excellent'].includes(cls);
-    if (comeback && cls !== 'brilliant' && fx.I > 0.04 && fx.F >= 0.3) {
+    const again = this.isSceneVerdict(v);
+    if (this.isComeback(v)) {
       this.setBusy(true);
       try {
         fx.sfx('braam', { gain: 0.7 });
@@ -548,17 +630,15 @@ export class Director {
           if (card) await fx.storyCard(card, pick(['trailer', 'slam'] as const), { hold: 900, accent: C.gold });
           else await fx.caption(captionLine('comeback', fx.captionLang), pick(['trailer', 'stack', 'split'] as const), { color: C.bone, accent: C.gold, hold: 600 });
         }
-        await fx.settle(320);
+        // A great move still gets its verdict: from here, not from a board that went home first.
+        if (!again) await settle(320);
       } finally {
-        clock.timeScale = 1;
-        this.setBusy(false);
+        if (again) clock.timeScale = 1;
+        else release();
       }
     }
-    if (!verdictIsBig(v)) return;
+    if (!again) return;
     const F = fx.F;
-    if ((cls === 'mistake' || cls === 'miss') && F < 0.45) return;
-    if (cls === 'great' && F < 0.3) return;
-    if (fx.I < 0.04) return;
     this.setBusy(true);
     try {
       await verdictReveal({
@@ -591,7 +671,7 @@ export class Director {
         const accent = cls === 'brilliant' ? 0x1fc7b6 : 0x5c8bb0;
         const eye = cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff;
         if (chance(0.62) && (await this.verdictSignature(cls === 'brilliant' ? 'brilliant' : 'great', facts, view, accent, eye, story ? card : undefined))) {
-          await fx.settle(360);
+          await settle(360);
           return;
         }
         await playShot(fx, kind, {
@@ -608,13 +688,12 @@ export class Director {
           eye: cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff,
         });
       }
-      await fx.settle(360);
+      await settle(360);
     } catch (err) {
       console.error('[director] verdict failed', err);
       fx.reset();
     } finally {
-      clock.timeScale = 1;
-      this.setBusy(false);
+      release();
     }
   }
 

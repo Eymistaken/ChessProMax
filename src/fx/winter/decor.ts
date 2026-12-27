@@ -76,6 +76,8 @@ export class Garland {
       { a: [x1, y1], b: [x0, y1], n: [0, 1] },
       { a: [x0, y1], b: [x0, y0], n: [-1, 0] },
     ];
+    // On a turned canvas the string starts at the opposite corner: every bulb keeps its place on the physical board.
+    if (this.stage.rotated) sides.push(...sides.splice(0, 2));
     const tex = bulbTextures();
     const glowTex = radialTexture(128, 0, 1.6);
     const per = 8;

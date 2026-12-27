@@ -146,6 +146,8 @@ export async function cut(fx: Fx, root: Container, body: () => Promise<void>, ho
   }
   fx.sfx(how === 'glitch' ? 'glitch' : 'swoosh', { gain: 0.7 });
   await body();
+  // The card leaves with the picture it belongs to.
+  fx.cutTexts();
   void fx.flash(0xffffff, 0.75, 160);
   fx.sfx('reverse', { gain: 0.45, rate: 1.4 });
 }
@@ -1433,8 +1435,10 @@ export async function introCard(fx: Fx, view: PieceView, info: IntroInfo, sideCo
     const nameY = port ? H * 0.62 : H * 0.47;
     const bh = nameSize * 1.25;
     const band = new Graphics();
-    if (port) band.poly([-20, nameY - bh * 0.62, W + 20, nameY - bh * 0.8, W + 20, nameY + bh * 0.46, -20, nameY + bh * 0.6]).fill(sideColor);
-    else band.poly([nameX - nameSize * 0.55, nameY - bh * 0.62, W + 20, nameY - bh * 0.8, W + 20, nameY + bh * 0.46, nameX - nameSize * 0.8, nameY + bh * 0.6]).fill(sideColor);
+    // Long enough to keep sliding to the left while the card holds.
+    const run = W * 0.05;
+    if (port) band.poly([-20, nameY - bh * 0.62, W + 20 + run, nameY - bh * 0.81, W + 20 + run, nameY + bh * 0.45, -20, nameY + bh * 0.6]).fill(sideColor);
+    else band.poly([nameX - nameSize * 0.55, nameY - bh * 0.62, W + 20 + run, nameY - bh * 0.81, W + 20 + run, nameY + bh * 0.45, nameX - nameSize * 0.8, nameY + bh * 0.6]).fill(sideColor);
     band.alpha = 0.94;
     band.x = W;
     root.addChild(band);
@@ -1476,20 +1480,38 @@ export async function introCard(fx: Fx, view: PieceView, info: IntroInfo, sideCo
     }, E.outBack);
     fx.sfx('impact', { gain: 0.9 });
     fx.shake(0.35);
-    void anim(240, (k) => !band.destroyed && (band.x = W * (1 - k)), E.outExpo);
-    await anim(260, (k) => {
+    // From the hit until it leaves, every layer of the card keeps drifting at its own
+    // pace (the piece comes closer, the band and the name slide on): the card is read
+    // for a second or more, and a still picture that long looks like a hang.
+    const slide = { band: W, name: 0, epi: S * 0.04 };
+    const holdMs = 260 + stats.length * 22 + 700;
+    let pose = target;
+    const life = clock.newGroup();
+    const untrackLife = fx.track(() => clock.cancelGroup(life));
+    void clock.anim(holdMs + 400, (_k, raw) => {
+      if (root.destroyed) return;
+      const t = (raw * (holdMs + 400)) / holdMs;
+      pose = { x: target.x + W * 0.012 * t, y: target.y - targetH * 0.012 * t, h: targetH * (1 + 0.07 * t), rot: -0.018 * t };
+      applyPose(hero, pose);
+      const lift = targetH * (0.03 + 0.012 * t);
+      applyPose(shadow, { ...pose, x: pose.x + lift, y: pose.y + lift });
+      band.x = slide.band - run * 0.7 * t;
       ghosts.forEach((g, i) => {
         if (g.destroyed) return;
-        const lag = Math.max(0, k - (3 - i) * 0.08);
-        g.position.set(nameX + W * 0.4 * (1 - E.outExpo(Math.min(1, lag / 0.76))) + (3 - i) * nameSize * 0.05, nameY);
+        const lag = Math.max(0, slide.name - (3 - i) * 0.08);
+        g.position.set(nameX - W * 0.014 * t + W * 0.4 * (1 - E.outExpo(Math.min(1, lag / 0.76))) + (3 - i) * nameSize * (0.05 + 0.025 * t), nameY);
       });
-    }, E.linear);
+      if (epi) epi.x = nameX + slide.epi - W * 0.008 * t;
+      statsText.x = nameX - W * 0.004 * t;
+    }, E.linear, { scaled: false, group: life });
+    void anim(240, (k) => (slide.band = W * (1 - k)), E.outExpo);
+    await anim(260, (k) => (slide.name = k));
     if (epi) {
       const e = epi;
       void anim(260, (k) => {
         if (e.destroyed) return;
         e.alpha = k;
-        e.x = nameX + (1 - k) * S * 0.04;
+        slide.epi = (1 - k) * S * 0.04;
       }, E.outCubic);
     }
     for (let i = 1; i <= stats.length; i++) {
@@ -1500,17 +1522,21 @@ export async function introCard(fx: Fx, view: PieceView, info: IntroInfo, sideCo
     }
     await clock.wait(700, false);
     fx.audio.unduck(200);
-    // Out: the text slides off, the piece flies back onto its square.
+    // Out: the text slides off, the piece flies back onto its square, both from where they are by now.
+    clock.cancelGroup(life);
+    untrackLife();
     const texts = [...ghosts, epi, statsText].filter((t): t is Text => !!t);
+    const held = pose;
+    const bandAt = band.x;
     await anim(340, (k) => {
       if (root.destroyed) return;
       const home = screenPose(fx, undefined, { x: view.x, y: view.y });
-      const p = lerpPose(target, home, k);
+      const p = lerpPose(held, home, k);
       applyPose(hero, p);
-      applyPose(shadow, { ...p, x: p.x + targetH * 0.03 * (1 - k), y: p.y + targetH * 0.03 * (1 - k) });
+      applyPose(shadow, { ...p, x: p.x + targetH * 0.042 * (1 - k), y: p.y + targetH * 0.042 * (1 - k) });
       shadow.alpha = 0.55 * (1 - k);
       dim.alpha = 0.72 * (1 - k);
-      band.x = W * 0.6 * k;
+      band.x = bandAt + W * 0.6 * k;
       band.alpha = 0.94 * (1 - k);
       for (const t of texts) {
         if (!t.destroyed) t.alpha = Math.min(t.alpha, 1 - Math.min(1, k * 1.6));

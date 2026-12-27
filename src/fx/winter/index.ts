@@ -31,6 +31,8 @@ export class Winter {
   private gentle = false;
   private amount = 1;
   private offResize: (() => void) | null = null;
+  /** Screen size and turn the falling snow was laid out for. */
+  private view = { w: 0, h: 0, rotated: false };
 
   constructor(
     private stage: Stage,
@@ -65,6 +67,7 @@ export class Winter {
     this.snow.attach(stage.bg, stage.screenFx);
     this.applyOptions();
     this.snow.setQuality(this.quality);
+    this.view = { w: stage.layout.w, h: stage.layout.h, rotated: stage.rotated };
     this.offResize = stage.onResize(() => this.relayout());
     fx.onImpulse = (p, s, r) => this.impulse(p, s, r);
     fx.onHeat = (p, power, r, to) => this.heat(p, power, r, to);
@@ -123,7 +126,12 @@ export class Winter {
   private relayout(): void {
     this.boardSnow?.placeSprite();
     this.garland?.layout();
-    this.snow?.rebuild();
+    const { layout: L, rotated } = this.stage;
+    const was = this.view;
+    this.view = { w: L.w, h: L.h, rotated };
+    // The flakes in the air belong to the screen: only a new size starts them over.
+    if (was.w !== L.w || was.h !== L.h) this.snow?.rebuild();
+    else if (was.rotated !== rotated) this.snow?.turn();
   }
 
   /** Fresh snow on the board (a new game), as deep as it has built up this season. */

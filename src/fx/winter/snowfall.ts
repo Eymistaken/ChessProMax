@@ -138,6 +138,29 @@ export class Snowfall {
     this.front.update();
   }
 
+  /**
+   * The view turned around on the physical screen: every flake stays where the
+   * player saw it, and its fall bends over to the new "down" instead of
+   * starting again somewhere else.
+   */
+  turn(): void {
+    const L = this.stage.layout;
+    const unit = Math.min(L.w, L.h) / 900;
+    for (const f of this.flakes) {
+      f.x = L.w - f.x;
+      f.y = L.h - f.y;
+      // Twice the regular speed the other way: it still moves as it did, and this push fades.
+      f.ix = -f.ix - 2 * this.wind * (0.35 + 0.65 * f.z) * unit;
+      f.iy = -f.iy - 2 * f.fall * unit * (this.gentle ? 0.75 : 1);
+      f.p.x = f.x;
+      f.p.y = f.y;
+      f.p.rotation += Math.PI;
+      this.assignLanding(f);
+      if (f.y >= f.landY) f.landY = -1;
+    }
+    this.prevCam = null;
+  }
+
   private spawn(layer: Layer, anywhere: boolean): void {
     const L = this.stage.layout;
     const frames = flakeAtlas().frames;

@@ -311,19 +311,22 @@ input[type='number']:focus {
   display: none;
 }
 
+/* Comes back a moment after a cinematic: when another one follows at once, it stays away. */
 .hud > * {
   pointer-events: auto;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.35s ease 0.14s;
 }
 
 .hud.dimmed .panel,
 .hud.dimmed .evalbar {
   opacity: 0.16;
+  transition-delay: 0s;
 }
 
 .hud.cut > * {
   opacity: 0 !important;
   transition-duration: 0.12s;
+  transition-delay: 0s;
 }
 
 .evalbar {
@@ -3342,6 +3345,29 @@ html[data-platform='web'] [data-action='quit'] {
 .hud.facing-b .sheet-wrap,
 .hud.facing-b .engine-status {
   transform: rotate(180deg);
+}
+
+/* The phone's toolbar stays where it is: its buttons turn in place, in reverse order. */
+@supports (rotate: 180deg) {
+  .hud.facing-b.kind-stack.compact .actions {
+    flex-direction: row-reverse;
+    transform: none;
+  }
+
+  .hud.facing-b.kind-stack.compact .act {
+    rotate: 180deg;
+  }
+}
+
+/* While the board turns the icons fade out, and come back facing the other player. */
+.act > * {
+  transition: opacity 0.18s;
+}
+
+.hud.turning .act > *,
+.hud.turning .engine-status {
+  opacity: 0;
+  transition-delay: 0s;
 }
 
 body.facing-b .modal-wrap:not(.face-w),

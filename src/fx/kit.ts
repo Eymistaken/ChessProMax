@@ -1,12 +1,12 @@
 import { Container, Graphics, PerspectiveMesh, RenderTexture, Sprite, Text, TextStyle, type Filter } from 'pixi.js';
 import { GlowFilter, type GlitchFilter, type RGBSplitFilter, type ZoomBlurFilter, type ShockwaveFilter, type BulgePinchFilter, type GodrayFilter, type AdvancedBloomFilter, type TwistFilter, type MotionBlurFilter, type PixelateFilter } from 'pixi-filters';
 import type { ColorMatrixFilter } from 'pixi.js';
-import type { Stage } from '../render/stage.ts';
+import type { CamPose, Stage } from '../render/stage.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { AudioEngine, PlayOpts } from '../audio/audio.ts';
 import type { FxToggles } from '../core/settings.ts';
 import type { Classification } from '../analysis/types.ts';
-import { clock, E, rand, pick, chance, lerp, type Ease } from './tween.ts';
+import { clock, E, momentum, rand, pick, chance, lerp, type Ease } from './tween.ts';
 import { FilterBank, pieceLightFilter, uniforms, type FilterName } from './filters.ts';
 import { Particles, Shards } from './particles.ts';
 import { beamTexture, holeTexture, laserTexture, radialTexture, vignetteTexture } from '../render/textures.ts';
@@ -83,6 +83,17 @@ export interface CardText {
 
 export type CardStyle = 'trailer' | 'slam' | 'manga' | 'neon' | 'noir';
 
+export interface StoryCardOpts {
+  x?: number;
+  y?: number;
+  align?: 'center' | 'left' | 'right';
+  hold?: number;
+  color?: number;
+  accent?: number;
+  size?: number;
+  sfx?: boolean;
+}
+
 /** 3D tilt of the whole board plane (the world rendered into a texture). */
 export interface TiltPose {
   rx: number;
@@ -151,8 +162,23 @@ export class Fx {
   private letterTop = new Graphics();
   private letterBot = new Graphics();
   private letterAmt = 0;
+  /** Where the bars are going (0 out, 1 in), and the run that takes them there. */
+  private letterGoal = 0;
+  private letterRun: Promise<void> = Promise.resolve();
   private vignette: Sprite;
-  private vigAmt = 0;
+  /** The vignette is the stronger of a level that stays and a pulse that passes. */
+  private vigBase = 0;
+  private vigPulse = 0;
+  /** The running animation (its clock group) of everything only one animation may drive at a time. */
+  private channels = new Map<string, number>();
+  /** A cinematic is on: the picture floats a little (see Camera.life). */
+  alive = false;
+  /** The same for a whole reel of scenes, also between them. */
+  floating = false;
+  /** How long the current full-screen cutaway has been on (ms). */
+  private cutT = 0;
+  /** Texts that are on their way out (they go at once when the picture cuts). */
+  private leaving = new Set<() => void>();
   private captionLayer = new Container();
   private bgTextLayer = new Container();
   badgeLayer = new Container();
@@ -232,8 +258,67 @@ export class Fx {
     this.wp.update(dt);
     this.sp.update(dt);
     this.shards.update(dt);
+    this.breathe();
     this.bank.update(clock.time, clock.lastRealDt);
     this.updateTilt();
+  }
+
+  /**
+   * Keeps a held picture alive. Scenes hold for a caption or a beat, and a frame
+   * where nothing moves reads as the game hanging: during a cinematic the camera
+   * floats a little, and a full-screen cutaway pushes in slowly for as long as it
+   * is on (from nothing, so it starts exactly where the scene put it).
+   */
+  private breathe(): void {
+    const calm = this.on.camera ? (this.safe ? 0.4 : 1) : 0;
+    // Small scenes only while they hold a close-up; a board at rest stays still.
+    const close = this.stage.camera.offRest(this.stage.layout) > 0.15;
+    this.stage.camera.life = this.alive || this.floating || close ? calm * (0.5 + 0.5 * this.I) : 0;
+    const c = this.cutLayer;
+    if (!c.children.length || calm === 0) {
+      if (this.cutT > 0) {
+        this.cutT = 0;
+        c.scale.set(1);
+        c.position.set(0, 0);
+      }
+      return;
+    }
+    this.cutT += clock.lastRealDt;
+    const k = 1 - Math.exp(-this.cutT / 2600);
+    const s = 1 + 0.045 * calm * k;
+    const sway = this.W * 0.004 * calm * k;
+    const t = this.cutT / 1000;
+    c.scale.set(s);
+    c.position.set((this.W / 2) * (1 - s) + sway * Math.sin(t * 0.9), (this.H / 2) * (1 - s) + sway * Math.sin(t * 1.2 + 0.6));
+  }
+
+  private cold: (() => void)[] | null = null;
+  private warmT = 0;
+
+  /** Called while nothing plays: gets one more shader ready every now and then (see FilterBank.warmSteps). */
+  warmUp(dtMs: number): void {
+    this.warmT += dtMs;
+    if (this.warmT < 180) return;
+    this.warmT = 0;
+    this.cold ??= this.bank.warmSteps();
+    try {
+      this.cold.shift()?.();
+    } catch (err) {
+      console.debug('[fx] warm-up', err);
+    }
+  }
+
+  /** Starts an animation on a channel and returns its group; the one running there stops where it is. */
+  private take(channel: string): number {
+    const old = this.channels.get(channel);
+    if (old) clock.cancelGroup(old);
+    const group = clock.newGroup();
+    this.channels.set(channel, group);
+    return group;
+  }
+
+  private owns(channel: string, group: number): boolean {
+    return this.channels.get(channel) === group;
   }
 
   get sq(): number {
@@ -296,12 +381,46 @@ export class Fx {
   private camGroup = 0;
 
   /**
+   * The camera's speed for the move that takes over, in the time that move runs
+   * in (slow motion). Whips are faster than anything worth carrying on, and
+   * while skipping the speed means nothing.
+   */
+  private takeOverSpeed(): Record<string, number> {
+    if (clock.skipping) return {};
+    const v = this.stage.camera.velocity();
+    const slow = 1 / Math.max(0.5, clock.timeScale);
+    const cap = (x: number, most: number) => Math.max(-most, Math.min(most, x * slow));
+    const pan = this.stage.layout.boardSize * 0.002;
+    return { cx: cap(v.cx, pan), cy: cap(v.cy, pan), zoom: cap(v.zoom, 0.003), rot: cap(v.rot, 0.0005) };
+  }
+
+  /**
    * Starts a camera move that replaces any move still running. Two moves at
    * once both write the camera every frame; when the newer one ended first,
    * the older one pulled the camera back toward its own, stale target.
+   *
+   * It takes over at the speed the camera has (momentum), so one move flows
+   * into the next instead of stopping dead and starting again.
    */
-  private camMove(target: Record<string, number>, dur: number, ease: Ease): Promise<void> {
-    return clock.tween(this.stage.camera, target, dur, ease, { group: this.takeCamera() });
+  camMove(target: Partial<CamPose> & { offX?: number; offY?: number }, dur: number, ease: Ease, lead = 0): Promise<void> {
+    const cam = this.stage.camera;
+    const keys = (Object.keys(target) as (keyof typeof target)[]).filter((k) => target[k] !== undefined);
+    let from: number[] | null = null;
+    let speed: number[] = [];
+    const span = Math.min(dur, 340);
+    return this.camAnim(dur, (k, raw) => {
+      if (!from) {
+        const v = this.takeOverSpeed();
+        from = keys.map((key) => cam[key]);
+        speed = keys.map((key) => v[key] ?? 0);
+      }
+      const m = momentum(raw * dur, span);
+      keys.forEach((key, i) => {
+        const at = lerp(from![i], target[key]!, k) + speed[i] * m;
+        // Speed carried over from a pull-back must not shrink the board below its size.
+        cam[key] = key === 'zoom' ? Math.max(at, Math.min(1, from![i], target[key]!)) : at;
+      });
+    }, ease, lead);
   }
 
   /** Cancels the running camera move (it resolves) and returns the group for the next one. */
@@ -316,8 +435,12 @@ export class Fx {
    * focus/camTo/camReset it replaces any camera move still running, and the
    * next one replaces it.
    */
-  camAnim(dur: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear): Promise<void> {
-    return clock.anim(dur, fn, ease, { group: this.takeCamera() });
+  camAnim(dur: number, fn: (k: number, raw: number) => void, ease: Ease = E.linear, lead = 0): Promise<void> {
+    const group = this.takeCamera();
+    return clock.anim(dur, (k, raw) => {
+      if (raw >= 1 && this.camGroup === group) this.camGroup = 0;
+      fn(k, raw);
+    }, ease, { group, lead });
   }
 
   /** Keep a zoomed view on the board (no empty margins), like a cropped edit. */
@@ -337,7 +460,7 @@ export class Fx {
   }
 
   camTo(t: { cx?: number; cy?: number; zoom?: number; rot?: number }, dur: number, ease: Ease = E.inOutCubic): Promise<void> {
-    const target: Record<string, number> = {};
+    const target: Partial<CamPose> = {};
     if (t.zoom !== undefined && t.zoom > 1 && t.cx !== undefined && t.cy !== undefined) {
       const f = this.frame(t.cx, t.cy, t.zoom);
       t = { ...t, cx: f.cx, cy: f.cy };
@@ -349,9 +472,9 @@ export class Fx {
     return this.camMove(target, dur, ease);
   }
 
-  camReset(dur = 420, ease: Ease = E.inOutCubic): Promise<void> {
+  camReset(dur = 420, ease: Ease = E.inOutCubic, lead = 0): Promise<void> {
     const r = this.stage.camera.rest(this.stage.layout);
-    return this.camMove({ cx: r.cx, cy: r.cy, zoom: 1, rot: 0, offX: 0, offY: 0 }, dur, ease);
+    return this.camMove({ cx: r.cx, cy: r.cy, zoom: 1, rot: 0, offX: 0, offY: 0 }, dur, ease, lead);
   }
 
   /** Quick zoom pulse (beat bump). */
@@ -409,11 +532,11 @@ export class Fx {
   slowmo(scale: number, rampMs = 120): Promise<void> {
     if (!this.on.slowmo) return Promise.resolve();
     const target = lerp(1, scale, 0.5 + 0.5 * this.I);
-    return clock.tween(clock, { timeScale: target }, rampMs, E.outCubic, { scaled: false });
+    return clock.tween(clock, { timeScale: target }, rampMs, E.outCubic, { scaled: false, group: this.take('time') });
   }
 
   speed(scale: number, rampMs = 160): Promise<void> {
-    return clock.tween(clock, { timeScale: scale }, rampMs, E.inOutCubic, { scaled: false });
+    return clock.tween(clock, { timeScale: scale }, rampMs, E.inOutCubic, { scaled: false, group: this.take('time') });
   }
 
   hitStop(ms: number): void {
@@ -452,14 +575,17 @@ export class Fx {
     }
   }
 
-  async letterbox(on: boolean, dur = 380): Promise<void> {
-    if (!this.on.letterbox && on) return;
+  letterbox(on: boolean, dur = 380): Promise<void> {
+    const to = on && this.on.letterbox ? 1 : 0;
+    // Already there, or on the way: the scenes that ask again share that run.
+    if (this.letterGoal === to) return this.letterRun;
+    this.letterGoal = to;
     const from = this.letterAmt;
-    const to = on ? 1 : 0;
-    await clock.anim(dur, (k) => {
+    // Bars that are only part of the way need only part of the time.
+    return (this.letterRun = clock.anim(dur * Math.max(0.4, Math.abs(to - from)), (k) => {
       this.letterAmt = from + (to - from) * k;
       this.drawLetterbox();
-    }, E.inOutCubic, { scaled: false });
+    }, E.inOutCubic, { scaled: false, group: this.take('letterbox') }));
   }
 
   /**
@@ -489,39 +615,46 @@ export class Fx {
   vignettePulse(amount: number, dur: number, color = 0x000000): Promise<void> {
     this.vignette.tint = color;
     const a = this.m(amount, 0.4);
-    return clock.anim(dur, (k, raw) => {
-      this.vignette.alpha = Math.max(this.vigAmt, a * Math.sin(Math.PI * raw));
-    }, E.linear).then(() => {
-      this.vignette.alpha = this.vigAmt;
-    });
+    const from = this.vigPulse;
+    return clock.anim(dur, (_k, raw) => {
+      this.vigPulse = a * Math.sin(Math.PI * raw) + from * (1 - raw);
+      this.drawVignette();
+    }, E.linear, { group: this.take('pulse') });
+  }
+
+  private drawVignette(): void {
+    this.vignette.alpha = Math.max(this.vigBase, this.vigPulse);
   }
 
   vignetteTo(amount: number, dur: number, color = 0x000000): Promise<void> {
-    this.vignette.tint = color;
-    this.vigAmt = amount;
-    return clock.tween(this.vignette, { alpha: amount }, dur, E.inOutCubic);
+    // Going out it keeps its color (a red one turned black before it faded).
+    if (amount > 0) this.vignette.tint = color;
+    const from = this.vigBase;
+    return clock.anim(dur, (k) => {
+      this.vigBase = lerp(from, amount, k);
+      this.drawVignette();
+    }, E.inOutCubic, { group: this.take('vignette') });
   }
 
   /** Darken everything except a circle around p (world space). */
   async spotlight(p: Pt, dur: number, darkness = 0.82, radiusSq = 1.6): Promise<void> {
     if (!this.on.lights) return;
-    const s = this.spot;
-    s.visible = true;
-    s.position.set(p.x, p.y);
-    this.sizeSpot(radiusSq);
-    await clock.tween(s, { alpha: this.m(darkness, 0.5) }, Math.min(240, dur * 0.3), E.outCubic);
+    const on = this.spotlightOn(p, darkness, radiusSq, Math.min(240, dur * 0.3));
+    const mine = this.channels.get('spot')!;
+    await on;
     await clock.wait(dur * 0.45);
-    await clock.tween(s, { alpha: 0 }, Math.min(320, dur * 0.3), E.inOutCubic);
-    s.visible = false;
+    // Another scene has the light by now: it is not ours to turn off.
+    if (this.owns('spot', mine)) await this.spotlightOff(Math.min(320, dur * 0.3));
   }
 
   spotlightOn(p: Pt, darkness = 0.8, radiusSq = 1.6, dur = 220): Promise<void> {
     if (!this.on.lights) return Promise.resolve();
     const s = this.spot;
+    // A light that is on already moves over to the new place.
+    if (!s.visible || s.alpha < 0.05) s.position.set(p.x, p.y);
     s.visible = true;
-    s.position.set(p.x, p.y);
     this.sizeSpot(radiusSq);
-    return clock.tween(s, { alpha: this.m(darkness, 0.5) }, dur, E.outCubic);
+    return clock.tween(s, { alpha: this.m(darkness, 0.5), x: p.x, y: p.y }, dur, E.outCubic, { group: this.take('spot') });
   }
 
   /**
@@ -537,8 +670,9 @@ export class Fx {
   }
 
   spotlightOff(dur = 300): Promise<void> {
-    return clock.tween(this.spot, { alpha: 0 }, dur, E.inOutCubic).then(() => {
-      this.spot.visible = false;
+    const group = this.take('spot');
+    return clock.tween(this.spot, { alpha: 0 }, dur, E.inOutCubic, { group }).then(() => {
+      if (this.owns('spot', group)) this.spot.visible = false;
     });
   }
 
@@ -1589,7 +1723,35 @@ export class Fx {
     return Math.min(base, maxW / (longest * ratio));
   }
 
-  async caption(text: string, style: CaptionStyle = 'slam', o: CaptionOpts = {}): Promise<void> {
+  /**
+   * Runs a text and resolves when it starts to leave, so whatever follows
+   * begins under its exit. (Waiting for the last of the fade left a beat where
+   * nothing happened between a caption and the next scene.)
+   */
+  private handOver(run: (out: () => void) => Promise<void>): Promise<void> {
+    return new Promise((resolve, reject) => void run(resolve).then(resolve, reject));
+  }
+
+  /** Holds a text on screen, coming slowly closer the whole time. */
+  private holdText(layer: Container, ms: number, perMs = 0.00005): Promise<void> {
+    const sx = layer.scale.x;
+    const sy = layer.scale.y;
+    const grow = Math.min(0.07, ms * perMs);
+    return clock.anim(ms, (k) => {
+      if (!layer.destroyed) layer.scale.set(sx * (1 + grow * k), sy * (1 + grow * k));
+    }, E.linear);
+  }
+
+  /** The picture cuts: the texts that were fading out go with it. */
+  cutTexts(): void {
+    for (const kill of [...this.leaving]) kill();
+  }
+
+  caption(text: string, style: CaptionStyle = 'slam', o: CaptionOpts = {}): Promise<void> {
+    return this.handOver((out) => this.runCaption(text, style, o, out));
+  }
+
+  private async runCaption(text: string, style: CaptionStyle, o: CaptionOpts, handOver: () => void): Promise<void> {
     if (!this.on.captions || !text) return;
     const L = this.stage.layout;
     const color = o.color ?? C.bone;
@@ -1609,6 +1771,10 @@ export class Fx {
       if (!layer.destroyed) layer.destroy({ children: true });
     };
     this.cleanups.add(kill);
+    const out = () => {
+      this.leaving.add(kill);
+      handOver();
+    };
     try {
       switch (style) {
         case 'slam':
@@ -1634,6 +1800,7 @@ export class Fx {
           this.kick(0, this.sq * 0.25);
           if (o.sfx !== false) this.sfx('impact', { gain: 0.8 });
           await clock.anim(hold, (k) => layer.scale.set(1 + k * 0.06), E.linear);
+          out();
           await clock.anim(200, (k) => {
             layer.alpha = 1 - k;
             layer.scale.set(1.06 + k * 0.2);
@@ -1648,7 +1815,8 @@ export class Fx {
           layer.addChild(t);
           layer.scale.set(0);
           await clock.tween(layer, { 'scale.x': 1, 'scale.y': 1 }, 260, E.outBack);
-          await clock.wait(hold);
+          await this.holdText(layer, hold);
+          out();
           await clock.tween(layer, { alpha: 0, y: y - fs * 0.6 }, 240, E.inQuad);
           break;
         }
@@ -1683,6 +1851,7 @@ export class Fx {
           if (o.sfx !== false) this.sfx(chance(0.5) ? 'braam' : 'boom', { gain: 0.7 });
           await clock.anim(total, (k, raw) => {
             if (layer.destroyed) return;
+            if (raw > 0.82) out();
             const ls = fs * (from - (from - 0.12) * E.outCubic(raw));
             t.style.letterSpacing = ls;
             glow.style.letterSpacing = ls;
@@ -1716,6 +1885,8 @@ export class Fx {
           copies.sort((a, b) => Math.abs((b as any)._i) - Math.abs((a as any)._i)).forEach((t) => layer.addChild(t));
           if (o.sfx !== false) this.sfx('swoosh', { gain: 0.7 });
           await clock.anim(hold + 500, (k, raw) => {
+            if (raw > 0.82) out();
+            layer.scale.set(1 + raw * 0.05);
             const spread = E.outExpo(Math.min(1, raw / 0.3)) * fs * fit * 0.82;
             for (const t of copies) {
               const i = (t as any)._i as number;
@@ -1748,6 +1919,7 @@ export class Fx {
             layer.alpha = chance(0.08) ? 0.2 : 1;
             layer.scale.x = chance(0.1) ? rand(0.95, 1.08) : 1;
           }, false);
+          out();
           await clock.anim(120, (k) => (layer.alpha = 1 - k), E.linear);
           break;
         }
@@ -1765,7 +1937,8 @@ export class Fx {
             if (o.sfx !== false && chars[i - 1] !== ' ') this.sfx('tick', { gain: 0.25, rate: rand(1.4, 1.9) });
             await clock.wait(38);
           }
-          await clock.wait(hold);
+          await this.holdText(layer, hold);
+          out();
           await clock.anim(160, (k) => (layer.alpha = 1 - k), E.linear);
           break;
         }
@@ -1787,7 +1960,8 @@ export class Fx {
           }, E.inQuad);
           if (o.sfx !== false) this.sfx('slam', { gain: 0.9 });
           this.shake(0.35);
-          await clock.wait(hold);
+          await this.holdText(layer, hold);
+          out();
           await clock.anim(220, (k) => (layer.alpha = 1 - k), E.inQuad);
           break;
         }
@@ -1825,10 +1999,12 @@ export class Fx {
           if (o.sfx !== false) this.sfx('whoosh', { gain: 0.7 });
           await clock.wait(260 + letters.length * 28);
           this.shake(0.3);
-          await clock.wait(hold);
+          await this.holdText(layer, hold);
+          out();
+          const held = layer.scale.x;
           await clock.anim(200, (k) => {
             layer.alpha = 1 - k;
-            layer.scale.set(1 + k * 0.15);
+            layer.scale.set(held + k * 0.15);
           }, E.inQuad);
           break;
         }
@@ -1856,7 +2032,9 @@ export class Fx {
             layer.alpha = k;
             layer.x = (o.x ?? L.w / 2) - (1 - k) * fs * 2;
           }, E.outCubic);
-          await clock.wait(hold);
+          // The strip slides on a little instead of standing still.
+          await clock.anim(hold, (k) => (layer.x = (o.x ?? L.w / 2) + k * fs * 0.5), E.linear);
+          out();
           await clock.anim(300, (k) => (layer.alpha = 1 - k), E.inCubic);
           break;
         }
@@ -1870,6 +2048,7 @@ export class Fx {
           this.bgTextLayer.addChild(layer);
           layer.addChild(t);
           await clock.anim(hold + 900, (k, raw) => {
+            if (raw > 0.75) out();
             t.alpha = (raw < 0.2 ? raw / 0.2 : raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1) * 0.55;
             layer.scale.set(1 + raw * 0.12);
           }, E.linear);
@@ -1893,8 +2072,9 @@ export class Fx {
               t.y = 20 * (1 - k);
             }, E.linear);
             if (last) this.shake(0.35);
-            await clock.wait(last ? hold : 230);
+            await this.holdText(t, last ? hold : 230);
           }
+          out();
           await clock.anim(160, (k) => (layer.alpha = 1 - k), E.inQuad);
           break;
         }
@@ -1907,6 +2087,7 @@ export class Fx {
           layer.alpha = 0;
           await clock.anim(hold + 700, (k, raw) => {
             if (layer.destroyed) return;
+            if (raw > 0.78) out();
             layer.alpha = raw < 0.25 ? raw / 0.25 : raw > 0.75 ? 1 - (raw - 0.75) / 0.25 : 1;
             t.style.letterSpacing = fs * (0.45 - 0.2 * raw);
           }, E.linear);
@@ -1915,6 +2096,7 @@ export class Fx {
       }
     } finally {
       this.cleanups.delete(kill);
+      this.leaving.delete(kill);
       kill();
     }
   }
@@ -1944,7 +2126,7 @@ export class Fx {
     }
     this.shake(0.4);
     this.sfx('impact', { gain: 0.8 });
-    await clock.wait(600);
+    await this.holdText(layer, 600);
     await clock.tween(layer, { alpha: 0 }, 220);
     this.cleanups.delete(kill);
     kill();
@@ -1999,17 +2181,24 @@ export class Fx {
     return c;
   }
 
-  /** Small badge pinned to the top-right corner of a square. Returns remover. */
-  badge(sq: string, cls: Classification): () => void {
+  /**
+   * Small badge pinned to the top-right corner of a square. Returns remover.
+   * `still`: it was there already (the board turned under it), so it does not
+   * pop in; the remover's `now` takes it off without a fade for the same reason.
+   */
+  badge(sq: string, cls: Classification, still = false): (now?: boolean) => void {
     const p = this.center(sq);
     const r = this.sq * 0.2;
     const b = this.badgeGraphic(cls, r);
     b.position.set(p.x + this.sq * 0.38, p.y - this.sq * 0.38);
-    b.scale.set(0);
     this.badgeLayer.addChild(b);
-    void clock.tween(b, { 'scale.x': 1, 'scale.y': 1 }, 320, E.outBack, { scaled: false });
-    return () => {
+    if (!still) {
+      b.scale.set(0);
+      void clock.tween(b, { 'scale.x': 1, 'scale.y': 1 }, 320, E.outBack, { scaled: false });
+    }
+    return (now = false) => {
       if (b.destroyed) return;
+      if (now) return b.destroy({ children: true });
       void clock.tween(b, { alpha: 0 }, 160, E.linear, { scaled: false }).then(() => !b.destroyed && b.destroy({ children: true }));
     };
   }
@@ -2019,7 +2208,11 @@ export class Fx {
   }
 
   /** Huge center-screen badge slam. */
-  async bigBadge(cls: Classification, label: string, hold = 700): Promise<void> {
+  bigBadge(cls: Classification, label: string, hold = 700): Promise<void> {
+    return this.handOver((out) => this.runBigBadge(cls, label, hold, out));
+  }
+
+  private async runBigBadge(cls: Classification, label: string, hold: number, out: () => void): Promise<void> {
     const L = this.stage.layout;
     const S = Math.min(L.w, L.h);
     const layer = new Container();
@@ -2044,6 +2237,7 @@ export class Fx {
       layer.scale.set(1 + 0.05 * k);
       b.rotation = Math.sin(k * Math.PI * 2) * 0.05;
     }, E.linear);
+    out();
     await clock.anim(220, (k) => {
       layer.alpha = 1 - k;
       layer.scale.set(1.05 - 0.3 * k);
@@ -2073,14 +2267,25 @@ export class Fx {
   // Safety net
   // ------------------------------------------------------------------
 
-  /** Restore everything to rest (called after every sequence). */
-  async settle(dur = 380): Promise<void> {
-    const ps: Promise<void>[] = [this.camReset(dur)];
+  /**
+   * Restore everything to rest (called after every sequence). It takes only as
+   * long as there is something to bring back: `dur` from a full punch-in, less
+   * from a small one, nothing when the picture is at rest. `lead`: resolves
+   * this much before the camera is home, for a next step that may begin under
+   * its last, slowest stretch.
+   */
+  async settle(dur = 380, lead = 0): Promise<void> {
+    const ps: Promise<void>[] = [];
+    const off = this.stage.camera.offRest(this.stage.layout);
+    if (this.camGroup || off > 0) {
+      const d = dur * (0.55 + 0.45 * off);
+      ps.push(this.camReset(d, E.inOutCubic, Math.min(lead, d * 0.3)));
+    }
     if (this.tiltOn) ps.push(this.tiltOut(dur + 80));
     if (clock.timeScale !== 1) ps.push(this.speed(1, 160));
-    if (this.letterAmt > 0) ps.push(this.letterbox(false, 320));
+    if (this.letterGoal > 0) ps.push(this.letterbox(false, 320));
     if (this.spot.visible) ps.push(this.spotlightOff(240));
-    if (this.vignette.alpha > 0.01) ps.push(this.vignetteTo(0, 260));
+    if (this.vigBase > 0.01) ps.push(this.vignetteTo(0, 260));
     await Promise.all(ps);
   }
 
@@ -2094,15 +2299,23 @@ export class Fx {
       }
     }
     this.cleanups.clear();
+    this.leaving.clear();
+    // Nothing that was on its way may write over the reset.
+    for (const group of this.channels.values()) clock.cancelGroup(group);
+    this.channels.clear();
+    if (this.camGroup) clock.cancelGroup(this.camGroup);
+    this.camGroup = 0;
     this.bank.releaseAll();
     clock.timeScale = 1;
     this.letterAmt = 0;
+    this.letterGoal = 0;
+    this.letterRun = Promise.resolve();
     this.drawLetterbox();
     this.flashG.clear();
     this.spot.visible = false;
     this.spot.alpha = 0;
-    this.vignette.alpha = 0;
-    this.vigAmt = 0;
+    this.vigBase = this.vigPulse = 0;
+    this.drawVignette();
     this.captionLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.bgTextLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.worldTop.removeChildren().forEach((c) => c.destroy({ children: true }));
@@ -2218,21 +2431,27 @@ export class Fx {
       this.tiltPose.px = this.tiltPose.tx = focus.x;
       this.tiltPose.py = this.tiltPose.ty = focus.y;
     }
-    await clock.tween(this.tiltPose, target, dur, ease);
+    await clock.tween(this.tiltPose, target, dur, ease, { group: this.take('tilt') });
   }
 
   async tiltOut(dur = 450, ease: Ease = E.inOutCubic): Promise<void> {
     if (!this.tiltOn) return;
     const p = this.tiltPose;
-    await clock.tween(p, { rx: 0, ry: 0, rz: 0, zoom: 1, tx: p.px, ty: p.py }, dur, ease);
-    this.tiltOff();
+    const group = this.take('tilt');
+    await clock.tween(p, { rx: 0, ry: 0, rz: 0, zoom: 1, tx: p.px, ty: p.py }, dur, ease, { group });
+    // A scene leaned the board again meanwhile: it stays in 3D.
+    if (this.owns('tilt', group)) this.tiltOff();
   }
 
   // ------------------------------------------------------------------
   // Story cards (chapter / title / line)
   // ------------------------------------------------------------------
 
-  async storyCard(card: CardText, style: CardStyle = 'trailer', o: { x?: number; y?: number; align?: 'center' | 'left' | 'right'; hold?: number; color?: number; accent?: number; size?: number; sfx?: boolean } = {}): Promise<void> {
+  storyCard(card: CardText, style: CardStyle = 'trailer', o: StoryCardOpts = {}): Promise<void> {
+    return this.handOver((out) => this.runStoryCard(card, style, o, out));
+  }
+
+  private async runStoryCard(card: CardText, style: CardStyle, o: StoryCardOpts, handOver: () => void): Promise<void> {
     if (!this.on.captions || !card.title) return;
     const L = this.stage.layout;
     const S = Math.min(L.w, L.h) * (o.size ?? 1);
@@ -2320,14 +2539,20 @@ export class Fx {
       }
       if (line) void clock.anim(300, (k) => { if (!line!.destroyed) { line!.alpha = k; line!.x = (1 - k) * -S * 0.02; } }, E.outCubic);
       if (sub) void clock.anim(300, (k) => { if (!sub!.destroyed) sub!.alpha = 0.8 * k; }, E.outCubic, { delay: 160 });
+      const grow = Math.max(0.035, Math.min(0.07, hold * 0.00005));
       await clock.anim(hold, (k) => {
-        if (!layer.destroyed) layer.scale.set(1 + 0.035 * k);
+        if (!layer.destroyed) layer.scale.set(1 + grow * k);
       }, E.linear);
+      this.leaving.add(kill);
+      handOver();
       await clock.anim(260, (k) => {
-        if (!layer.destroyed) layer.alpha = 1 - k;
+        if (layer.destroyed) return;
+        layer.alpha = 1 - k;
+        layer.scale.set(1 + grow * (1 + k * 0.5));
       }, E.inQuad);
     } finally {
       this.cleanups.delete(kill);
+      this.leaving.delete(kill);
       kill();
     }
   }

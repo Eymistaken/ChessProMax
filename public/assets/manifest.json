@@ -991,6 +991,23 @@
         "durationMs": 620
       }
     ],
+    "evil-scare": [
+      {
+        "file": "sfx/evil-scare/evil-scare-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2000
+      },
+      {
+        "file": "sfx/evil-scare/evil-scare-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2200
+      },
+      {
+        "file": "sfx/evil-scare/evil-scare-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2600
+      }
+    ],
     "evil-hit": [
       {
         "file": "sfx/evil-hit/evil-hit-1.ogg",
@@ -2434,6 +2451,24 @@
       "author": "SeanSecret",
       "license": "CC0 1.0",
       "source": "https://freesound.org/people/SeanSecret/sounds/440665/"
+    },
+    {
+      "what": "SFX \"JumpscareSound_Remake_Freesound.wav\" (freesound #753746) -> evil-scare-1",
+      "author": "TheTVBunny",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/TheTVBunny/sounds/753746/"
+    },
+    {
+      "what": "SFX \"Shock Stab 12\" (freesound #578382) -> evil-scare-2",
+      "author": "nomiqbomi",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/nomiqbomi/sounds/578382/"
+    },
+    {
+      "what": "SFX \"Jumpscare\" (freesound #814050) -> evil-scare-3",
+      "author": "qubodup",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/qubodup/sounds/814050/"
     },
     {
       "what": "SFX \"Jumpscare Scream\" (freesound #587354) -> evil-bam-1",

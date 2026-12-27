@@ -575,6 +575,18 @@ html.evil-world .move.gpt-illegal {
   mask-image: linear-gradient(#0000, #000 5%);
 }
 
+.ev-scare.steps img {
+  width: 100vmin;
+}
+
+/* He stands there and looks. The portrait is cut off at the chest: that part stays in the dark. */
+.ev-scare img.stands {
+  width: 34vmin;
+  filter: brightness(0.62) saturate(0.5);
+  -webkit-mask-image: radial-gradient(52% 58% at 50% 42%, #000 62%, #0000);
+  mask-image: radial-gradient(52% 58% at 50% 42%, #000 62%, #0000);
+}
+
 /* Before the jump: the game is still there, and the pictures are ready. */
 .ev-scare.armed {
   background: none;

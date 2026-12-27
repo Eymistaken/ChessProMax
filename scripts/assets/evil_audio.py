@@ -29,6 +29,8 @@ KM = "Kevin MacLeod (incompetech.com)"
 
 # category: [(freesound id, start s, length s, fade in s, fade out s, ffmpeg filters)]
 SOUNDS = {
+    # He comes himself (the mouth has evil-bam).
+    "evil-scare": [("753746", 0.0, 2.0, 0.0, 0.8, ""), ("578382", 0.12, 2.2, 0.0, 1.2, ""), ("814050", 0.0, 2.6, 0.0, 1.4, "")],
     # Something is wrong: he comes, or it gets worse.
     "evil-sting": [("578358", 0.08, 2.2, 0.0, 0.7, ""), ("640854", 0.0, 2.05, 0.02, 0.6, ""), ("683665", 0.0, 4.2, 0.0, 2.0, ""), ("721432", 0.0, 2.2, 0.0, 0.8, "")],
     "evil-whisper": [("193812", 1.3, 3.4, 0.5, 0.9, "highpass=f=180"), ("193812", 5.1, 3.6, 0.6, 1.0, "highpass=f=180"), ("143902", 0.9, 4.2, 0.6, 1.2, "highpass=f=180"), ("377743", 2.0, 3.6, 0.5, 1.1, "highpass=f=250")],
@@ -71,7 +73,7 @@ MIXES = {
 # One beat, repeated with small differences and cut in the silence: it loops without a seam.
 HEART = "249716"
 # The loudest 300 ms of each category (dBFS, RMS).
-LEVEL = {"evil-laser": -18, "evil-bam": -9, "evil-ring": -37, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
+LEVEL = {"evil-laser": -18, "evil-bam": -9, "evil-scare": -11, "evil-ring": -37, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
 
 # id, title, mood, start s, length s (None: to the end), what it is for
 MUSIC = [

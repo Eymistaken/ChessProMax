@@ -5,9 +5,10 @@ Usage: python3 evil_images.py <folder with the source PNGs> <assets_root>
 The portraits share one silhouette (transparent background) with the eyes on
 the same spot, so the game can swap them in a single frame. The full-screen
 scenes sit on pure black and are composed here from the portraits: the face
-in the dark, the one behind the glass and the one holding the king. Nobody is
-angry in any of them: they are calm, and that is the point. The pictures of
-the jump (his mouth) are used nearly as they were drawn. Needs Pillow and numpy.
+in the dark, the one that comes too close, the one behind the glass and the
+one holding the king. Nobody is angry in any of them: they are calm, and that
+is the point. The pictures of the jump (his mouth) are used nearly as they were
+drawn. Needs Pillow and numpy.
 """
 import os
 import sys
@@ -225,6 +226,28 @@ def dark(beam):
     return out * ellipse(0.5, 0.47, 0.5, 0.52, 0.22)[..., None] * np.array((1.0, 0.985, 0.95), np.float32)
 
 
+def lunge(gape):
+    """Far too close: the middle of the face comes out of the screen."""
+    x, y = grid()
+    cx, cy = 0.5, 0.50
+    # The eyes stay round and get bigger than they should be.
+    u, v = 0.5 + (x - 0.5) / 1.42, cy + (y - 0.52) / 1.42
+    dx, dy = u - cx, v - cy
+    r = np.hypot(dx * 1.05, dy * 0.9) / 0.46
+    k = 0.62 + 0.38 * np.clip(r, 0, 1.4) ** 1.25
+    u, v = cx + dx * k, cy + dy * k
+    for ex, ey in EYES:
+        d = np.hypot(u - ex, v - ey) / 0.088
+        s = 1 - 0.34 * (1 - smooth(d, 0.25, 1.0))
+        u, v = ex + (u - ex) * s, ey + (v - ey) * s
+    a = cold(remap(gape, u, v), 0.62)
+    a[..., :3] = np.clip((a[..., :3] - 0.10) * 1.30, 0, 1)
+    light = ellipse(0.5, 0.53, 0.47, 0.50, 0.38) * (0.62 + 0.5 * smooth(y, 0.15, 0.75))
+    out = over_black(a, light)
+    out = out * (1 - smooth(y, 0.88, 0.995))[..., None]
+    return np.asarray(image(out).filter(ImageFilter.UnsharpMask(3, 90, 2))).astype(np.float32) / 255
+
+
 def jump(a):
     """The mouth: harder light, and nothing else in the picture is as bright as the teeth."""
     x, y = grid(a.shape[0])
@@ -288,6 +311,7 @@ def main():
         image(pic[name]).resize((640, 640), Image.LANCZOS).save(os.path.join(out, name + ".webp"), quality=84, alpha_quality=90, method=6)
     scenes = {
         "dark": dark(pic["beam"]),
+        "lunge": lunge(lenses(pic["stare"], pic["gape"])),
         "glass": glass(pic["stare"], load(src, OLD_GLASS)),
         "king": king(pic["smile"], load(src, OLD_KING)),
         "eye": load(src, OLD_EYE)[..., :3],

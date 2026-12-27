@@ -25,20 +25,24 @@ import { Chess } from 'chess.js';
 import type { Classification, Color, PieceType } from '../analysis/types.ts';
 import { buildFen, fenOk, isAttacked, attackersOf, kingAttacked, other, parseFen, SQUARES, VALUE, type Position } from '../gpt/position.ts';
 import type { AnswerKey, Face, Line, LineKey } from './lines.ts';
-import { heardTalk, memory } from './memory.ts';
+import { heardTalk, memory, sawScare } from './memory.ts';
 import { TALKS, type Said, type Slot, type TalkAsk, type Text } from './talks.ts';
 
 /**
- * Loud ones, all of them over in a second: maw (out of nowhere), bait (the
+ * The loud ones. His mouth, over in a second: maw (out of nowhere), bait (the
  * light goes out, nothing happens, it is back, and then), dark (two eyes far
  * away, and then) and glass (he looks in from the other side of the screen,
- * and then). Quiet: eye (while he asks something) and peek (someone in the
- * dark corner).
+ * and then). And he himself: lunge (he stands there, smiles and comes), steps
+ * (closer each time the light is back) and pane (he hits the glass).
  */
-export type Scare = 'maw' | 'bait' | 'dark' | 'glass' | 'eye' | 'peek';
+export const LOUD = ['maw', 'bait', 'dark', 'glass', 'lunge', 'steps', 'pane'] as const;
+export type Loud = (typeof LOUD)[number];
+
+/** Quiet: eye (while he asks something) and peek (someone in the dark corner). */
+export type Scare = Loud | 'eye' | 'peek';
 
 /** What some of them were called in games saved by older versions. */
-const OLD_SCARES: Record<string, Scare> = { scream: 'maw', lunge: 'maw', shadow: 'dark' };
+const OLD_SCARES: Record<string, Scare> = { scream: 'lunge', shadow: 'steps' };
 
 export type QuestionId =
   | 'elo'
@@ -518,7 +522,7 @@ export class EvilBrain {
     if (s.doom > was) {
       const line: LineKey = s.doom === 3 ? 'lost' : s.doom === 2 ? 'losing' : 'slipping';
       B.push({ do: 'dark', level: this.darkness });
-      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, ['maw', 'dark', 'glass', 'bait']), wait(700));
+      if (s.doom === 3 && this.mayScare(m)) B.push(wait(500), this.scare(m, LOUD), wait(700));
       B.push(say(line, { name: m.name }));
       spoke();
       return out;
@@ -622,7 +626,7 @@ export class EvilBrain {
       B.push(wait(600));
       if (first || (this.asked('goodbad') < 2 && this.chance(0.35))) B.push(this.goodBad(m));
       else if (hot) B.push(say('whatWasThat'));
-      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, ['maw', 'bait', 'glass', 'dark']), wait(500));
+      if (!first && this.mayScare(m) && this.chance(0.35)) out.after.push(wait(300), this.scare(m, LOUD), wait(500));
       out.after.push(say(hot && !first ? 'takeBackAngry' : 'takeBack'));
       if (hot) this.vent();
       // The game itself goes back to where it was.
@@ -639,7 +643,7 @@ export class EvilBrain {
 
     B.push(wait(700));
     if (this.mayScare(m) && this.chance(0.5)) {
-      B.push(this.scare(m, ['maw', 'dark', 'glass', 'bait']), wait(600), say('willPay'));
+      B.push(this.scare(m, LOUD), wait(600), say('willPay'));
     } else if (s.anger >= 70) {
       B.push(say('tirade'), wait(500), say('willPay'));
       this.vent();
@@ -847,9 +851,7 @@ export class EvilBrain {
   }
 
   private closer(came: boolean): Beat[] {
-    const s = this.state;
-    const kind: Scare = came ? 'maw' : 'glass';
-    s.scares.push(kind);
+    const kind = this.pickScare(came ? ['maw', 'lunge'] : ['glass', 'pane']);
     return came ? [{ do: 'hush' }, wait(this.lull()), { do: 'scare', kind }, ...this.aftermath()] : [say('closerNo'), wait(1300), { do: 'scare', kind }, ...this.aftermath(800)];
   }
 
@@ -870,9 +872,7 @@ export class EvilBrain {
 
   /** Questions that only keep the player's eyes on the screen until it is time. */
   private trap(id: 'blink' | 'tiny' | 'scared', a: string | null): Beat[] {
-    const s = this.state;
-    s.scares.push('maw');
-    const jump: Beat[] = [{ do: 'hush' }, wait(this.lull()), { do: 'scare', kind: 'maw' }, ...this.aftermath()];
+    const jump: Beat[] = [{ do: 'hush' }, wait(this.lull()), { do: 'scare', kind: this.pickScare(['maw']) }, ...this.aftermath()];
     if (id === 'blink') return [say(a === 'yes' ? 'blinked' : 'noBlink'), ...jump];
     if (id === 'tiny') return [say('tinyLook'), ...jump];
     return [say(a === 'yes' ? 'wasScared' : 'notScared'), ...jump];
@@ -896,9 +896,8 @@ export class EvilBrain {
       }
       case 'count':
         this.once('countUp');
-        s.scares.push('maw');
         // He never gets to three.
-        return [wait(600), say('countUp'), wait(300 + this.rng() * 500), { do: 'scare', kind: 'maw' }, ...this.aftermath()];
+        return [wait(600), say('countUp'), wait(300 + this.rng() * 500), { do: 'scare', kind: this.pickScare(['maw']) }, ...this.aftermath()];
     }
   }
 
@@ -915,15 +914,27 @@ export class EvilBrain {
     return m.scares && m.ply >= 8 && this.loud() < MAX_SCARES && m.ply - s.lastScare >= SCARE_GAP;
   }
 
-  /** One he has not used yet, if there is one. */
-  private scare(m: { ply: number }, kinds: Scare[]): Beat {
-    const s = this.state;
-    const fresh = kinds.filter((k) => !s.scares.includes(k));
-    const other = kinds.filter((k) => k !== s.scares[s.scares.length - 1]);
-    const kind = this.pick(fresh.length ? fresh : other.length ? other : kinds);
-    s.scares.push(kind);
-    s.lastScare = m.ply;
-    return { do: 'scare', kind };
+  private scare(m: { ply: number }, kinds: readonly Loud[]): Beat {
+    this.state.lastScare = m.ply;
+    return { do: 'scare', kind: this.pickScare(kinds) };
+  }
+
+  /**
+   * One he has not used in this game, if there is one, and out of those one of
+   * the ones the player saw longest ago. So all of them get their turn.
+   */
+  private pickScare(kinds: readonly Loud[]): Loud {
+    const used = this.state.scares;
+    const fresh = kinds.filter((k) => !used.includes(k));
+    const other = kinds.filter((k) => k !== used[used.length - 1]);
+    const open = [...(fresh.length ? fresh : other.length ? other : kinds)];
+    const seen = memory().scares;
+    const never = open.filter((k) => !seen.includes(k));
+    open.sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
+    const kind = this.pick(never.length ? never : open.slice(0, Math.ceil(open.length / 2)));
+    used.push(kind);
+    sawScare(kind);
+    return kind;
   }
 
   // ------------------------------------------------------------------

@@ -300,13 +300,16 @@ The portraits and scenes in `evil/` are original AI-generated cartoon artwork fo
 - "horror hit.wav" (freesound #376204) by **Maximum993** ([link](https://freesound.org/people/Maximum993/sounds/376204/)): `evil-bam-1`, `evil-bam-2`, `evil-bam-3`
 - "enhanced blaster.wav" (freesound #466834) by **MikeE63** ([link](https://freesound.org/people/MikeE63/sounds/466834/)): `evil-laser-1`, `evil-laser-2`, `evil-laser-4`
 - "Dissonant Piano Sting 8" (freesound #578358) by **nomiqbomi** ([link](https://freesound.org/people/nomiqbomi/sounds/578358/)): `evil-sting-1`
+- "Shock Stab 12" (freesound #578382) by **nomiqbomi** ([link](https://freesound.org/people/nomiqbomi/sounds/578382/)): `evil-scare-2`
 - "Creaking Floorboards 13 Long Slow" (freesound #802595) by **qubodup** ([link](https://freesound.org/people/qubodup/sounds/802595/)): `evil-creak-2`
+- "Jumpscare" (freesound #814050) by **qubodup** ([link](https://freesound.org/people/qubodup/sounds/814050/)): `evil-scare-3`
 - "knuckles cracking.wav" (freesound #217656) by **Reitanna** ([link](https://freesound.org/people/Reitanna/sounds/217656/)): `evil-crack-2`
 - "Creaky Door Closing Slowly" (freesound #590950) by **Rudmer_Rotteveel** ([link](https://freesound.org/people/Rudmer_Rotteveel/sounds/590950/)): `evil-creak-3`
 - "Mutant Scream" (freesound #396797) by **scorpion67890** ([link](https://freesound.org/people/scorpion67890/sounds/396797/)): `evil-bam-1`
 - "Recreated Star Wars Blaster" (freesound #440665) by **SeanSecret** ([link](https://freesound.org/people/SeanSecret/sounds/440665/)): `evil-laser-3`, `evil-laser-5`
 - "inhale/exhale.wav" (freesound #273979) by **superEGsonic** ([link](https://freesound.org/people/superEGsonic/sounds/273979/)): `evil-breath-1`
 - "PGJ Breach. SFX - Blaster" (freesound #397473) by **Theogobbo** ([link](https://freesound.org/people/Theogobbo/sounds/397473/)): `evil-laser-1`, `evil-laser-2`, `evil-laser-4`
+- "JumpscareSound_Remake_Freesound.wav" (freesound #753746) by **TheTVBunny** ([link](https://freesound.org/people/TheTVBunny/sounds/753746/)): `evil-scare-1`
 - "Girl Screaming_01.wav" (freesound #400183) by **tomattka** ([link](https://freesound.org/people/tomattka/sounds/400183/)): `evil-bam-2`, `evil-bam-3`
 - "Zombie Demon Scream" (freesound #435651) by **Wakerone** ([link](https://freesound.org/people/Wakerone/sounds/435651/)): `evil-bam-3`
 - "Monster Roar 02" (freesound #347410) by **zerokingfull** ([link](https://freesound.org/people/zerokingfull/sounds/347410/)): `evil-bam-2`

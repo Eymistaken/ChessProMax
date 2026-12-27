@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import {
   EvilBrain,
+  LOUD,
   evilStats,
   freshState,
   hanging,
@@ -61,7 +62,7 @@ function moment(over: Partial<Moment> = {}): Moment {
   };
 }
 
-const KINDS = ['maw', 'bait', 'dark', 'glass', 'eye', 'peek'];
+const KINDS: string[] = [...LOUD, 'eye', 'peek'];
 const scaresIn = (beats: Beat[]) => beats.flatMap((b) => (b.do === 'scare' && b.kind !== 'eye' && b.kind !== 'peek' ? [b.kind] : []));
 
 /** Every sentence and button of a script must come out complete in both languages. */
@@ -292,8 +293,8 @@ test('every answer to every question leads somewhere', () => {
 
 test('a game saved before the scares were renamed still knows which ones were used', () => {
   const s = restoreEvil({ ...freshState(), scares: ['scream', 'shadow', 'glass', 'peek'] });
-  assert.deepEqual(s.scares, ['maw', 'dark', 'glass', 'peek']);
-  assert.deepEqual(restoreEvil({ ...freshState(), scares: ['lunge'] }).scares, ['maw']);
+  assert.deepEqual(s.scares, ['lunge', 'steps', 'glass', 'peek']);
+  assert.deepEqual(restoreEvil({ ...freshState(), scares: ['lunge', 'maw'] }).scares, ['lunge', 'maw']);
   // Saved by a version without conversations.
   const { talks: _t, said: _s, ...old } = freshState();
   assert.deepEqual(restoreEvil(old), freshState());
@@ -416,8 +417,26 @@ test('a scare is never announced with a time, and the music stops before a trap'
   assert.ok(lulls.size > 20);
 });
 
+test('the old scares and the new ones all get their turn', () => {
+  resetMemory();
+  const count = new Map<string, number>(LOUD.map((k) => [k, 0]));
+  const firstGames = new Set<string>();
+  for (let seed = 1; seed <= 200; seed++) {
+    const kinds = simulate(seed, 'b', true).state.scares.filter((k) => k !== 'eye' && k !== 'peek');
+    for (const k of kinds) count.set(k, count.get(k)! + 1);
+    if (seed <= 8) kinds.forEach((k) => firstGames.add(k));
+    // Another one each time, until he has used them all.
+    const free = kinds.filter((k) => k !== 'maw');
+    assert.equal(new Set(free).size, free.length, `seed ${seed}: ${kinds.join(', ')}`);
+  }
+  const all = [...count.values()].reduce((a, b) => a + b);
+  for (const [k, n] of count) assert.ok(n / all > 0.08, `${k}: ${n} of ${all}`);
+  assert.equal(firstGames.size, LOUD.length, `after 8 games only ${[...firstGames].join(', ')}`);
+  resetMemory();
+});
+
 test('what he remembers between games survives junk', () => {
-  for (const junk of [null, '', '{', '[]', '3', '{"v":2}', '{"v":1,"lines":{"a":3},"talks":[1,"x"],"games":-4}']) {
+  for (const junk of [null, '', '{', '[]', '3', '{"v":2}', '{"v":1,"lines":{"a":3},"talks":[1,"x"],"scares":{"a":1},"games":-4}']) {
     const m = parseMemory(junk);
     assert.equal(m.games, 0);
     assert.deepEqual(m.lines, {});

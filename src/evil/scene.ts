@@ -14,14 +14,14 @@ import { h } from '../ui/dom.ts';
 import { settings } from '../core/settings.ts';
 import { audio, type LoopHandle, type Mood } from '../audio/audio.ts';
 import type { Stage } from '../render/stage.ts';
-import type { Scare } from './brain.ts';
+import type { Loud, Scare } from './brain.ts';
 import type { Face } from './lines.ts';
 import { ART, portrait } from './panel.ts';
 
 type Pt = { x: number; y: number };
 
-const SCENES = ['maw', 'maw2', 'throat', 'dark', 'glass', 'king', 'eye'] as const;
-const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
+const SCENES = ['maw', 'maw2', 'throat', 'lunge', 'dark', 'glass', 'king', 'eye'] as const;
+const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'scare', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
 
 /** His music at each level of darkness. */
 const MOODS: Mood[] = ['calm', 'tense', 'intense', 'epic'];
@@ -45,6 +45,9 @@ const FACE_SOUND: Partial<Record<Face, { cat: string; gain: number; chance: numb
 const BAM_TAIL = 550;
 /** The view falls down his throat at the end. */
 const SWALLOW = 330;
+
+/** The picture that stands for each loud scare, also when it only fades in and out. */
+const PICTURE = { maw: 'maw', bait: 'maw', dark: 'dark', glass: 'glass', lunge: 'lunge', steps: 'dark', pane: 'glass' } as const satisfies Record<Loud, (typeof SCENES)[number]>;
 
 /** Darkness at the middle of the board, at its corners and around it, for each level. */
 const DARK: [number, number, number][] = [
@@ -381,10 +384,11 @@ export class EvilScene {
   }
 
   /**
-   * The loud ones all end with his mouth, at full size in a single frame.
-   * What differs is what comes before: nothing at all (maw), a light that goes
-   * out for nothing (bait), two eyes at the end of the room (dark) or his face
-   * against the glass (glass). None of it says when.
+   * Two kinds of loud ones. Four end with his mouth, at full size in a single
+   * frame. What differs is what comes before: nothing at all (maw), a light
+   * that goes out for nothing (bait), two eyes at the end of the room (dark) or
+   * his face against the glass (glass). None of it says when. In the other
+   * three (lunge, steps, pane) he comes for the player himself: approach().
    */
   async scare(kind: Scare): Promise<void> {
     if (!this.root) return;
@@ -397,6 +401,7 @@ export class EvilScene {
     this.scaring = true;
     this.hushed = false;
     try {
+      if (kind === 'lunge' || kind === 'steps' || kind === 'pane') return await this.approach(kind, alive);
       const pics = await this.arm();
       if (!alive()) return;
       if (kind === 'bait') {
@@ -443,6 +448,83 @@ export class EvilScene {
         box.replaceChildren();
       }
     }
+  }
+
+  /** He is there, and the player sees him come. */
+  private async approach(kind: 'lunge' | 'steps' | 'pane', alive: () => boolean): Promise<void> {
+    const box = this.scareEl;
+    const img = this.picture(PICTURE[kind]);
+    void img.decode().catch(() => {});
+    box.className = `ev-scare on ${kind}`;
+    box.replaceChildren();
+    // Nothing is as loud as the music stopping.
+    audio.duck(1, 90);
+    if (kind === 'lunge') {
+      // Black. Then he stands there and does nothing, for a while that is never the same.
+      audio.play('evil-lights', { gain: 0.5 });
+      await sleep(650);
+      if (!alive()) return;
+      const still = this.portrait('stare');
+      still.className = 'stands';
+      box.replaceChildren(still);
+      await sleep(1100 + Math.random() * 1100);
+      if (!alive()) return;
+      // He smiles.
+      const smile = this.portrait('beam');
+      smile.className = 'stands';
+      box.replaceChildren(smile);
+      audio.play('evil-teeth', { gain: 0.5 });
+      await sleep(620);
+      if (!alive()) return;
+      box.replaceChildren(img);
+      audio.play('evil-scare', { gain: 1 });
+      audio.play('evil-hit', { gain: 0.6 });
+      img.animate([{ transform: 'scale(0.6)' }, { transform: 'scale(1.18)', offset: 0.13 }, { transform: 'scale(1.36)' }], { duration: 860, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)', fill: 'forwards' });
+      box.animate(shakeFrames(18, 14, 0, 0), { duration: 800 });
+      await sleep(840);
+    } else if (kind === 'steps') {
+      // The light goes, and each time it is back someone stands closer.
+      audio.play('evil-lights', { gain: 0.6 });
+      await sleep(650);
+      if (!alive()) return;
+      box.replaceChildren(img);
+      for (const [scale, y, light, pan] of [[0.34, 12, 0.6, -0.7], [0.66, 8, 0.8, 0.7]] as const) {
+        img.style.transform = `translateY(${y}%) scale(${scale})`;
+        img.style.opacity = String(light);
+        audio.play('evil-creak', { gain: 0.55, pan });
+        await sleep(780);
+        if (!alive()) return;
+        img.style.opacity = '0';
+        audio.play('evil-lights', { gain: 0.4 });
+        await sleep(560);
+        if (!alive()) return;
+      }
+      // Now he is right behind the glass, and only breathes.
+      audio.play('evil-breath', { gain: 0.9 });
+      await sleep(900 + Math.random() * 500);
+      if (!alive()) return;
+      img.style.opacity = '1';
+      img.style.transform = 'translateY(6%) scale(1.6)';
+      audio.play('evil-scare', { gain: 0.85 });
+      box.animate(shakeFrames(12, 14, 0, 0), { duration: 620 });
+      await sleep(700);
+    } else {
+      // He is on the other side of the screen, until he hits it.
+      box.replaceChildren(img);
+      audio.play('evil-glass', { gain: 0.8 });
+      img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 0.8, transform: 'scale(1)' }], { duration: 1900, easing: 'ease-in', fill: 'forwards' });
+      await sleep(2300);
+      if (!alive()) return;
+      audio.play('evil-blast', { gain: 0.5 });
+      audio.play('evil-hit', { gain: 0.8 });
+      audio.play('evil-crack', { gain: 0.8 });
+      img.animate([{ opacity: 1, transform: 'scale(1.18)' }, { opacity: 1, transform: 'scale(1.1)' }], { duration: 480, fill: 'forwards' });
+      box.animate(shakeFrames(22, 14, 0, 0), { duration: 420 });
+      await sleep(900);
+    }
+    if (!alive()) return;
+    box.replaceChildren();
+    await sleep(kind === 'pane' ? 160 : 300);
   }
 
   /**
@@ -506,10 +588,10 @@ export class EvilScene {
   }
 
   /** The same pictures without the jump: they fade in and out. */
-  private async softScare(kind: Exclude<Scare, 'eye' | 'peek'>): Promise<void> {
+  private async softScare(kind: Loud): Promise<void> {
     const life = this.life;
     this.hush(false);
-    const img = this.picture(kind === 'dark' || kind === 'glass' ? kind : 'maw');
+    const img = this.picture(PICTURE[kind]);
     this.scareEl.className = 'ev-scare on soft';
     this.scareEl.replaceChildren(img);
     const a = this.scareEl.animate([{ opacity: 0 }, { opacity: 0.85, offset: 0.4 }, { opacity: 0.85, offset: 0.65 }, { opacity: 0 }], { duration: 2400, easing: 'ease-in-out' });
@@ -571,10 +653,10 @@ export class EvilScene {
 }
 
 /** `rest` is how much of the shaking is left at the end. */
-function shakeFrames(px: number, n = 14, rest = 0): Keyframe[] {
+function shakeFrames(px: number, n = 14, rest = 0, turn = px / 16): Keyframe[] {
   return Array.from({ length: n + 1 }, (_, i) => {
     const k = 1 - (1 - rest) * (i / n);
     const by = (v: number) => ((Math.random() * 2 - 1) * v * k).toFixed(1);
-    return { transform: `translate(${by(px)}px, ${by(px)}px) rotate(${by(px / 16)}deg)` };
+    return { transform: `translate(${by(px)}px, ${by(px)}px) rotate(${by(turn)}deg)` };
   });
 }

@@ -1,7 +1,7 @@
 /**
  * What Evil Gotham remembers between games: how often he has said each of his
- * lines and which conversations he has had, so that the player hears the ones
- * they have not heard yet. Nothing of it leaves the device.
+ * lines, which conversations he has had and how he has scared the player, so
+ * that they get the ones they do not know yet. Nothing of it leaves the device.
  */
 
 const KEY = 'cpm-evil-memory';
@@ -14,9 +14,11 @@ export interface EvilMemory {
   lines: Record<string, { n: number[]; last: number }>;
   /** Conversations, the longest ago first. */
   talks: string[];
+  /** Loud scares, the longest ago first. */
+  scares: string[];
 }
 
-export const freshMemory = (): EvilMemory => ({ v: 1, games: 0, lines: {}, talks: [] });
+export const freshMemory = (): EvilMemory => ({ v: 1, games: 0, lines: {}, talks: [], scares: [] });
 
 const store = (): Storage | null => {
   try {
@@ -37,6 +39,7 @@ export function parseMemory(raw: string | null): EvilMemory {
       if (Array.isArray(x?.n) && x.n.every((c) => Number.isInteger(c) && c >= 0) && Number.isInteger(x.last)) m.lines[k] = { n: [...x.n], last: x.last };
     }
     if (Array.isArray(s.talks)) m.talks = s.talks.filter((t) => typeof t === 'string');
+    if (Array.isArray(s.scares)) m.scares = s.scares.filter((t) => typeof t === 'string');
   } catch {
     /* nothing saved yet */
   }
@@ -87,6 +90,13 @@ export function nextVersion(id: string, count: number, rng: () => number): numbe
 export function heardTalk(id: string): void {
   const m = memory();
   m.talks = [...m.talks.filter((t) => t !== id), id];
+  save();
+}
+
+/** The scare is now the one seen last. */
+export function sawScare(kind: string): void {
+  const m = memory();
+  m.scares = [...m.scares.filter((k) => k !== kind), kind];
   save();
 }
 

@@ -99,7 +99,7 @@ test('every face he makes has its picture', () => {
   const source = readFileSync(new URL('../../src/evil/lines.ts', import.meta.url), 'utf8');
   const faces = new Set([...source.matchAll(/L\('\w+', '(\w+)'/g)].map((m) => m[1]));
   assert.ok(faces.size >= 6);
-  for (const f of [...faces, 'maw', 'maw2', 'throat', 'other', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
+  for (const f of [...faces, 'maw', 'maw2', 'throat', 'lunge', 'other', 'dark', 'glass', 'king', 'eye']) assert.ok(there(`evil/${f}.webp`), f);
 });
 
 test('no screen asks for a picture of his that is gone', () => {

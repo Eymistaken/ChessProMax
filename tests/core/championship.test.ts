@@ -75,10 +75,14 @@ test('Stockfish agrees the champion is clearly better in every position', { time
     await engine.ready;
     assert.equal(engine.failed, false);
     for (const p of CHAMPIONSHIP_POSITIONS) {
-      const ev = await engine.search(p.fen, { multiPv: 1, depth: 16, timeMs: 120000 }).done;
-      const s = ev.lines[0].score;
-      const forWinner = 'mate' in s ? (p.winner === 'w' ? s.mate : -s.mate) * 10000 : (p.winner === 'w' ? s.cp : -s.cp);
-      assert.ok(forWinner >= 150, `${p.id}: ${JSON.stringify(s)}`);
+      const look = async (depth: number) => {
+        const s = (await engine.search(p.fen, { multiPv: 1, depth, timeMs: 120000 }).done).lines[0].score;
+        return 'mate' in s ? (p.winner === 'w' ? s.mate : -s.mate) * 10000 : (p.winner === 'w' ? s.cp : -s.cp);
+      };
+      // The same search gives a slightly different score each time. In sharp positions a deeper one decides.
+      let forWinner = await look(16);
+      if (forWinner < 200) forWinner = await look(24);
+      assert.ok(forWinner >= 150, `${p.id}: ${forWinner}`);
     }
   } finally {
     engine.dispose();

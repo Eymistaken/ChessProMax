@@ -21,7 +21,7 @@ import { ART, portrait } from './panel.ts';
 type Pt = { x: number; y: number };
 
 const SCENES = ['maw', 'maw2', 'throat', 'lunge', 'dark', 'glass', 'king', 'eye'] as const;
-const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'scare', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
+const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'scare', 'behind', 'pane', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
 
 /** His music at each level of darkness. */
 const MOODS: Mood[] = ['calm', 'tense', 'intense', 'epic'];
@@ -505,7 +505,7 @@ export class EvilScene {
       if (!alive()) return;
       img.style.opacity = '1';
       img.style.transform = 'translateY(6%) scale(1.6)';
-      audio.play('evil-scare', { gain: 0.85 });
+      audio.play('evil-behind', { gain: 0.95 });
       box.animate(shakeFrames(12, 14, 0, 0), { duration: 620 });
       await sleep(700);
     } else {
@@ -515,9 +515,7 @@ export class EvilScene {
       img.animate([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 0.8, transform: 'scale(1)' }], { duration: 1900, easing: 'ease-in', fill: 'forwards' });
       await sleep(2300);
       if (!alive()) return;
-      audio.play('evil-blast', { gain: 0.5 });
-      audio.play('evil-hit', { gain: 0.8 });
-      audio.play('evil-crack', { gain: 0.8 });
+      audio.play('evil-pane', { gain: 1 });
       img.animate([{ opacity: 1, transform: 'scale(1.18)' }, { opacity: 1, transform: 'scale(1.1)' }], { duration: 480, fill: 'forwards' });
       box.animate(shakeFrames(22, 14, 0, 0), { duration: 420 });
       await sleep(900);

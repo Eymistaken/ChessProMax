@@ -995,17 +995,17 @@
       {
         "file": "sfx/evil-scare/evil-scare-1.ogg",
         "gain": 1.0,
-        "durationMs": 2000
+        "durationMs": 2250
       },
       {
         "file": "sfx/evil-scare/evil-scare-2.ogg",
         "gain": 1.0,
-        "durationMs": 2200
+        "durationMs": 2250
       },
       {
         "file": "sfx/evil-scare/evil-scare-3.ogg",
         "gain": 1.0,
-        "durationMs": 2600
+        "durationMs": 2250
       }
     ],
     "evil-hit": [
@@ -1171,7 +1171,7 @@
       {
         "file": "sfx/evil-bam/evil-bam-3.ogg",
         "gain": 1.0,
-        "durationMs": 2100
+        "durationMs": 2150
       }
     ],
     "evil-ring": [
@@ -1189,6 +1189,40 @@
         "file": "sfx/evil-ring/evil-ring-3.ogg",
         "gain": 1.0,
         "durationMs": 4750
+      }
+    ],
+    "evil-behind": [
+      {
+        "file": "sfx/evil-behind/evil-behind-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2450
+      },
+      {
+        "file": "sfx/evil-behind/evil-behind-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2450
+      },
+      {
+        "file": "sfx/evil-behind/evil-behind-3.ogg",
+        "gain": 1.0,
+        "durationMs": 2450
+      }
+    ],
+    "evil-pane": [
+      {
+        "file": "sfx/evil-pane/evil-pane-1.ogg",
+        "gain": 1.0,
+        "durationMs": 2450
+      },
+      {
+        "file": "sfx/evil-pane/evil-pane-2.ogg",
+        "gain": 1.0,
+        "durationMs": 2450
+      },
+      {
+        "file": "sfx/evil-pane/evil-pane-3.ogg",
+        "gain": 1.0,
+        "durationMs": 1650
       }
     ]
   },
@@ -2453,24 +2487,6 @@
       "source": "https://freesound.org/people/SeanSecret/sounds/440665/"
     },
     {
-      "what": "SFX \"JumpscareSound_Remake_Freesound.wav\" (freesound #753746) -> evil-scare-1",
-      "author": "TheTVBunny",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/TheTVBunny/sounds/753746/"
-    },
-    {
-      "what": "SFX \"Shock Stab 12\" (freesound #578382) -> evil-scare-2",
-      "author": "nomiqbomi",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/nomiqbomi/sounds/578382/"
-    },
-    {
-      "what": "SFX \"Jumpscare\" (freesound #814050) -> evil-scare-3",
-      "author": "qubodup",
-      "license": "CC0 1.0",
-      "source": "https://freesound.org/people/qubodup/sounds/814050/"
-    },
-    {
       "what": "SFX \"Jumpscare Scream\" (freesound #587354) -> evil-bam-1",
       "author": "Breviceps",
       "license": "CC0 1.0",
@@ -2483,40 +2499,88 @@
       "source": "https://freesound.org/people/scorpion67890/sounds/396797/"
     },
     {
-      "what": "SFX \"Jumpscare Sound\" (freesound #442334) -> evil-bam-1, evil-bam-2, evil-bam-3",
-      "author": "LionGrill",
+      "what": "SFX \"Sudden Unbearable Weight Of creep\" (freesound #748869) -> evil-bam-1, evil-bam-2, evil-bam-3, evil-scare-1, evil-scare-2, evil-scare-3, evil-behind-3, evil-pane-1",
+      "author": "rahulsawla_",
       "license": "CC0 1.0",
-      "source": "https://freesound.org/people/LionGrill/sounds/442334/"
+      "source": "https://freesound.org/people/rahulsawla_/sounds/748869/"
     },
     {
-      "what": "SFX \"Jumpscare SFX.wav\" (freesound #491210) -> evil-bam-1, evil-bam-2, evil-bam-3",
-      "author": "deleted_user_9768630",
+      "what": "SFX \"Gates of Hell 2 (Gate Slam 2)\" (freesound #530061) -> evil-bam-1, evil-bam-2, evil-bam-3, evil-scare-1, evil-behind-2, evil-behind-3, evil-pane-1, evil-pane-3",
+      "author": "magnuswaker",
       "license": "CC0 1.0",
-      "source": "https://freesound.org/people/deleted_user_9768630/sounds/491210/"
+      "source": "https://freesound.org/people/magnuswaker/sounds/530061/"
     },
     {
-      "what": "SFX \"horror hit.wav\" (freesound #376204) -> evil-bam-1, evil-bam-2, evil-bam-3",
+      "what": "SFX \"horror hit.wav\" (freesound #376204) -> evil-bam-1, evil-bam-2, evil-bam-3, evil-scare-1, evil-scare-2, evil-scare-3, evil-behind-1, evil-behind-2, evil-pane-2, evil-pane-3",
       "author": "Maximum993",
       "license": "CC0 1.0",
       "source": "https://freesound.org/people/Maximum993/sounds/376204/"
     },
     {
-      "what": "SFX \"Girl Screaming_01.wav\" (freesound #400183) -> evil-bam-2, evil-bam-3",
+      "what": "SFX \"Girl Screaming_01.wav\" (freesound #400183) -> evil-bam-2",
       "author": "tomattka",
       "license": "CC0 1.0",
       "source": "https://freesound.org/people/tomattka/sounds/400183/"
     },
     {
-      "what": "SFX \"Monster Roar 02\" (freesound #347410) -> evil-bam-2",
-      "author": "zerokingfull",
+      "what": "SFX \"Dragon: Snarl, Roar + Attack\" (freesound #466830) -> evil-bam-2",
+      "author": "Breviceps",
       "license": "CC0 1.0",
-      "source": "https://freesound.org/people/zerokingfull/sounds/347410/"
+      "source": "https://freesound.org/people/Breviceps/sounds/466830/"
     },
     {
-      "what": "SFX \"Zombie Demon Scream\" (freesound #435651) -> evil-bam-3",
-      "author": "Wakerone",
+      "what": "SFX \"Jumpscare 1\" (freesound #712416) -> evil-bam-3, evil-scare-1",
+      "author": "zombyKlr",
       "license": "CC0 1.0",
-      "source": "https://freesound.org/people/Wakerone/sounds/435651/"
+      "source": "https://freesound.org/people/zombyKlr/sounds/712416/"
+    },
+    {
+      "what": "SFX \"Demonic Woman Scream.wav\" (freesound #333832) -> evil-bam-3, evil-scare-2",
+      "author": "nick121087",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/nick121087/sounds/333832/"
+    },
+    {
+      "what": "SFX \"burstscream.mp3\" (freesound #699909) -> evil-scare-2, evil-scare-3",
+      "author": "doctorsex",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/doctorsex/sounds/699909/"
+    },
+    {
+      "what": "SFX \"Shock Stab 12\" (freesound #578382) -> evil-scare-3",
+      "author": "nomiqbomi",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/nomiqbomi/sounds/578382/"
+    },
+    {
+      "what": "SFX \"Piano Slam\" (freesound #502551) -> evil-behind-1, evil-behind-3",
+      "author": "Rvgerxini",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Rvgerxini/sounds/502551/"
+    },
+    {
+      "what": "SFX \"Creepy Ghost Scream\" (freesound #352508) -> evil-behind-1, evil-behind-2, evil-behind-3",
+      "author": "epicdude959",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/epicdude959/sounds/352508/"
+    },
+    {
+      "what": "SFX \"break-window.mp3\" (freesound #448004) -> evil-pane-1, evil-pane-2, evil-pane-3",
+      "author": "Kneeling",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Kneeling/sounds/448004/"
+    },
+    {
+      "what": "SFX \"metal bang.mp3\" (freesound #414848) -> evil-pane-2",
+      "author": "Link-Boy",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/Link-Boy/sounds/414848/"
+    },
+    {
+      "what": "SFX \"Car Crash (with Glass)\" (freesound #592388) -> evil-pane-3",
+      "author": "magnuswaker",
+      "license": "CC0 1.0",
+      "source": "https://freesound.org/people/magnuswaker/sounds/592388/"
     },
     {
       "what": "SFX \"Tinnitus sound\" (freesound #450620) -> evil-ring-1, evil-ring-2, evil-ring-3",

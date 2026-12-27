@@ -29,8 +29,6 @@ KM = "Kevin MacLeod (incompetech.com)"
 
 # category: [(freesound id, start s, length s, fade in s, fade out s, ffmpeg filters)]
 SOUNDS = {
-    # He comes himself (the mouth has evil-bam).
-    "evil-scare": [("753746", 0.0, 2.0, 0.0, 0.8, ""), ("578382", 0.12, 2.2, 0.0, 1.2, ""), ("814050", 0.0, 2.6, 0.0, 1.4, "")],
     # Something is wrong: he comes, or it gets worse.
     "evil-sting": [("578358", 0.08, 2.2, 0.0, 0.7, ""), ("640854", 0.0, 2.05, 0.02, 0.6, ""), ("683665", 0.0, 4.2, 0.0, 2.0, ""), ("721432", 0.0, 2.2, 0.0, 0.8, "")],
     "evil-whisper": [("193812", 1.3, 3.4, 0.5, 0.9, "highpass=f=180"), ("193812", 5.1, 3.6, 0.6, 1.0, "highpass=f=180"), ("143902", 0.9, 4.2, 0.6, 1.2, "highpass=f=180"), ("377743", 2.0, 3.6, 0.5, 1.1, "highpass=f=250")],
@@ -57,23 +55,52 @@ def heavy(speed):
     return [("440665", 0.0, 0.4, 0.0, -2, speed, "highpass=f=260"), (WIRE, 0.0, 0.3, 0.0, 1, speed, "")], 0.2, 0.12, None
 
 
-def jump(voice, scream, creature, growl, metal, slam, sub, sec, voice_speed=1.0, creature_speed=1.0):
-    """The jump: a real scream, something that snarls under it, bowed metal and a slam (levels in dB)."""
-    return [(voice, 0.0, sec, 0.0, scream, voice_speed, "highpass=f=220"), (creature, 0.0, sec, 0.0, growl, creature_speed, "highpass=f=70,lowpass=f=3500"),
-            ("442334", 0.0, sec, 0.0, metal, 1.0, "highpass=f=400"), ("491210", 0.0, 1.2, 0.0, sub, 1.0, "lowpass=f=900"), ("376204", 0.0, 0.8, 0.0, slam, 1.0, "")], sec, 0.05, -13
+def layer(sid, db, speed=1.0, filters="", start=0.0):
+    return (sid, start, 2.6, 0.0, db, speed, filters)
+
+
+# What the jumpscares are made of. Those with a start would otherwise begin before their own attack.
+def shriek(db, speed=1.0): return layer("712416", db, speed, "highpass=f=200")
+def scream(db, speed=1.0): return layer("699909", db, speed, "highpass=f=200")
+def steel(db, speed=1.0): return layer("748869", db, speed, "highpass=f=250", 1.17)
+def wail(db, speed=1.0): return layer("352508", db, speed, "highpass=f=250", 1.45)
+def beast(db, speed=1.0): return layer("333832", db, speed, "highpass=f=70", 0.7)
+def piano(db, speed=1.0): return layer("502551", db, speed)
+def slam(db, speed=1.0): return layer("376204", db, speed)
+def stab(db, speed=1.0): return layer("578382", db, speed, "", 0.19)
+def thump(db, speed=1.0): return layer("414848", db, speed)
+def boom(db, speed=1.0): return layer("530061", db, speed, "lowpass=f=900", 0.3)
+def window(db, speed=1.0, filters=""): return layer("448004", db, speed, filters, 0.335)
+
+
+def jump(voice, creature, growl, metal, hit, sub, sec, start=0.0):
+    """The mouth: a real scream, something that snarls under it, sharp steel and a slam (levels in dB)."""
+    return [voice, layer(creature, growl, 1.0, "highpass=f=70,lowpass=f=3500", start), steel(metal), boom(sub), slam(hit)], sec, 0.05, -13
+
+
+def sting(sec, *layers):
+    return list(layers), sec, 0.25, -12
 
 
 MIXES = {
     # His eyes: short enough to come a dozen times a second.
     "evil-laser": [blaster(1.0, -10), blaster(1.05, -11), heavy(1.0), blaster(0.96, -10), heavy(1.05)],
-    "evil-bam": [jump("587354", 2, "396797", 2, -7, -1, -1, 1.7), jump("400183", 3, "347410", 3, -8, -3, 0.5, 1.5), jump("400183", 2, "435651", -1, -5, -2, -1, 1.55, voice_speed=0.84)],
+    # The mouth: a roar out of a large chest.
+    "evil-bam": [jump(layer("587354", 2, 1.0, "highpass=f=220"), "396797", 2, -5, -1, -1, 1.7), jump(layer("400183", -6, 0.9, "highpass=f=220"), "466830", 4, -8, -1, 1, 1.5, 1.72),
+                 jump(shriek(-6, 0.9), "333832", 4, -7, -1, 1, 1.6)],
+    # He lunges: this is where he screams.
+    "evil-scare": [sting(1.7, shriek(-4), slam(1), steel(-4), boom(0)), sting(1.7, scream(2), steel(0), slam(-1), beast(-6)), sting(1.7, stab(0), scream(1, 0.86), steel(0), slam(0))],
+    # The light is back, and he is right there: cold, and without a voice.
+    "evil-behind": [sting(1.9, piano(1), wail(-2), slam(-4)), sting(1.9, slam(1), wail(-1, 0.62), boom(-3)), sting(1.9, piano(1, 0.62), steel(1, 0.72), wail(-7, 1.25), boom(-4))],
+    # Both hands against the glass.
+    "evil-pane": [sting(1.9, window(2), steel(-2), boom(-2)), sting(1.9, thump(0), window(2, 0.9), slam(-2)), sting(1.1, layer("592388", 1, 0.92), window(2, 1.1, "highpass=f=900"), slam(1), boom(-3))],
     # The ringing in the ears afterwards, dull and far away.
     "evil-ring": [([("450620", 0.0, 4.2, 0.0, 0, speed, "lowpass=f=5000")], 4.2, 3.6, -8) for speed in (0.8, 0.71, 0.89)],
 }
 # One beat, repeated with small differences and cut in the silence: it loops without a seam.
 HEART = "249716"
 # The loudest 300 ms of each category (dBFS, RMS).
-LEVEL = {"evil-laser": -18, "evil-bam": -9, "evil-scare": -11, "evil-ring": -37, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
+LEVEL = {"evil-laser": -18, "evil-bam": -9, "evil-scare": -11, "evil-behind": -12, "evil-pane": -11, "evil-ring": -37, "evil-sting": -17, "evil-whisper": -22, "evil-breath": -20, "evil-creak": -20, "evil-teeth": -21, "evil-crack": -15, "evil-glass": -22, "evil-riser": -16, "evil-heart": -14}
 
 # id, title, mood, start s, length s (None: to the end), what it is for
 MUSIC = [
@@ -164,7 +191,7 @@ def room(x, tail=0.55):
     return y.astype(np.float32)
 
 
-def limit(x, top=0.9):
+def limit(x, top=0.86):
     """Turns the peaks down instead of cutting them off: loud, but not broken."""
     hop = 64
     n = int(np.ceil(len(x) / hop))

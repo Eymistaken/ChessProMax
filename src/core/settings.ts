@@ -2,7 +2,7 @@ import { loadJSON, saveJSONSoon } from './storage.ts';
 
 import type { EngineId } from '../analysis/engines.ts';
 
-export type Lang = 'tr' | 'en';
+export type Lang = 'en' | 'tr';
 export type FxPreset = 'clean' | 'cinematic' | 'chaos' | 'custom';
 export type Quality = 'auto' | 'low' | 'medium' | 'high';
 export type VerdictMode = 'live' | 'end' | 'off';
@@ -154,7 +154,7 @@ export const PRESETS: Record<Exclude<FxPreset, 'custom'>, Pick<Settings, 'fxInte
 export function defaultSettings(): Settings {
   return {
     v: 2,
-    lang: 'tr',
+    lang: 'en',
     captionLang: 'en',
     fxPreset: 'cinematic',
     ...structuredClone(PRESETS.cinematic),
@@ -172,7 +172,7 @@ export function defaultSettings(): Settings {
     legalDots: true,
     autoQueen: false,
     premove: true,
-    quality: 'auto',
+    quality: 'high',
     names: { w: '', b: '' },
     lastTimeControl: '5+3',
     fullscreen: false,

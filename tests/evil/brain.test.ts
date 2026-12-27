@@ -7,18 +7,22 @@ import {
   evilStats,
   freshState,
   hanging,
+  MAD,
   MAX_LASERS,
+  MAX_MAD,
   MAX_SCARES,
   MAX_SPARED,
   MAX_TAKEBACKS,
   planErase,
   planPlace,
+  QUIZ,
   restoreEvil,
   SCARE_GAP,
   type Beat,
   type EvilState,
   type Moment,
   type Question,
+  type Show,
 } from '../../src/evil/brain.ts';
 import { answerLabel, pieceLabel, speak } from '../../src/evil/lines.ts';
 import { freshMemory, memory, newGame, nextVersion, parseMemory, resetMemory } from '../../src/evil/memory.ts';
@@ -72,6 +76,10 @@ function checkBeats(beats: Beat[]): void {
     if (b.do === 'dark') assert.ok(b.level >= 0 && b.level <= 3);
     if (b.do === 'scare') assert.ok(KINDS.includes(b.kind), String(b.kind));
     if (b.do === 'mark') assert.match(b.sq, /^[a-h][1-8]$/);
+    if (b.do === 'mad') {
+      assert.match(b.sq, /^[a-h][1-8]$/);
+      checkBeats(b.shows.map((s) => ({ do: 'ask', q: s.q })));
+    }
     const line = b.do === 'say' ? b.line : b.do === 'ask' ? b.q.line : null;
     for (const lang of ['tr', 'en'] as const) {
       if (line) whole(speak(line, lang).text);
@@ -92,6 +100,12 @@ function run(brain: EvilBrain, beats: Beat[], rng: () => number): Beat[] {
     assert.ok(seen.length < 80, 'a script must end');
     const b = list.shift()!;
     seen.push(b);
+    if (b.do === 'mad') {
+      // As evil/mode.ts plays it: silence ends it, everything else goes on.
+      const next: Beat[] = [];
+      for (const s of b.shows) next.push(...brain.answered(s.q, s.q.answers[Math.floor(rng() * (s.q.answers.length + 1))]?.id ?? null));
+      list.unshift(...next, ...brain.lessonOver(b.shows.length, b.shows.length));
+    }
     if (b.do !== 'ask') continue;
     const k = Math.floor(rng() * (b.q.answers.length + 1));
     list.unshift(...brain.answered(b.q, b.q.answers[k]?.id ?? null));
@@ -267,6 +281,77 @@ test('60 random games: every script is complete and the limits hold', () => {
   for (const q of ['goodbad', 'goodbad2', 'moves', 'whybad', 'erase', 'opening', 'piece', 'square', 'threat', 'matein', 'upset', 'closer', 'continue', 'stare', 'who', 'talk', 'whyplay', 'shade', 'left', 'favorite', 'choose', 'blink', 'tiny']) assert.ok(asked.has(q), `${q} was never asked`);
 });
 
+/** Every script he starts because of this move, over many seeds. */
+function reactions(n: number, m: Moment, state: Partial<EvilState>): Beat[][] {
+  return Array.from({ length: n }, (_, i) => new EvilBrain({ ...freshState(), undone: ['x|y'], asked: { goodbad: 1 }, ...state }, rngOf(i + 1)).react(m).before);
+}
+const share = (all: Beat[][], is: (b: Beat) => boolean) => all.filter((b) => b.some(is)).length / all.length;
+const isQuiz = (b: Beat) => b.do === 'ask' && (b.q.id === 'piece' || b.q.id === 'square');
+const isMad = (b: Beat) => b.do === 'mad';
+
+test('"what piece is this?" is for terrible moves only, and rare', () => {
+  for (const cls of ['mistake', 'miss', 'blunder'] as const) {
+    const p = share(reactions(3000, moment({ cls, ply: 21, winAfter: 40, piece: 'n', san: 'Nh4', uci: 'f3h4', to: 'h4' }), {}), isQuiz);
+    assert.ok(p > 0.02 && p < QUIZ + 0.04, `${cls}: ${p}`);
+  }
+  for (const cls of ['good', 'best', 'inaccuracy', 'book', null] as const) assert.equal(share(reactions(400, moment({ cls, ply: 21 }), {}), (b) => isQuiz(b) || isMad(b)), 0, String(cls));
+  // Nothing of it in the quiet of his own moves either.
+  const own = { fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', ply: 32, me: 'b' as const, name: '', san: 'Nc6', piece: 'n' as const, to: 'c6', check: false, mateIn: null, spared: false, scares: true };
+  for (let i = 1; i <= 600; i++) assert.ok(!new EvilBrain({ ...freshState(), lastTalk: 1 }, rngOf(i)).afterMove(own).some(isQuiz));
+});
+
+test('he loses his mind rarely, more easily after a run of bad moves, and once per game', () => {
+  const bad = moment({ cls: 'blunder', ply: 21, winAfter: 30 });
+  const near = (p: number, want: number) => assert.ok(Math.abs(p - want) < 0.03, `${p}, not ${want}`);
+  near(share(reactions(3000, bad, {}), isMad), MAD.blunder);
+  near(share(reactions(3000, bad, { bad: 2 }), isMad), MAD.run);
+  near(share(reactions(3000, moment({ cls: 'mistake', ply: 21, winAfter: 30 }), { bad: 2 }), isMad), MAD.run);
+  assert.equal(share(reactions(400, moment({ cls: 'mistake', ply: 21 }), {}), isMad), 0, 'one mistake is not enough');
+  assert.equal(share(reactions(400, bad, { mad: MAX_MAD }), isMad), 0, 'once');
+  assert.equal(share(reactions(400, bad, { undone: [] }), isMad), 0, 'the first blunder is taken back');
+  assert.equal(share(reactions(400, moment({ ...bad, mateIn: 2 }), {}), isMad), 0, 'not when he can mate');
+  assert.equal(share(reactions(400, bad, { lastScare: 19 }), isMad), 0, 'not right after a scare');
+  // It is a scene of its own: no scare in it, no scare after it, and the move stands.
+  for (let i = 1; i <= 400; i++) {
+    const brain = new EvilBrain({ ...freshState(), undone: ['x|y'], bad: 2 }, rngOf(i));
+    const r = brain.react(bad);
+    if (!r.before.some(isMad)) continue;
+    assert.equal(r.move, 'play');
+    assert.equal(brain.state.lastScare, bad.ply);
+    assert.deepEqual(scaresIn(r.before), []);
+  }
+});
+
+test('the questions on the empty board are right about the board', () => {
+  const seen = new Set<string>();
+  for (let i = 1; i <= 300; i++) {
+    const mad = new EvilBrain({ ...freshState(), undone: ['x|y'], bad: 2 }, rngOf(i)).react(moment({ cls: 'blunder', ply: 21, winAfter: 30, piece: 'b' })).before.find(isMad);
+    if (mad?.do !== 'mad') continue;
+    assert.equal(mad.sq, 'h5', 'it starts where he moved');
+    assert.ok(mad.shows.length >= 2 && mad.shows.length <= 3);
+    assert.equal(new Set(mad.shows.map((s) => s.sq)).size, mad.shows.length);
+    assert.equal(mad.shows[0].piece?.type, 'b', 'the piece of that move comes first');
+    for (const s of mad.shows as Show[]) {
+      seen.add(s.q.id);
+      assert.equal(s.q.answers.length, 3);
+      assert.match(s.sq, /^[c-f][3-6]$/);
+      if (s.q.id === 'madpiece' || s.q.id === 'madpiece2') assert.equal(s.q.right, s.piece!.type);
+      if (s.q.id === 'madsquare') assert.ok(!s.piece && s.q.mark === s.sq && s.q.right === s.sq);
+      if (s.q.id !== 'madreach') continue;
+      // Kings far away in the corners, so the rules can speak.
+      const c = new Chess('7k/8/8/8/8/8/8/K7 w - - 0 1');
+      const at = s.sq as Parameters<Chess['put']>[1];
+      c.put({ type: s.piece!.type, color: 'w' }, at);
+      for (const a of s.q.answers) {
+        if (a.id === 'a1' || a.id === 'h8') continue;
+        c.load(`${c.fen().split(' ')[0]} w - - 0 1`, { skipValidation: true });
+        assert.equal(c.attackers(a.id as Parameters<Chess['put']>[1], 'w').includes(at), a.id === s.q.right, `${s.piece!.type} ${s.sq} to ${a.id}`);
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['madcount', 'madpiece', 'madpiece2', 'madreach', 'madsquare']);
+});
+
 test('castling gets the question once, and only a remark after that', () => {
   const brain = new EvilBrain(freshState(), () => 0);
   const m = moment({ castled: true, san: 'O-O', piece: 'k', uci: 'e1g1', to: 'g1' });
@@ -277,7 +362,7 @@ test('castling gets the question once, and only a remark after that', () => {
 });
 
 test('every answer to every question leads somewhere', () => {
-  const ids = ['elo', 'goodbad', 'goodbad2', 'moves', 'whybad', 'rush', 'erase', 'who', 'castle', 'opening', 'piece', 'square', 'square2', 'threat', 'matein', 'upset', 'care', 'say1', 'say2', 'say3', 'say4', 'continue', 'closer', 'stare', 'win', 'win2', 'whyplay', 'shade', 'left', 'favorite', 'choose', 'blink', 'tiny', 'scared'] as const;
+  const ids = ['elo', 'goodbad', 'goodbad2', 'moves', 'whybad', 'rush', 'erase', 'who', 'castle', 'opening', 'piece', 'square', 'square2', 'threat', 'matein', 'upset', 'care', 'say1', 'say2', 'say3', 'say4', 'continue', 'closer', 'stare', 'win', 'win2', 'whyplay', 'shade', 'left', 'favorite', 'choose', 'blink', 'tiny', 'scared', 'madpiece', 'madpiece2', 'madreach', 'madsquare', 'madcount'] as const;
   const answers = ['low', 'mid', 'high', 'dunno', 'good', 'bad', 'king', 'well', 'rush', 'rushing', 'dragging', 'cheat', 'moves', 'me', 'nobody', 'engine', 'yes', 'no', 'care', 'dots', 'x', 'think', 'pray', 'e4', 'unseen', 'hoping', 'purpose', 'light', 'dark', 'q', null];
   for (const id of ids) {
     for (const a of answers) {
@@ -285,7 +370,8 @@ test('every answer to every question leads somewhere', () => {
       if (id === 'choose' && a !== null && a !== 'e4') continue;
       const q: Question = { id, line: { key: 'askElo' }, answers: [], right: 'e4', patience: 1, data: { opening: 'Ruy Lopez', piece: 'n', sq: 'e4', n: 3, left: 6, less: 5 } };
       const beats = new EvilBrain(freshState(), rngOf(5)).answered(q, a);
-      assert.ok(beats.length > 0, `${id} / ${a}`);
+      // On the empty board a right answer only brings the next question.
+      assert.ok(beats.length > 0 || (id.startsWith('mad') && a === 'e4'), `${id} / ${a}`);
       checkBeats(beats);
     }
   }

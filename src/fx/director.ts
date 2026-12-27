@@ -22,6 +22,7 @@ import {
   revealMateHint,
   verdictIsBig,
   introSequence,
+  type Approach,
   type MoveScene,
 } from './sequences.ts';
 import { allSignatures, eventFor, makeCtx, novelty, pickSignature, playSignature, type EditCtx, type EditEvent, type Signature } from './edits/index.ts';
@@ -73,6 +74,9 @@ const PIECE_EN: Record<PieceType, string> = { p: 'PAWN', n: 'KNIGHT', b: 'BISHOP
  * a set piece by id, a cutaway shot, the sacrifice meme or a flourish.
  */
 export interface CinemaPreview {
+  /** Only how the piece travels, or how big the move is played; the rest is chosen as usual. */
+  approach?: Approach;
+  level?: number;
   sig?: string;
   shot?: ShotKind;
   meme?: boolean;
@@ -331,7 +335,7 @@ export class Director {
     const captured = capSq ? board.detach(capSq) : undefined;
     const rook = applied.rookMove ? board.pieceAt(applied.rookMove.from) : undefined;
     // Live online games cap the cinematics (the opponent's clock keeps running); replays never are.
-    const level = Math.min(p.replay ? 5 : this.maxLevel, p.forceLevel ?? this.computeLevel(p.drama, facts));
+    const level = this.preview?.level ?? Math.min(p.replay ? 5 : this.maxLevel, p.forceLevel ?? this.computeLevel(p.drama, facts));
     this.levels.push(level);
     if (this.levels.length > 12) this.levels.shift();
     const scene: MoveScene = {
@@ -368,7 +372,7 @@ export class Director {
         scene.introPlayed = true;
       }
       if (!meme) await preRoll(scene);
-      await approach(scene, meme ? 'snap' : chooseApproach(scene));
+      await approach(scene, meme ? 'snap' : this.preview?.approach ?? chooseApproach(scene));
       board.setLastMove([from, to]);
       await impact(scene);
       const motifs = facts.motifs.map((m) => m.type);

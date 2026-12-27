@@ -1,4 +1,4 @@
-import { Container, Graphics, PerspectiveMesh, RenderTexture, Sprite, Text, TextStyle, type Filter } from 'pixi.js';
+import { Container, Graphics, PerspectiveMesh, RenderTexture, Sprite, Text, TextStyle, Texture, type Filter } from 'pixi.js';
 import { GlowFilter, type GlitchFilter, type RGBSplitFilter, type ZoomBlurFilter, type ShockwaveFilter, type BulgePinchFilter, type GodrayFilter, type AdvancedBloomFilter, type TwistFilter, type MotionBlurFilter, type PixelateFilter } from 'pixi-filters';
 import type { ColorMatrixFilter } from 'pixi.js';
 import type { CamPose, Stage } from '../render/stage.ts';
@@ -11,6 +11,7 @@ import { FilterBank, pieceLightFilter, uniforms, type FilterName } from './filte
 import { Particles, Shards } from './particles.ts';
 import { beamTexture, holeTexture, laserTexture, radialTexture, vignetteTexture } from '../render/textures.ts';
 import { EyeRig } from './eyes.ts';
+import { SolidPiece } from './solid.ts';
 import { C, CLASS_COLOR, CLASS_SYMBOL } from './palette.ts';
 
 export type Pt = { x: number; y: number };
@@ -92,6 +93,16 @@ export interface StoryCardOpts {
   accent?: number;
   size?: number;
   sfx?: boolean;
+}
+
+/** A lit square that waits for a piece (see Fx.lamp). */
+export interface Lamp {
+  /** Brightness: 0 off, about 0.5 waiting, 1 lit, more for a blow. */
+  to(level: number, ms: number, ease?: Ease): Promise<void>;
+  color(c: number): void;
+  /** The piece has landed: the light goes under the pieces, so the one on it stays readable. */
+  sink(): void;
+  off(ms?: number): void;
 }
 
 /** 3D tilt of the whole board plane (the world rendered into a texture). */
@@ -207,6 +218,12 @@ export class Fx {
   tiltPose: TiltPose = { rx: 0, ry: 0, rz: 0, zoom: 1, px: 0, py: 0, tx: 0, ty: 0 };
   private tiltOn = false;
   private spot: Sprite;
+  /** Darkness over the board and its pieces, under every light and the piece in the air. */
+  private dimmer: Sprite;
+  /** Lit squares and lanes: above the darkness. */
+  private lightLayer = new Container();
+  /** A piece in the air: above everything on the board. */
+  private airLayer = new Container();
   private cleanups = new Set<() => void>();
   private pieceGlows = new Map<PieceView, GlowFilter>();
 
@@ -224,8 +241,15 @@ export class Fx {
     this.spot.alpha = 0;
     this.spot.visible = false;
     stage.overFx.addChildAt(this.spot, 0);
+    this.dimmer = new Sprite(Texture.WHITE);
+    this.dimmer.anchor.set(0.5);
+    this.dimmer.tint = 0x04050a;
+    this.dimmer.alpha = 0;
+    this.dimmer.visible = false;
+    stage.overFx.addChildAt(this.dimmer, 0);
+    stage.overFx.addChildAt(this.lightLayer, 2);
     stage.bg.addChild(this.bgTextLayer);
-    stage.overFx.addChild(this.badgeLayer);
+    stage.overFx.addChild(this.airLayer, this.badgeLayer);
     this.vignette = new Sprite(vignetteTexture());
     this.vignette.alpha = 0;
     stage.scene.addChildAt(this.cutLayer, stage.scene.getChildIndex(stage.screenFx));
@@ -377,6 +401,9 @@ export class Fx {
     return this.camMove({ cx: f.cx, cy: f.cy, zoom: z, rot: (opts.rot ?? 0) * this.I }, dur, ease);
   }
 
+  /** Where the last blow landed (the way out of the board leads through it). */
+  private hitAt: Pt | null = null;
+
   /** Group of the running camera move (0: none). */
   private camGroup = 0;
 
@@ -421,6 +448,16 @@ export class Fx {
         cam[key] = key === 'zoom' ? Math.max(at, Math.min(1, from![i], target[key]!)) : at;
       });
     }, ease, lead);
+  }
+
+  /**
+   * A shot that does not stop when it has arrived: it goes on pushing in, slowly,
+   * until something else takes the camera. A held picture always moves a little.
+   */
+  async camPush(target: Partial<CamPose> & { zoom: number }, dur: number, ease: Ease, push = 0.055, hold = 1800): Promise<void> {
+    await this.camMove(target, dur, ease);
+    if (this.camGroup || clock.skipping) return;
+    void this.camMove({ ...target, zoom: target.zoom * (1 + this.m(push, 0.4)), rot: (target.rot ?? this.stage.camera.rot) * 0.6 }, hold, E.outQuad);
   }
 
   /** Cancels the running camera move (it resolves) and returns the group for the next one. */
@@ -487,6 +524,50 @@ export class Fx {
     }, E.linear).then(() => {
       cam.pulse = 1;
     });
+  }
+
+  /** The board comes back a little too close and sinks into place. */
+  arrive(amount = 0.06, dur = 420): Promise<void> {
+    if (!this.on.camera) return Promise.resolve();
+    const cam = this.stage.camera;
+    const a = this.m(amount);
+    return clock.anim(dur, (k) => {
+      cam.pulse = 1 + a * (1 - k);
+    }, E.outCubic).then(() => {
+      cam.pulse = 1;
+    });
+  }
+
+  /**
+   * Out of the board into another picture: the camera rushes at the last hit
+   * while its light grows until it fills the frame. The cut goes under the light.
+   */
+  async dive(dur = 150, color = 0xffffff): Promise<void> {
+    if (this.safe || clock.skipping || !this.on.flashes) return;
+    const cam = this.stage.camera;
+    const at = this.toScreen(this.hitAt ?? this.stage.boardCenter());
+    const light = new Sprite(radialTexture(256, 0, 1));
+    light.anchor.set(0.5);
+    light.position.set(at.x, at.y);
+    light.blendMode = 'add';
+    light.tint = color;
+    light.alpha = 0;
+    this.stage.screenFx.addChild(light);
+    const gone = () => {
+      if (!light.destroyed) light.destroy();
+    };
+    this.cleanups.add(gone);
+    const reach = Math.max(this.W, this.H);
+    const a = this.on.camera ? this.m(0.32) : 0;
+    await clock.anim(dur, (k, raw) => {
+      cam.pulse = 1 + a * k;
+      if (light.destroyed) return;
+      light.width = light.height = reach * (0.25 + 2.6 * k);
+      light.alpha = Math.min(1, raw * 1.25) * this.m(0.95, 0.5);
+    }, E.inCubic);
+    cam.pulse = 1;
+    this.cleanups.delete(gone);
+    gone();
   }
 
   shake(trauma: number): void {
@@ -701,7 +782,7 @@ export class Fx {
 
   /** Ends the board distortions still running (ripple, bulge, twist), e.g. before a cutaway. */
   endDistortions(): void {
-    for (const n of ['shockwave', 'bulge', 'twist'] as const) this.bank.drop(n);
+    for (const n of ['shockwave', 'jolt', 'bulge', 'twist'] as const) this.bank.drop(n);
   }
 
   rgbSplit(amount = 10, dur = 300): Promise<void> {
@@ -840,7 +921,11 @@ export class Fx {
     );
   }
 
-  /** Anime impact frames: a few frames of hard black/white. */
+  /**
+   * Anime impact frames: a few frames of hard black/white. The last one is
+   * always the white one, so it runs into the light of the hit instead of
+   * going black in between and flashing once more.
+   */
   async impactFrames(frames = 3, tint = 0xffffff): Promise<void> {
     if (this.safe || !this.on.flashes) return;
     await this.hold('impact', async (f) => {
@@ -848,7 +933,7 @@ export class Fx {
       u.uTint = new Float32Array([((tint >> 16) & 255) / 255, ((tint >> 8) & 255) / 255, (tint & 255) / 255]);
       for (let i = 0; i < frames; i++) {
         u.uMix = 1;
-        u.uInvert = i % 2;
+        u.uInvert = (frames - 1 - i) % 2;
         u.uThreshold = rand(0.35, 0.55);
         await clock.wait(45, false);
       }
@@ -1693,6 +1778,380 @@ export class Fx {
   }
 
   // ------------------------------------------------------------------
+  // The blow: dark before it, light in a single frame, then it dies away
+  // ------------------------------------------------------------------
+
+  /**
+   * Darkens the board and its pieces to `amount` (0..1); lights and a piece in
+   * the air stay bright. Everything a blow does shows against this.
+   */
+  dim(amount: number, dur: number, ease: Ease = E.inOutQuad): Promise<void> {
+    const d = this.dimmer;
+    const goal = this.on.lights ? this.m(amount, 0.55) * (this.safe ? 0.5 : 1) : 0;
+    if (!d.visible && goal <= 0) return Promise.resolve();
+    const L = this.stage.layout;
+    d.visible = true;
+    d.position.set(L.w / 2, L.h / 2);
+    d.width = L.w * 4;
+    d.height = L.h * 4;
+    const from = d.alpha;
+    return clock.anim(dur, (k) => {
+      d.alpha = from + (goal - from) * k;
+      d.visible = d.alpha > 0.002 || goal > 0;
+    }, ease, { group: this.take('dim') });
+  }
+
+  /** How dark the board is right now (0 = not at all). */
+  get dimmed(): number {
+    return this.dimmer.visible ? this.dimmer.alpha : 0;
+  }
+
+  /**
+   * A square lit from below, with its light spilling over the neighbors. It
+   * lights up before anything arrives there, so the eye is already waiting.
+   */
+  lamp(sq: string | Pt, color: number): Lamp {
+    const p = typeof sq === 'string' ? this.center(sq) : sq;
+    const S = this.sq;
+    const spill = new Sprite(radialTexture(128, 0, 1.6));
+    spill.anchor.set(0.5);
+    spill.position.set(p.x, p.y);
+    const plate = new Graphics().rect(-S / 2, -S / 2, S, S).fill(0xffffff);
+    plate.position.set(p.x, p.y);
+    const core = new Sprite(radialTexture(128, 0, 1.2));
+    core.anchor.set(0.5);
+    core.position.set(p.x, p.y);
+    core.width = core.height = S * 1.15;
+    const parts = [spill, plate, core];
+    for (const d of parts) {
+      d.blendMode = 'add';
+      d.tint = color;
+      d.alpha = 0;
+    }
+    const gain = this.on.lights ? this.m(1, 0.6) * (this.safe ? 0.6 : 1) : 0;
+    this.lightLayer.addChild(...parts);
+    let level = 0;
+    let group = 0;
+    let dead = false;
+    let sunk = false;
+    const draw = () => {
+      if (dead) return;
+      const k = level * gain;
+      if (sunk) {
+        spill.width = spill.height = S * (2.6 + level * 1.2);
+        spill.alpha = Math.min(1, 0.4 * k);
+        plate.alpha = Math.min(0.9, 0.95 * k);
+        core.alpha = Math.min(1, 0.25 * k);
+        return;
+      }
+      spill.width = spill.height = S * (2.7 + Math.min(2.4, level * 1.5));
+      spill.alpha = Math.min(1, 0.62 * k);
+      plate.alpha = Math.min(1, 0.5 * k);
+      core.alpha = Math.min(1, 0.45 * k);
+    };
+    const end = () => {
+      if (dead) return;
+      dead = true;
+      if (group) clock.cancelGroup(group);
+      for (const d of parts) if (!d.destroyed) d.destroy();
+      this.cleanups.delete(end);
+    };
+    this.cleanups.add(end);
+    const to = (goal: number, ms: number, ease: Ease = E.outCubic) => {
+      if (dead) return Promise.resolve();
+      if (group) clock.cancelGroup(group);
+      group = clock.newGroup();
+      const from = level;
+      return clock.anim(ms, (k) => {
+        level = from + (goal - from) * k;
+        draw();
+      }, ease, { group });
+    };
+    return {
+      to,
+      color: (c) => {
+        if (!dead) for (const d of parts) d.tint = c;
+      },
+      sink: () => {
+        if (dead || sunk) return;
+        sunk = true;
+        plate.blendMode = 'normal';
+        this.worldUnder.addChild(...parts);
+        draw();
+      },
+      off: (ms = 420) => {
+        const mine = to(0, ms, E.outQuad);
+        const g = group;
+        void mine.then(() => g === group && end());
+      },
+    };
+  }
+
+  /** Colored light floods the whole board from a point and dies away. */
+  wash(p: Pt, color: number, alpha = 0.5, dur = 520): Promise<void> {
+    if (!this.on.lights || !this.on.flashes) alpha *= 0.35;
+    const S = this.sq;
+    const flood = new Sprite(radialTexture(256, 0, 1));
+    flood.anchor.set(0.5);
+    flood.position.set(p.x, p.y);
+    flood.width = flood.height = S * 19;
+    const near = new Sprite(radialTexture(256, 0, 1.6));
+    near.anchor.set(0.5);
+    near.position.set(p.x, p.y);
+    near.width = near.height = S * 6;
+    for (const d of [flood, near]) {
+      d.blendMode = 'add';
+      d.tint = color;
+    }
+    // The bright core lies under the pieces: whoever landed there stays readable.
+    this.lightLayer.addChild(flood);
+    this.worldUnder.addChild(near);
+    const a = this.m(alpha, 0.4) * (this.safe ? 0.4 : 1);
+    // Safe mode: it swells up instead of being there in one frame.
+    const rise = this.safe ? 0.3 : 0;
+    return clock.anim(dur, (_k, raw) => {
+      const k = raw < rise ? raw / rise : Math.pow(1 - (raw - rise) / (1 - rise), 2.2);
+      flood.alpha = a * k;
+      near.alpha = Math.min(1, a * 1.3 * k * k);
+    }, E.linear).then(() => {
+      if (!flood.destroyed) flood.destroy();
+      if (!near.destroyed) near.destroy();
+    });
+  }
+
+  /** The board takes a blow: it quivers like jelly around the hit and bulges for a moment. */
+  jolt(p: Pt, power = 1, dur = 460): Promise<void> {
+    if (!this.on.shake) return Promise.resolve();
+    const a = this.m(power, 0.4) * (this.safe ? 0.35 : 1);
+    this.onImpulse?.(p, 1.2 * power, 1.2);
+    return this.hold('jolt', (f) => {
+      const u = uniforms(f);
+      return clock.anim(dur, (_k, raw) => {
+        const s = this.toScreen(p);
+        const zoom = this.stage.camera.zoom;
+        u.uHit = new Float32Array([s.x, s.y]);
+        u.uUnit = this.sq * zoom;
+        const die = Math.pow(1 - raw, 2);
+        u.uWave = 0.13 * a * die;
+        u.uPhase = (raw * dur) / 42;
+        // Out in two frames, back in with one small swing.
+        u.uPunch = 0.15 * a * Math.exp(-raw * 7) * Math.cos(raw * 11);
+        u.uSplit = this.on.glitch ? 0.05 * a * Math.pow(1 - raw, 4) : 0;
+      }, E.linear);
+    });
+  }
+
+  /**
+   * The moment a piece hits the board: the darkness is gone and the light is
+   * there in the very same frame, then both die away together.
+   */
+  strike(p: Pt, color: number, power = 1): void {
+    this.hitAt = { x: p.x, y: p.y };
+    // Not all the way at once: the rest of the board follows while the light dies away.
+    const rest = Math.min(this.dimmer.alpha, 0.2);
+    if (this.safe || !this.dimmed) void this.dim(0, 260, E.outQuad);
+    else {
+      this.dimmer.alpha = rest;
+      void this.dim(0, 620, E.inOutSine);
+    }
+    void this.wash(p, color, 0.16 + 0.12 * power, 380 + 160 * power);
+    void this.jolt(p, power, 360 + 120 * power);
+    if (this.on.particles) {
+      const n = Math.round(10 + 14 * power);
+      this.wp.emit({ shape: 'spark', x: p.x, y: p.y, count: n, spread: 0.3, speed: [120, 620], life: [260, 760], size: [0.12, 0.34], endSize: 0, colors: [0xffffff, color], drag: 4.2, align: true, stretch: 2.4 });
+    }
+  }
+
+  /**
+   * A lane of light between two squares (the line of a check): a filled strip
+   * with bright edges that shoots out of `a`, stands, and dies away.
+   */
+  async lane(a: Pt, b: Pt, color = 0xff2e2e, dur = 620, widthSq = 0.82): Promise<void> {
+    if (!this.on.lights) return;
+    this.onHeat?.(a, 0.9, 0.5, b);
+    const S = this.sq;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    // From the edge of the first square to the far edge of the last.
+    const len = Math.hypot(b.x - a.x, b.y - a.y) + S * 0.5;
+    const w = S * widthSq;
+    const g = new Graphics();
+    g.blendMode = 'add';
+    g.position.set(a.x, a.y);
+    g.rotation = ang;
+    const haze = new Sprite(laserTexture());
+    haze.anchor.set(0, 0.5);
+    haze.position.set(a.x, a.y);
+    haze.rotation = ang;
+    haze.blendMode = 'add';
+    haze.tint = color;
+    haze.height = S * 2.1;
+    // The strip itself is painted on the squares, under the pieces it runs past.
+    const paint = new Graphics();
+    paint.position.set(a.x, a.y);
+    paint.rotation = ang;
+    this.worldUnder.addChild(paint);
+    this.lightLayer.addChild(haze, g);
+    const gain = this.m(1, 0.55);
+    await clock.anim(dur, (_k, raw) => {
+      const out = E.outExpo(Math.min(1, raw / 0.24));
+      const fade = Math.pow(1 - Math.max(0, (raw - 0.2) / 0.8), 1.7);
+      const l = len * out;
+      g.clear();
+      paint.clear().rect(0, -w / 2, l, w).fill({ color, alpha: 0.72 * fade * gain });
+      g.rect(0, -w / 2, l, S * 0.035).fill({ color: 0xffffff, alpha: 0.5 * fade * gain });
+      g.rect(0, w / 2 - S * 0.035, l, S * 0.035).fill({ color: 0xffffff, alpha: 0.5 * fade * gain });
+      // The head of the light runs ahead of the strip.
+      if (raw < 0.24) g.rect(Math.max(0, l - S * 0.5), -w / 2, S * 0.5, w).fill({ color: 0xffffff, alpha: 0.55 * (1 - raw / 0.24) * gain });
+      haze.width = l;
+      haze.alpha = 0.34 * fade * gain;
+    }, E.linear);
+    if (!g.destroyed) g.destroy();
+    if (!paint.destroyed) paint.destroy();
+    if (!haze.destroyed) haze.destroy();
+  }
+
+  /** A piece is struck by something it did not expect: thrown back, then it rocks to rest. */
+  async recoil(view: PieceView, from: Pt, amount = 1, dur = 720): Promise<void> {
+    if (view.destroyed) return;
+    const s = view.sprite;
+    const dir = Math.sign(view.x - from.x) || (view.x > this.stage.layout.boardX + this.stage.layout.boardSize / 2 ? -1 : 1);
+    const a = this.m(0.3 * amount, 0.4) * (this.safe ? 0.5 : 1);
+    const push = this.sq * 0.09 * amount;
+    await clock.anim(dur, (_k, raw) => {
+      if (view.destroyed) return;
+      // Two frames out, a damped swing back.
+      const t = raw < 0.07 ? E.outQuad(raw / 0.07) : Math.exp(-(raw - 0.07) * 4.6) * Math.cos((raw - 0.07) * 13);
+      const end = 1 - Math.max(0, (raw - 0.85) / 0.15);
+      s.rotation = dir * a * t * end;
+      s.x = dir * push * t * end;
+    }, E.linear);
+    if (view.destroyed) return;
+    s.rotation = 0;
+    s.x = 0;
+  }
+
+  /** Sparks drawn in from around a point: something is about to happen there. */
+  gather(p: Pt, colors: readonly number[], dur = 420, radiusSq = 2.6): Promise<void> {
+    if (!this.on.particles) return Promise.resolve();
+    const S = this.sq;
+    const n = this.quality === 0 ? 14 : 30;
+    const g = new Graphics();
+    g.blendMode = 'add';
+    this.lightLayer.addChild(g);
+    const motes = Array.from({ length: n }, (_, i) => ({ a: rand(0, Math.PI * 2), r: S * radiusSq * rand(0.45, 1), t: rand(0, 0.35), turn: rand(0.5, 1.3), c: colors[i % colors.length], w: S * rand(0.02, 0.05) }));
+    return clock.anim(dur, (_k, raw) => {
+      g.clear();
+      for (const m of motes) {
+        const t = Math.max(0, Math.min(1, (raw - m.t) / (1 - m.t)));
+        if (t <= 0 || t >= 1) continue;
+        const at = (q: number) => {
+          const r = m.r * (1 - E.inQuad(q));
+          const a = m.a + m.turn * q;
+          return { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+        };
+        const head = at(t);
+        const tail = at(Math.max(0, t - 0.1));
+        g.moveTo(tail.x, tail.y).lineTo(head.x, head.y).stroke({ color: m.c, width: m.w * (0.6 + t), alpha: Math.min(1, t * 3), cap: 'round' });
+      }
+    }, E.linear).then(() => {
+      if (!g.destroyed) g.destroy();
+    });
+  }
+
+  /**
+   * Dotted squares run outward from a threatened square, one ring after the
+   * other, and dissolve (the danger spreads over the board).
+   */
+  async danger(p: Pt, color = 0xff3b3b, dur = 780, rings = 3): Promise<void> {
+    if (!this.on.lights) return;
+    const L = this.stage.layout;
+    const S = this.sq;
+    const g = new Graphics();
+    this.worldUnder.addChild(g);
+    const col = Math.round((p.x - L.boardX) / S - 0.5);
+    const row = Math.round((p.y - L.boardY) / S - 0.5);
+    const dots = 4;
+    await clock.anim(dur, (_k, raw) => {
+      g.clear();
+      for (let dy = -rings; dy <= rings; dy++) {
+        for (let dx = -rings; dx <= rings; dx++) {
+          const c = col + dx, r = row + dy;
+          if (c < 0 || c > 7 || r < 0 || r > 7) continue;
+          const ring = Math.max(Math.abs(dx), Math.abs(dy));
+          const t = (raw - ring * 0.13) / (1 - rings * 0.13);
+          if (t <= 0 || t >= 1) continue;
+          const up = Math.min(1, t / 0.18);
+          const down = 1 - Math.max(0, (t - 0.3) / 0.7);
+          const size = (S / dots) * 0.46 * (1 - ring * 0.12) * (0.45 + 0.55 * up) * (0.35 + 0.65 * down);
+          for (let i = 0; i < dots * dots; i++) {
+            const x = L.boardX + (c + ((i % dots) + 0.5) / dots) * S;
+            const y = L.boardY + (r + (Math.floor(i / dots) + 0.5) / dots) * S;
+            g.circle(x, y, size);
+          }
+          g.fill({ color, alpha: this.m(0.62, 0.5) * up * down * (1 - ring * 0.24) });
+        }
+      }
+    }, E.linear);
+    if (!g.destroyed) g.destroy();
+  }
+
+  /**
+   * Shows a piece above the dark and the lamps (its shape stays readable on a lit
+   * square). The copy follows the piece, whatever happens to it.
+   */
+  raise(view: PieceView): () => void {
+    const copy = new Sprite(view.sprite.texture);
+    copy.anchor.copyFrom(view.sprite.anchor);
+    const follow = () => {
+      if (view.destroyed) {
+        copy.visible = false;
+        return;
+      }
+      const v = view.sprite;
+      copy.texture = v.texture;
+      copy.position.set(view.x + v.x * view.scale.x, view.y + v.y * view.scale.y);
+      copy.rotation = view.rotation + v.rotation;
+      copy.scale.set(view.scale.x * v.scale.x, view.scale.y * v.scale.y);
+      copy.alpha = view.alpha * v.alpha;
+      copy.visible = view.visible;
+    };
+    follow();
+    copy.onRender = follow;
+    this.airLayer.addChildAt(copy, 0);
+    const down = () => {
+      this.cleanups.delete(down);
+      if (!copy.destroyed) copy.destroy();
+    };
+    this.cleanups.add(down);
+    return down;
+  }
+
+  /**
+   * Lifts a piece off the board as a solid object (see SolidPiece). The piece on
+   * the board hides until `done` is called.
+   */
+  solid(view: PieceView, opts: { thickness?: number } = {}): { piece: SolidPiece; shadow: Sprite; done: () => void } {
+    const piece = new SolidPiece(this.board.texHi(view.color, view.type), view.baseSize, { slices: this.quality === 0 ? 5 : 10, ...opts });
+    const shadow = new Sprite(radialTexture(128, 0, 1.4));
+    shadow.anchor.set(0.5);
+    shadow.tint = 0x000000;
+    shadow.alpha = 0;
+    this.airLayer.addChild(shadow, piece);
+    view.visible = false;
+    let over = false;
+    const done = () => {
+      if (over) return;
+      over = true;
+      this.cleanups.delete(done);
+      if (!view.destroyed) view.visible = true;
+      if (!piece.destroyed) piece.destroy({ children: true });
+      if (!shadow.destroyed) shadow.destroy();
+    };
+    this.cleanups.add(done);
+    return { piece, shadow, done };
+  }
+
+  // ------------------------------------------------------------------
   // Typography
   // ------------------------------------------------------------------
 
@@ -1751,15 +2210,26 @@ export class Fx {
     return this.handOver((out) => this.runCaption(text, style, o, out));
   }
 
+  /**
+   * Where words have to end: above the skip button on a narrow screen, where it
+   * sits under the captions, and on a wide one only when they reach over to it.
+   */
+  private wordsEnd(right = 0): number {
+    const L = this.stage.layout;
+    const pill = document.querySelector('.skip-pill.on')?.getBoundingClientRect();
+    if (!pill || pill.height <= 0 || pill.top <= L.h / 2) return L.h;
+    return L.w <= L.h || right > pill.left - 12 ? pill.top - 6 : L.h;
+  }
+
   private async runCaption(text: string, style: CaptionStyle, o: CaptionOpts, handOver: () => void): Promise<void> {
     if (!this.on.captions || !text) return;
     const L = this.stage.layout;
     const color = o.color ?? C.bone;
     const accent = o.accent ?? C.red;
     const x = o.x ?? L.w / 2;
-    const y = o.y ?? L.h / 2;
     const S = Math.min(L.w, L.h);
     const sizeMul = o.size ?? 1;
+    const y = Math.min(o.y ?? L.h / 2, this.wordsEnd() - S * 0.085 * sizeMul);
     const hold = o.hold ?? 700;
     // Widest a caption may be at its widest moment: inside the screen around x.
     const room = Math.max(L.w * 0.3, Math.min(L.w * 0.92, 2 * Math.min(x, L.w - x) * 0.96));
@@ -2192,14 +2662,27 @@ export class Fx {
     const b = this.badgeGraphic(cls, r);
     b.position.set(p.x + this.sq * 0.38, p.y - this.sq * 0.38);
     this.badgeLayer.addChild(b);
+    // A thin ring runs out of the badge when it comes and when it goes.
+    const ripple = (from: number, to: number, ms: number) => {
+      const g = new Graphics();
+      g.position.copyFrom(b.position);
+      this.badgeLayer.addChildAt(g, 0);
+      void clock.anim(ms, (k) => {
+        if (g.destroyed) return;
+        g.clear();
+        g.circle(0, 0, r * (from + (to - from) * k)).stroke({ color: CLASS_COLOR[cls], width: r * 0.16 * (1 - 0.7 * k), alpha: 0.85 * (1 - k) });
+      }, E.outCubic, { scaled: false }).then(() => !g.destroyed && g.destroy());
+    };
     if (!still) {
       b.scale.set(0);
-      void clock.tween(b, { 'scale.x': 1, 'scale.y': 1 }, 320, E.outBack, { scaled: false });
+      void clock.tween(b, { 'scale.x': 1, 'scale.y': 1 }, 300, E.outBack, { scaled: false });
+      ripple(0.8, 2.6, 380);
     }
     return (now = false) => {
       if (b.destroyed) return;
       if (now) return b.destroy({ children: true });
-      void clock.tween(b, { alpha: 0 }, 160, E.linear, { scaled: false }).then(() => !b.destroyed && b.destroy({ children: true }));
+      ripple(1, 1.9, 260);
+      void clock.tween(b, { 'scale.x': 0, 'scale.y': 0 }, 150, E.inQuad, { scaled: false }).then(() => !b.destroyed && b.destroy({ children: true }));
     };
   }
 
@@ -2285,6 +2768,7 @@ export class Fx {
     if (clock.timeScale !== 1) ps.push(this.speed(1, 160));
     if (this.letterGoal > 0) ps.push(this.letterbox(false, 320));
     if (this.spot.visible) ps.push(this.spotlightOff(240));
+    if (this.dimmer.visible && this.dimmer.alpha > 0) ps.push(this.dim(0, 260));
     if (this.vigBase > 0.01) ps.push(this.vignetteTo(0, 260));
     await Promise.all(ps);
   }
@@ -2314,11 +2798,15 @@ export class Fx {
     this.flashG.clear();
     this.spot.visible = false;
     this.spot.alpha = 0;
+    this.dimmer.visible = false;
+    this.dimmer.alpha = 0;
     this.vigBase = this.vigPulse = 0;
     this.drawVignette();
     this.captionLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.bgTextLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.worldTop.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.lightLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.airLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.worldUnder.removeChildren().forEach((c) => c.destroy({ children: true }));
     for (const [v] of this.pieceGlows) if (!v.destroyed) v.sprite.filters = null;
     this.pieceGlows.clear();
@@ -2518,6 +3006,12 @@ export class Fx {
       layer.addChild(sub);
     }
     const hold = o.hold ?? 900;
+    const grow = Math.max(0.035, Math.min(0.07, hold * 0.00005));
+    // The whole card stays on the screen, also when it has grown to its largest.
+    const box = layer.getLocalBounds();
+    const most = 1 + grow * 1.5;
+    const end = Math.min(this.wordsEnd(layer.x + box.right * most), L.h - S * 0.035);
+    layer.y = Math.min(layer.y, end - box.bottom * most);
     try {
       for (const t of [chapter, title, line, sub]) if (t) t.alpha = 0;
       if (chapter) void clock.anim(260, (k) => { if (!chapter!.destroyed) { chapter!.alpha = k; chapter!.style.letterSpacing = S * (0.03 - 0.018 * k); } }, E.outCubic);
@@ -2539,7 +3033,6 @@ export class Fx {
       }
       if (line) void clock.anim(300, (k) => { if (!line!.destroyed) { line!.alpha = k; line!.x = (1 - k) * -S * 0.02; } }, E.outCubic);
       if (sub) void clock.anim(300, (k) => { if (!sub!.destroyed) sub!.alpha = 0.8 * k; }, E.outCubic, { delay: 160 });
-      const grow = Math.max(0.035, Math.min(0.07, hold * 0.00005));
       await clock.anim(hold, (k) => {
         if (!layer.destroyed) layer.scale.set(1 + grow * k);
       }, E.linear);

@@ -1,7 +1,7 @@
 {
   "name": "chesspromax",
   "productName": "ChessProMax",
-  "version": "1.19.2",
+  "version": "1.20.0",
   "description": "Cinematic chess with real-time edit-style effects",
   "type": "module",
   "private": true,

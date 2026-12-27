@@ -4,6 +4,8 @@
  * for any category that is missing from the asset manifest.
  */
 
+import { RUN_UP, hitLevel, hitTime, startPlan } from './hit.ts';
+
 export interface SfxEntry {
   file: string;
   gain?: number;
@@ -49,6 +51,11 @@ export interface PlayOpts {
   bus?: 'sfx' | 'ui';
   /** Pick a specific variant index. */
   variant?: number;
+  /**
+   * The recording's loudest moment must be heard this many ms from now, however
+   * long its own run-up is (a swell that ends on a landing). See hit.ts.
+   */
+  hitIn?: number;
 }
 
 type Bus = 'sfx' | 'ui';
@@ -73,6 +80,8 @@ export class AudioEngine {
   private musicDuck!: GainNode;
   private buffers = new Map<string, Promise<AudioBuffer | null>>();
   private lastPick = new Map<string, number>();
+  /** When each recording hits (ms), measured the first time it plays. */
+  private hits = new WeakMap<AudioBuffer, number>();
   private noiseBuf: AudioBuffer | null = null;
   private vorbisDecoder: Promise<any> | null = null;
   private volumes = { master: 0.9, music: 0.55, sfx: 0.9, ui: 0.6 };
@@ -261,7 +270,8 @@ export class AudioEngine {
     if (opts.variant === undefined && list.length > 1 && idx === this.lastPick.get(cat)) idx = (idx + 1) % list.length;
     this.lastPick.set(cat, idx);
     const entry = list[idx];
-    const when = this.ctx.currentTime + (opts.delay ?? 0) / 1000;
+    const asked = this.ctx.currentTime;
+    const when = asked + (opts.delay ?? 0) / 1000;
     void this.buffer(entry.file).then((buf) => {
       if (!buf || !this.ctx) {
         this.synth(cat, opts);
@@ -270,9 +280,11 @@ export class AudioEngine {
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       const jitter = opts.jitter ?? 0.04;
-      src.playbackRate.value = (opts.rate ?? 1) * (1 + (Math.random() * 2 - 1) * jitter);
+      const rate = (opts.rate ?? 1) * (1 + (Math.random() * 2 - 1) * jitter);
+      src.playbackRate.value = rate;
       const g = this.ctx.createGain();
-      g.gain.value = (opts.gain ?? 1) * (entry.gain ?? 1);
+      const level = (opts.gain ?? 1) * (entry.gain ?? 1);
+      g.gain.value = level;
       let node: AudioNode = src.connect(g);
       if (opts.pan) {
         const p = this.ctx.createStereoPanner();
@@ -280,8 +292,26 @@ export class AudioEngine {
         node = node.connect(p);
       }
       node.connect(this.busNode(opts.bus ?? 'sfx'));
-      src.start(Math.max(when, this.ctx.currentTime));
+      // Lined up by its hit: the loading time (usually none) comes off the wait.
+      const now = this.ctx.currentTime;
+      const plan = startPlan(this.hitOf(buf, cat), rate, opts.hitIn === undefined ? undefined : Math.max(0, opts.hitIn - (now - asked) * 1000), RUN_UP[cat]);
+      const at = Math.max(when, now) + plan.delay / 1000;
+      if (plan.offset > 0) {
+        // Entered in the middle: a short ramp, or the cut is heard as a click.
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(level, at + Math.min(0.03, Math.max(0.004, ((opts.hitIn ?? RUN_UP[cat] ?? 0) / 1000) * 0.4)));
+      }
+      src.start(at, plan.offset / 1000);
     });
+  }
+
+  private hitOf(buf: AudioBuffer, cat: string): number {
+    let hit = this.hits.get(buf);
+    if (hit === undefined) {
+      hit = hitTime(buf.getChannelData(0), buf.sampleRate, hitLevel(cat));
+      this.hits.set(buf, hit);
+    }
+    return hit;
   }
 
   /** Repeats the first sound of a category without a gap, faded in, until `stop()`. */

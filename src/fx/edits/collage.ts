@@ -59,7 +59,7 @@ function film(id: string, event: EditCtx['event'], sounds: string[], scene: Scen
         const duration = intro + sounds.length * beat;
         let last = -1;
         update(-1);
-        fx.sfx('reverse', { gain: 0.42, rate: 1.2 });
+        fx.sfx('reverse', { gain: 0.42, rate: 1.2, hitIn: intro });
         await clock.anim(duration, (t) => {
           if (root.destroyed) return;
           const ms = t * duration;

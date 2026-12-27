@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { E, FxClock, momentum, snapAt } from '../../src/fx/tween.ts';
+import { E, FxClock, momentum, slamAt, snapAt } from '../../src/fx/tween.ts';
 
 /** Lets the promise callbacks of the last update run, as the browser does between two frames. */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -74,9 +74,14 @@ test('momentum starts at the old speed and fades to nothing', () => {
 });
 
 test('eases that drive the camera start at 0, end at 1 and never stop on the way', () => {
-  for (const ease of [E.velocity, E.snap, (t: number) => snapAt(t, 0.5)]) {
+  for (const ease of [E.velocity, E.snap, E.charge, (t: number) => snapAt(t, 0.5), (t: number) => slamAt(t, 0.7)]) {
     assert.ok(Math.abs(ease(0)) < 1e-9);
     assert.ok(Math.abs(ease(1) - 1) < 1e-9);
     for (let i = 1; i <= 100; i++) assert.ok(ease(i / 100) > ease((i - 1) / 100), `still at ${i}%`);
   }
+});
+
+test('a piece that lands with a blow is at speed when it hits', () => {
+  // The last twentieth of the time still covers a real part of the way.
+  for (const ease of [E.charge, (t: number) => slamAt(t, 0.7)]) assert.ok(1 - ease(0.95) > 0.05, String(1 - ease(0.95)));
 });

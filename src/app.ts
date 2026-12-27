@@ -224,6 +224,8 @@ export class App {
   private evil!: EvilMode;
   /** His dark world is on: no season, no music, a black backdrop. */
   private evilWorld = false;
+  /** One of his scenes has the board: what is on it is not the game's position. */
+  private boardTaken = false;
   /** He has been played since the app started (he remembers). */
   private evilMet = false;
 
@@ -639,7 +641,7 @@ export class App {
   /** The player may pick up pieces now, but only to queue a premove. */
   private premoveMode(): boolean {
     const g = this.game;
-    if (!g || this.mode !== 'game' || g.isOver || g.isPaused || this.modal || this.turning || this.fxHeavy) return false;
+    if (!g || this.mode !== 'game' || g.isOver || g.isPaused || this.modal || this.turning || this.fxHeavy || this.boardTaken) return false;
     if (this.viewPly !== null || !settings.get().premove) return false;
     const me = this.humanColor(g);
     if (!me) return false;
@@ -750,7 +752,7 @@ export class App {
   /** Show the position after `ply` plies (the live one when ply reaches the end). */
   private navTo(ply: number): void {
     const g = this.game;
-    if (!g || this.mode !== 'game' || this.modal || this.review.isOpen || this.endScene) return;
+    if (!g || this.mode !== 'game' || this.modal || this.review.isOpen || this.endScene || this.boardTaken) return;
     if (this.explore) this.exitExplore();
     const total = g.plies.length;
     const target = Math.max(0, Math.min(total, Math.round(ply)));
@@ -1617,6 +1619,18 @@ export class App {
         this.updateCheck();
       },
       clearBadge: () => this.director.clearBadge(),
+      take: (on) => {
+        if (on) {
+          this.leaveHistory();
+          this.input.reset();
+        }
+        this.boardTaken = on;
+        this.shapes.setHidden(on || this.fxHeavy);
+      },
+      repaint: (g) => {
+        this.board.setPosition(g.chess.board());
+        this.paintPosition(g, g.plies.length);
+      },
       persist: () => this.persist(),
     });
   }
@@ -2094,7 +2108,7 @@ export class App {
     await this.applyMove({ from, to, promotion });
   }
 
-  /** The promotion picker over the target square (auto-queen skips it). Null = cancelled, piece back home. */
+  /** The promotion picker over the target square (auto-queen skips it). Null = canceled, piece back home. */
   private async askPromotion(color: Color, from: string, to: string): Promise<PieceType | null> {
     if (settings.get().autoQueen) return 'q';
     const v = this.board.pieceAt(from);

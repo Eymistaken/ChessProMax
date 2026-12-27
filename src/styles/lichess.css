@@ -31,7 +31,7 @@
   font-variant-emoji: text;
 }
 
-/* Presence dot: grey = offline, teal = online, gold = playing. */
+/* Presence dot: gray = offline, teal = online, gold = playing. */
 .lx-dot {
   display: inline-block;
   flex: none;
@@ -1774,7 +1774,7 @@ body:has(.hud.sheet-open) .lx-bar {
   visibility: hidden;
 }
 
-/* Desktop and landscape tablets: centred over the board (the side panel shifts it left). */
+/* Desktop and landscape tablets: centered over the board (the side panel shifts it left). */
 @media (min-aspect-ratio: 112/100) and (min-height: 540px) {
   .lx-bar {
     left: calc(50% - (clamp(270px, 23vw, 440px) - 20px) / 2);

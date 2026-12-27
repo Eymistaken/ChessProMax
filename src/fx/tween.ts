@@ -50,6 +50,11 @@ export const E = {
    * stops on the way: a burst and a glide that both run the whole time.
    */
   velocity: (t: number) => 0.8 * (1 - Math.pow(1 - t, 7)) + 0.2 * E.inOutSine(t),
+  /**
+   * Leaves fast, floats in the middle and arrives fast: the piece is at full
+   * speed when it hits, so the hit is on the very frame it lands.
+   */
+  charge: (t: number) => t + (0.62 * Math.sin(2 * Math.PI * t)) / (2 * Math.PI),
   /** Slow approach then a snap (anticipation); the creep keeps gathering speed until the snap. */
   snap: (t: number) => snapAt(t, 0.7),
 };
@@ -57,6 +62,11 @@ export const E = {
 /** The snap ease with the release at `at` (0..1). */
 export function snapAt(t: number, at: number): number {
   return t < at ? 0.12 * (1 - Math.cos((Math.PI / 2) * (t / at))) : 0.12 + 0.88 * E.outExpo((t - at) / (1 - at));
+}
+
+/** A slow creep until `at`, then it shoots off and hits the end at full speed. */
+export function slamAt(t: number, at: number): number {
+  return t < at ? 0.14 * (1 - Math.cos((Math.PI / 2) * (t / at))) : 0.14 + 0.86 * Math.pow((t - at) / (1 - at), 1.7);
 }
 
 /**

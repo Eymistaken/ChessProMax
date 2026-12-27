@@ -153,7 +153,7 @@ export class Bot {
 
   /**
    * Chooses a move for the side to move in `fen`. Falls back to a random legal
-   * move if the engine cannot be used. Resolves null when cancelled or when
+   * move if the engine cannot be used. Resolves null when canceled or when
    * the position has no legal moves.
    */
   async think(fen: string, level: number, rng: () => number = Math.random): Promise<BotMove | null> {

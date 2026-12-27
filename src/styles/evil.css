@@ -533,6 +533,22 @@ html.evil-world .move.gpt-illegal {
   animation: ev-mark 0.9s ease-in-out infinite alternate;
 }
 
+/* Long fingers over the edge of the board. Its top border is that edge: nothing of the hand shows behind it. */
+.ev-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 50% 0;
+}
+
+.ev-hand img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.8));
+}
+
 @keyframes ev-mark {
   from { opacity: 1; }
   to { opacity: 0.55; }

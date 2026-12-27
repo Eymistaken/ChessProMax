@@ -804,7 +804,7 @@ async function snowGlobe(c: EditCtx): Promise<void> {
       flakeStep(clock.lastScaledDt / 1000);
     }, E.linear);
     await capP;
-  }, 'hard');
+  }, 'hard', 0xcfe6ff);
   done();
   untrackShot();
   destroyGrab(shot);
@@ -1004,7 +1004,7 @@ async function starOnTop(c: EditCtx): Promise<void> {
       frameStep();
     }, E.linear);
     // The piece rises up the middle.
-    fx.sfx('riser', { gain: 0.4 });
+    fx.sfx('riser', { gain: 0.4, hitIn: 780 });
     fx.sfx('choir', { gain: 0.5 });
     let trail = 0;
     await clock.anim(780, (k) => {

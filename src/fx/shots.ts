@@ -134,12 +134,24 @@ export function heroSprite(tex: Texture, height: number): Sprite {
   return s;
 }
 
-/** Cut in with a flash or glitch, run `body`, cut out. */
-export async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'flash' | 'glitch' | 'hard' = 'flash'): Promise<void> {
+/**
+ * Cut in with a flash or glitch, run `body`, cut out. `light`: the color of the
+ * light the camera dives through on its way in (a hard cut has none by itself).
+ */
+export async function cut(fx: Fx, root: Container, body: () => Promise<void>, how: 'flash' | 'glitch' | 'hard' = 'flash', light?: number): Promise<void> {
+  if (how !== 'hard' || light !== undefined) {
+    // The board does not just vanish: the camera rushes into the light first.
+    root.visible = false;
+    await fx.dive(how === 'glitch' ? 100 : 150, light);
+    if (root.destroyed) return;
+    root.visible = true;
+  }
   // A ripple from the move's impact must not bend the cutaway.
   fx.endDistortions();
   root.alpha = 1;
-  if (how === 'flash') void fx.flash(0xffffff, 0.9, 140);
+  // The light that filled the frame dies away over the new picture.
+  if (light !== undefined) void fx.flash(light, 0.6, 200);
+  else if (how === 'flash') void fx.flash(0xffffff, 0.9, 140);
   else if (how === 'glitch') {
     void fx.glitch(160, 1);
     void fx.rgbSplit(14, 200);
@@ -149,7 +161,8 @@ export async function cut(fx: Fx, root: Container, body: () => Promise<void>, ho
   // The card leaves with the picture it belongs to.
   fx.cutTexts();
   void fx.flash(0xffffff, 0.75, 160);
-  fx.sfx('reverse', { gain: 0.45, rate: 1.4 });
+  void fx.arrive();
+  fx.sfx('reverse', { gain: 0.45, rate: 1.4, hitIn: 60 });
 }
 
 /** Camera-like jitter for a cutaway root. */
@@ -485,7 +498,7 @@ export async function cutCosmos(fx: Fx, ctx: ShotContext): Promise<void> {
   const rig = new EyeRig(root, hero, pieceSetOf(fx), ctx.type, ctx.eye ?? 0xcfe0ff, heroH * 0.042, { radius: 1.1 });
   const dur = 1900;
   await cut(fx, root, async () => {
-    fx.sfx('riser', { gain: 0.45 });
+    fx.sfx('riser', { gain: 0.45, hitIn: dur * 0.32 });
     const cardP = (async () => {
       await clock.wait(500);
       await showCard(fx, ctx, 'neon', shotCardPos(fx, 'right', 0.8, 0.82), 800, { color: C.bone, accent: 0x7fa8ff });
@@ -531,15 +544,22 @@ export async function cutManga(fx: Fx, ctx: ShotContext): Promise<void> {
   root.addChild(fullRect(fx, 0xf4f2ee));
   const lines = new Graphics();
   root.addChild(lines);
+  // The lines race past instead of being drawn anew all the time, which would
+  // flicker, and they stay thin and pale where the words stand.
   const thick = Math.min(W, H) * 0.024;
-  const drawLines = () => {
+  const [wordsTop, wordsEnd] = port ? [0.75, 0.97] : [0.31, 0.68];
+  const race = Array.from({ length: 46 }, (_, i) => {
+    const y = ((i + rand(0, 1)) / 46) * H;
+    const words = y > H * wordsTop - thick && y < H * wordsEnd;
+    const th = words ? rand(1, 2) : rand(1.5, thick);
+    return { x: rand(-W, W), y, len: W * rand(0.35, 0.95), th, alpha: words ? 0.22 : rand(0.55, 1), v: W * rand(0.0011, 0.0019) * (fx.safe ? 0.3 : 1) };
+  });
+  const drawLines = (dt = 0) => {
     lines.clear();
-    for (let i = 0; i < 46; i++) {
-      const y = rand(0, H);
-      const len = W * rand(0.25, 0.95);
-      const x = rand(-W * 0.3, W * 0.6);
-      const th = rand(1.5, thick);
-      lines.rect(x, y, len, th).fill({ color: 0x0a0908, alpha: rand(0.55, 1) });
+    for (const l of race) {
+      l.x += l.v * dt;
+      if (l.x > W) l.x = -l.len;
+      lines.rect(l.x, l.y, l.len, l.th).fill({ color: 0x0a0908, alpha: l.alpha });
     }
   };
   drawLines();
@@ -569,13 +589,8 @@ export async function cutManga(fx: Fx, ctx: ShotContext): Promise<void> {
   await cut(fx, root, async () => {
     fx.sfx('whoosh', { gain: 0.7 });
     void jitter(root, Math.min(W, H) * 0.025, 260);
-    let acc = 0;
     const off = fx.stage.onTick(() => {
-      acc += clock.lastScaledDt;
-      if (acc > 45) {
-        acc = 0;
-        if (!lines.destroyed) drawLines();
-      }
+      if (!lines.destroyed) drawLines(clock.lastScaledDt);
     });
     const untrackOff = fx.track(off);
     await clock.wait(140);
@@ -943,7 +958,7 @@ export async function shotAura(fx: Fx, ctx: ShotContext): Promise<void> {
 export async function shotInk(fx: Fx, ctx: ShotContext): Promise<void> {
   const at = focusOf(fx, ctx);
   fx.sfx('impact', { gain: 0.8, rate: 0.85 });
-  fx.sfx('reverse', { gain: 0.4, delay: 200 });
+  fx.sfx('reverse', { gain: 0.4, hitIn: 260 });
   void fx.grade('ink', 2300, 1, 60, 400);
   void fx.vignetteTo(0.7, 300);
   await fx.focus(at, 1.35, 260, E.outExpo, { rot: rand(-0.08, 0.08) });
@@ -1121,7 +1136,7 @@ async function memeBody(fx: Fx, type: PieceType, at: Pt, given?: PieceView): Pro
     he.position.set(W / 2 - heW / 2, y1);
     he.alpha = 0;
     words.addChild(he);
-    fx.sfx('reverse', { gain: 0.45 });
+    fx.sfx('reverse', { gain: 0.45, hitIn: 510 });
     await anim(125, (k) => {
       if (he.destroyed) return;
       he.alpha = k;
@@ -1665,8 +1680,8 @@ export async function reticle(fx: Fx, at: Pt, label: string, dur = 1300, color =
 
 const ONE_WORDS = ['BUT...', 'THEN.', 'WAIT.', 'SILENCE.', 'AND THEN...', 'NOBODY SAW IT.', 'HE KNEW.', 'ONE MOVE.'];
 
-export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650): Promise<void> {
-  if (!fx.on.captions) return;
+export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650, under?: () => void): Promise<void> {
+  if (!fx.on.captions) return under?.();
   fx.onShot?.(true);
   const { root, done } = cutRoot(fx);
   try {
@@ -1677,7 +1692,16 @@ export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650): Promis
     t.position.set(fx.W / 2, fx.H / 2);
     root.addChild(t);
     fx.audio.duck(1, 15);
-    await clock.wait(ms, false);
+    // The word keeps coming closer: black is a held breath, not a stopped film.
+    void clock.anim(ms + 200, (_, q) => !t.destroyed && t.scale.set(1 + 0.07 * q), E.linear);
+    if (fx.safe) {
+      // No hard cut between a bright board and black.
+      root.alpha = 0;
+      await clock.anim(140, (k) => !root.destroyed && (root.alpha = k), E.inOutSine);
+    }
+    await clock.wait(fx.safe ? ms - 140 : ms, false);
+    under?.();
+    if (fx.safe) await clock.anim(200, (k) => !root.destroyed && (root.alpha = 1 - k), E.inOutSine);
   } finally {
     done();
     fx.onShot?.(false);

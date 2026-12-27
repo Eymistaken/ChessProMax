@@ -19,6 +19,9 @@
  *   them, or he announces something else.
  * - He does not talk more the longer it goes on, but he says something else
  *   each time. His most famous line comes once per game at most.
+ * - "What piece is this?" is for somebody who just played terribly, and even
+ *   then rarely. Once in a while that is not enough for him: he wipes the board
+ *   clean, asks from the very beginning, and puts everything back.
  */
 
 import { Chess } from 'chess.js';
@@ -80,7 +83,13 @@ export type QuestionId =
   | 'choose'
   | 'blink'
   | 'tiny'
-  | 'scared';
+  | 'scared'
+  /** On the empty board (see Show). */
+  | 'madpiece'
+  | 'madpiece2'
+  | 'madreach'
+  | 'madsquare'
+  | 'madcount';
 
 /** A button: a fixed answer, or text from the board (a square, a piece, an opening, a number). */
 export interface Answer {
@@ -109,6 +118,15 @@ export interface Question {
   data?: Record<string, string | number>;
   /** id 'talk': the question, with what he says to each answer. */
   talk?: TalkAsk;
+  /** He does not ask a second time. */
+  once?: boolean;
+}
+
+/** One question on the empty board, and the piece he shows for it. */
+export interface Show {
+  sq: string;
+  piece?: { type: PieceType; color: Color };
+  q: Question;
 }
 
 export type Beat =
@@ -124,7 +142,9 @@ export type Beat =
   | { do: 'murmur' }
   /** The music stops. */
   | { do: 'hush' }
-  | { do: 'scare'; kind: Scare };
+  | { do: 'scare'; kind: Scare }
+  /** He loses his mind: the board is wiped, starting at `sq`, he asks, and it all comes back. */
+  | { do: 'mad'; sq: string; shows: Show[] };
 
 export interface LaserPlan {
   kind: 'erase' | 'place';
@@ -167,6 +187,10 @@ export interface EvilState {
   said: Partial<Record<LineKey, number>>;
   /** The piece the player likes best. He will remember it. */
   favorite?: PieceType;
+  /** Bad moves of the player in a row. */
+  bad: number;
+  /** How often he has wiped the board. */
+  mad: number;
 }
 
 export const MAX_TAKEBACKS = 4;
@@ -175,9 +199,14 @@ export const MAX_SCARES = 5;
 export const MAX_SPARED = 2;
 /** Plies between two loud scares, at least. */
 export const SCARE_GAP = 10;
+export const MAX_MAD = 1;
+/** How likely he loses his mind over a blunder, and over the third bad move in a row. */
+export const MAD = { blunder: 0.1, run: 0.2 };
+/** How likely a bad move gets "what piece is this?" or "what square is this?" instead of a remark. */
+export const QUIZ = 0.17;
 
 export function freshState(): EvilState {
-  return { v: 1, anger: 8, angered: 0, doom: 0, undone: [], lasers: 0, lastLaser: -99, scares: [], lastScare: -99, lastTalk: -99, asked: {}, spared: 0, streak: 0, ignored: false, idles: 0, denied: 0, talks: [], said: {} };
+  return { v: 1, anger: 8, angered: 0, doom: 0, undone: [], lasers: 0, lastLaser: -99, scares: [], lastScare: -99, lastTalk: -99, asked: {}, spared: 0, streak: 0, ignored: false, idles: 0, denied: 0, talks: [], said: {}, bad: 0, mad: 0 };
 }
 
 /** The state from a saved game (anything unknown falls back to a fresh one). */
@@ -260,6 +289,10 @@ const speak = (said: readonly Said[], vars?: Line['vars']): Beat[] => said.map((
 const FULL = 15;
 
 const GOOD = new Set<Classification>(['best', 'great', 'brilliant', 'excellent']);
+const BAD = new Set<Classification>(['blunder', 'mistake', 'miss']);
+
+/** Where he shows things on the empty board: away from the edges, where nothing covers them. */
+const MIDDLE = SQUARES.filter((sq) => 'cdef'.includes(sq[0]) && '3456'.includes(sq[1]));
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -297,6 +330,9 @@ function afterLaser(pos: Position, me: Color): string | null {
   }
   return fen;
 }
+
+/** The questions on the empty board. */
+const LESSON = { madpiece: 'madPiece', madpiece2: 'madPiece2', madreach: 'madReach', madsquare: 'madSquare', madcount: 'madCount' } as const satisfies Partial<Record<QuestionId, LineKey>>;
 
 const LETTER: Record<PieceType, string> = { p: '', n: 'N', b: 'B', r: 'R', q: 'Q', k: 'K' };
 
@@ -478,6 +514,8 @@ export class EvilBrain {
     const spoke = () => (s.lastTalk = m.ply);
     const good = !!m.cls && GOOD.has(m.cls);
     s.streak = good ? s.streak + 1 : m.cls === 'book' || m.cls === 'forced' ? s.streak : 0;
+    // An inaccuracy is not good enough to forgive the ones before it.
+    s.bad = m.cls && BAD.has(m.cls) ? s.bad + 1 : good || m.cls === 'good' || m.cls === 'book' ? 0 : s.bad;
 
     const key = `${m.fenBefore}|${m.uci}`;
     const again = s.undone.includes(key);
@@ -618,6 +656,8 @@ export class EvilBrain {
     s.lastTalk = m.ply;
     const hot = s.anger >= 50;
 
+    if (!first && this.losesIt(m)) return this.goMad(out, m);
+
     // He takes it back: nearly always the first time, less and less after that.
     const mayUndo = s.doom < 3 && s.undone.length < MAX_TAKEBACKS;
     if (mayUndo && (first || this.chance(0.55))) {
@@ -650,7 +690,8 @@ export class EvilBrain {
     } else if (m.piece === 'q' || hanging(m.fen, other(m.me))[0]?.type === 'q') {
       B.push(say('hungQueen'));
     } else if (quietBefore >= 2 && this.chance(0.75)) {
-      B.push(...this.question(m));
+      const quiz = this.quiz(m);
+      B.push(...(quiz.length ? quiz : this.question(m)));
     } else {
       B.push(say('whatWasThat'), wait(400), say('willPay'));
     }
@@ -664,7 +705,6 @@ export class EvilBrain {
       const talk = this.talk('mistake', m);
       if (talk.length) return talk;
     }
-    if (this.asked('piece') < 2 && this.chance(0.5)) return [this.askPiece(m.fen, m.me, m.to)];
     return this.asked('goodbad') < 3 ? [this.goodBad(m)] : [say('poor', { san: m.san })];
   }
 
@@ -672,7 +712,12 @@ export class EvilBrain {
     const s = this.state;
     const B = out.before;
     this.provoke(m.cls === 'miss' ? 8 : 11);
-    if (quiet >= 2 || this.chance(0.4)) {
+    if (this.losesIt(m)) return this.goMad(out, m);
+    const quiz = quiet >= 2 ? this.quiz(m) : [];
+    if (quiz.length) {
+      s.lastTalk = m.ply;
+      B.push(wait(500), ...quiz);
+    } else if (quiet >= 2 || this.chance(0.4)) {
       s.lastTalk = m.ply;
       B.push(wait(500));
       if (m.cls === 'miss' && this.chance(0.6)) B.push(say('missed'));
@@ -688,6 +733,69 @@ export class EvilBrain {
   // The drill
   // ------------------------------------------------------------------
 
+  /** After a terrible move, now and then: does the player even know what is standing there? */
+  private quiz(m: Moment): Beat[] {
+    const open = (['piece', 'square'] as const).filter((id) => this.asked(id) < (id === 'piece' ? 2 : 1));
+    if (!open.length || !this.chance(QUIZ)) return [];
+    // The very piece or the very square of that move.
+    return [this.pick(open) === 'piece' ? this.askPiece(m.fen, m.me, m.to) : this.askSquare('square', undefined, m.to)];
+  }
+
+  /** Never with a scare close by: this is a scene of its own. And not when he is about to win on the spot. */
+  private losesIt(m: Moment): boolean {
+    const s = this.state;
+    if (s.mad >= MAX_MAD || m.ply < 10 || m.mateIn !== null || m.ply - s.lastScare < 4) return false;
+    const p = Math.max(m.cls === 'blunder' ? MAD.blunder : 0, s.bad >= 3 ? MAD.run : 0);
+    return p > 0 && this.chance(p);
+  }
+
+  private goMad(out: Reaction, m: Moment): Reaction {
+    const s = this.state;
+    s.mad++;
+    s.lastTalk = s.lastScare = m.ply;
+    this.vent();
+    out.before.push(wait(500), { do: 'mad', sq: m.to, shows: this.lesson(m) });
+    return this.darken(out);
+  }
+
+  /** From the very beginning: a piece or two, and then not even that. */
+  private lesson(m: Moment): Show[] {
+    const player = other(m.me);
+    const spots = this.shuffle([...MIDDLE]);
+    const patience = 3800;
+    const all: PieceType[] = ['p', 'n', 'b', 'r', 'q', 'k'];
+    const name = (id: 'madpiece' | 'madpiece2', type: PieceType, color: Color): Show => {
+      const answers = this.shuffle([type, ...this.shuffle(all.filter((t) => t !== type)).slice(0, 2)]).map((t) => ({ id: t, piece: t }));
+      return { sq: spots.pop()!, piece: { type, color }, q: this.ofLesson(id, answers, type, patience) };
+    };
+    // The piece of that move comes first.
+    const shows = [name('madpiece', m.piece, player)];
+    if (this.chance(0.5)) shows.push(name('madpiece2', this.pick(all.filter((t) => t !== m.piece)), this.pick(['w', 'b'] as const)));
+    else {
+      const type = this.pick(['n', 'b', 'r', 'q'] as const);
+      const sq = spots.pop()!;
+      const board: Position['board'] = new Map([[sq, { type, color: player }]]);
+      const [yes, no] = [true, false].map((want) => this.shuffle(SQUARES.filter((x) => x !== sq && isAttacked(board, x, player) === want)));
+      const answers = this.shuffle([yes[0], no[0], no[1]]).map((x) => ({ id: x, text: x }));
+      shows.push({ sq, piece: { type, color: player }, q: this.ofLesson('madreach', answers, yes[0], patience + 1500) });
+    }
+    if (this.chance(0.7)) {
+      const sq = spots.pop()!;
+      shows.push({ sq, q: { ...this.ofLesson('madsquare', this.squareAnswers(sq), sq, patience), mark: sq } });
+    } else shows.push({ sq: spots.pop()!, q: this.ofLesson('madcount', this.shuffle(['32', '64', '100']).map((x) => ({ id: x, text: x })), '64', patience) });
+    return shows;
+  }
+
+  private ofLesson(id: keyof typeof LESSON, answers: Answer[], right: string, patience: number): Question {
+    this.state.asked[id] = this.asked(id) + 1;
+    return { id, line: { key: LESSON[id] }, answers, right, patience, once: true };
+  }
+
+  /** What he makes of the lesson, just before everything comes back. */
+  lessonOver(right: number, all: number): Beat[] {
+    return [say(right === all ? 'madKnows' : 'madFails')];
+  }
+
   private askPiece(fen: string, me: Color, prefer?: string): Beat {
     const board = parseFen(fen).board;
     const player = other(me);
@@ -699,15 +807,18 @@ export class EvilBrain {
     return this.ask({ id: 'piece', line: { key: 'askPiece' }, mark: sq, answers, right: type, patience: 6000, data: { piece: type } });
   }
 
-  private askSquare(id: 'square' | 'square2', not?: string): Beat {
-    const pool = SQUARES.filter((s) => s !== not);
-    const sq = this.pick(pool);
-    // Close calls: a neighbor and the mirror image.
+  /** The square and two close calls: a neighbor and the mirror image. */
+  private squareAnswers(sq: string): Answer[] {
     const f = sq.charCodeAt(0);
     const r = Number(sq[1]);
     const near = String.fromCharCode(f < 104 ? f + 1 : f - 1) + r;
     const mirror = String.fromCharCode(97 + 104 - f) + (9 - r);
-    const answers = this.shuffle([...new Set([sq, near, mirror])]).map((s) => ({ id: s, text: s }));
+    return this.shuffle([...new Set([sq, near, mirror])]).map((s) => ({ id: s, text: s }));
+  }
+
+  private askSquare(id: 'square' | 'square2', not?: string, prefer?: string): Beat {
+    const sq = prefer ?? this.pick(SQUARES.filter((s) => s !== not));
+    const answers = this.squareAnswers(sq);
     return this.ask({ id, line: { key: id === 'square' ? 'askSquare' : 'askSquare2' }, mark: sq, answers, right: sq, patience: 6000, data: { sq } });
   }
 
@@ -720,6 +831,7 @@ export class EvilBrain {
     const s = this.state;
     if (a === null) {
       this.provoke(6);
+      if (q.id in LESSON) return [say('madSilent')];
       if (q.id === 'goodbad' || q.id === 'goodbad2' || q.id === 'moves') return [say('iAnswered')];
       if (q.id === 'win' || q.id === 'win2') return [say('winBad')];
       if (q.id === 'upset' || q.id === 'care') return [say('upsetIcy')];
@@ -730,6 +842,15 @@ export class EvilBrain {
     }
     const right = q.right !== undefined && a === q.right;
     switch (q.id) {
+      case 'madpiece':
+      case 'madpiece2':
+      case 'madreach':
+      case 'madsquare':
+      case 'madcount':
+        // Right: the next one, at once.
+        if (right) return [];
+        this.provoke(4);
+        return [say('madWrong')];
       case 'elo':
         return [say(a === 'low' ? 'eloLow' : a === 'mid' ? 'eloMid' : a === 'high' ? 'eloHigh' : 'eloDunno')];
       case 'goodbad':
@@ -920,14 +1041,14 @@ export class EvilBrain {
   }
 
   /**
-   * One he has not used in this game, if there is one, and out of those one of
-   * the ones the player saw longest ago. So all of them get their turn.
+   * One he has not used in this game, and out of those one of the ones the
+   * player saw longest ago. So all of them get their turn. Only his mouth may
+   * come back.
    */
   private pickScare(kinds: readonly Loud[]): Loud {
     const used = this.state.scares;
     const fresh = kinds.filter((k) => !used.includes(k));
-    const other = kinds.filter((k) => k !== used[used.length - 1]);
-    const open = [...(fresh.length ? fresh : other.length ? other : kinds)];
+    const open: Loud[] = fresh.length ? [...fresh] : ['maw'];
     const seen = memory().scares;
     const never = open.filter((k) => !seen.includes(k));
     open.sort((a, b) => seen.indexOf(a) - seen.indexOf(b));
@@ -1019,17 +1140,14 @@ export class EvilBrain {
   private drill(o: OwnMove): Beat[] {
     const board = parseFen(o.fen).board;
     const own = [...board].filter(([, p]) => p.color !== o.me && p.type !== 'k');
-    const open = (['square', 'piece', 'shade', 'left', 'favorite', 'choose'] as const).filter((id) => {
+    const open = (['shade', 'left', 'favorite', 'choose'] as const).filter((id) => {
       if (this.asked(id)) return false;
-      if (id === 'square' || id === 'piece') return o.ply >= 14;
       if (id === 'left') return own.length <= 11 && own.length >= 3;
       if (id === 'choose') return own.filter(([, p]) => p.type !== 'p').length >= 2;
       return true;
     });
     if (!open.length) return [];
     const id = this.pick(open);
-    if (id === 'square') return [wait(300), this.askSquare('square')];
-    if (id === 'piece') return [wait(300), this.askPiece(o.fen, o.me)];
     if (id === 'shade') {
       const sq = this.pick(SQUARES);
       const light = (sq.charCodeAt(0) - 97 + Number(sq[1])) % 2 === 0;

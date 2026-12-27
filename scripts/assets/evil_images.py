@@ -24,6 +24,8 @@ SOURCES = {
     "beam": "avatar_beam_1024.png",
     "gape": "avatar_gape_1024.png",
     "lamps": "avatar_lamps_1024.png",
+    "mad": "avatar_mad_1024.png",
+    "teacher": "avatar_teacher_1024.png",
 }
 OLD_GLASS = "avatar_glass_1024.png"
 OLD_KING = "avatar_king_1024.png"
@@ -31,6 +33,8 @@ OLD_EYE = "avatar_eye_1024.png"
 # The jump: two moments of the same mouth, and the way down. Shown larger than the rest, so kept as they are.
 JUMP = {"maw": "scene_maw_1024.png", "maw2": "scene_maw2_1024.png", "throat": "scene_throat_1024.png"}
 OTHER = "avatar_maw_1024.png"
+# Fingers over the edge of the board (the top border of the picture is that edge).
+HAND = "hand_edge_1024.png"
 EYES = ((0.3965, 0.378), (0.6035, 0.378))
 
 
@@ -307,7 +311,7 @@ def main():
     pic = {name: load(src, file) for name, file in SOURCES.items()}
     pic["smile"] = lenses(pic["stare"], pic["lamps"])
     pic["broken"] = porcelain(pic["beam"])
-    for name in ("idle", "stare", "smile", "grin", "beam", "gape", "lamps", "broken"):
+    for name in ("idle", "stare", "smile", "grin", "beam", "gape", "lamps", "mad", "teacher", "broken"):
         image(pic[name]).resize((640, 640), Image.LANCZOS).save(os.path.join(out, name + ".webp"), quality=84, alpha_quality=90, method=6)
     scenes = {
         "dark": dark(pic["beam"]),
@@ -321,6 +325,10 @@ def main():
         image(a[..., :3] if name == "throat" else jump(a)).save(os.path.join(out, name + ".webp"), quality=84, method=6)
     # The portrait that is there for the blink of an eye.
     image(load(src, OTHER)).resize((640, 640), Image.LANCZOS).save(os.path.join(out, "other.webp"), quality=84, alpha_quality=90, method=6)
+    # Little light reaches it, and least of all where it comes over the edge.
+    hand = cold(load(src, HAND, 1024), 0.45)
+    hand[..., :3] *= (0.42 + 0.5 * smooth(grid(1024)[1], 0.0, 0.5))[..., None]
+    image(hand).resize((512, 512), Image.LANCZOS).save(os.path.join(out, "hand.webp"), quality=84, alpha_quality=90, method=6)
     for name, a in scenes.items():
         image(a).resize((960, 960), Image.LANCZOS).save(os.path.join(out, name + ".webp"), quality=82, method=6)
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -39,11 +39,11 @@
         var update = 'Android System WebView / browser';
         window.addEventListener('error', function (e) {
           if (/SyntaxError/.test(String(e && e.message))) {
-            hint('Oyun bu cihazda açılamadı: ' + update + ' güncelleyip tekrar dene. · The game cannot start here: update ' + update + ' and try again.');
+            hint('The game cannot start here: update ' + update + ' and try again.');
           }
         });
         setTimeout(function () {
-          hint('Yükleme uzun sürüyor. Açılmazsa ' + update + ' güncelle. · Loading is taking long. If it does not open, update ' + update + '.');
+          hint('Loading is taking long. If it does not open, update ' + update + '.');
         }, 40000);
       })();
     </script>

@@ -452,6 +452,20 @@ export class BoardView {
     view.zIndex = 10;
   }
 
+  /** Puts a piece on a square at once (its way there was animated by someone else). */
+  place(view: PieceView, to: string): void {
+    if (view.destroyed) return;
+    if (this.pieces.get(view.square) === view) this.pieces.delete(view.square);
+    const there = this.pieces.get(to);
+    if (there && there !== view) there.destroy({ children: true });
+    view.square = to;
+    this.pieces.set(to, view);
+    const p = this.stage.squareCenter(to);
+    view.position.set(p.x, p.y);
+    view.setLift(0);
+    view.zIndex = 10;
+  }
+
   /**
    * Spins every piece half a turn in place, so the set turns to face the
    * player across the table. The caller then switches the stage view

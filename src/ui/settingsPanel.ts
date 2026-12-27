@@ -394,8 +394,8 @@ export function openSettings(onClose?: () => void): void {
             ),
           ),
         )),
-        segmented<Settings['captionLang']>(t('sCaptionLang'), [['tr', 'Türkçe'], ['en', 'English'], ['mix', t('sMix')]], () => s().captionLang, (v) => settings.update({ captionLang: v })),
-        segmented<Settings['lang']>(t('sUiLang'), [['tr', 'Türkçe'], ['en', 'English']], () => s().lang, (v) => {
+        segmented<Settings['captionLang']>(t('sCaptionLang'), [['en', 'English'], ['tr', 'Türkçe'], ['mix', t('sMix')]], () => s().captionLang, (v) => settings.update({ captionLang: v })),
+        segmented<Settings['lang']>(t('sUiLang'), [['en', 'English'], ['tr', 'Türkçe']], () => s().lang, (v) => {
           settings.update({ lang: v });
           render();
         }),

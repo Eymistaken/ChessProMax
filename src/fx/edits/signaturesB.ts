@@ -300,7 +300,7 @@ async function crownEyes(c: EditCtx): Promise<void> {
       king.x = kx + Math.sin(raw * 9) * S * 0.002;
     }, E.linear);
     await capP;
-  }, 'hard');
+  }, 'hard', 0xaab4d8);
   eyes.destroy();
   done();
 }
@@ -403,7 +403,7 @@ async function judgment(c: EditCtx): Promise<void> {
       }
     }, E.linear);
     await capP;
-  }, 'hard');
+  }, 'hard', 0xff3030);
   done();
 }
 
@@ -775,7 +775,7 @@ async function laser(c: EditCtx): Promise<void> {
   const thick = S * 0.05;
   const lw = Math.max(2, S * 0.006);
   await cut(fx, root, async () => {
-    fx.sfx('riser', { gain: 0.45 });
+    fx.sfx('riser', { gain: 0.45, hitIn: 420 });
     fx.sfx('lock', { gain: 0.5, delay: 120 });
     // Lock-on and charge.
     await clock.anim(420, (k) => {
@@ -1060,7 +1060,7 @@ async function omen(c: EditCtx): Promise<void> {
   const ux = dir.x / dl;
   const uy = dir.y / dl;
   await cut(fx, root, async () => {
-    fx.sfx('reverse', { gain: 0.6 });
+    fx.sfx('reverse', { gain: 0.6, hitIn: 360 });
     fx.sfx('braam', { gain: 0.5, delay: 200 });
     const text = c.card?.title ?? pick(['AN OMEN.', 'THE SKY BLEEDS', 'IT BEGINS.', 'DOOM APPROACHES']);
     const capP = (async () => {
@@ -1168,7 +1168,7 @@ async function inkDream(c: EditCtx): Promise<void> {
       g1.alpha = 0.45 * k;
       g2.alpha = 0.45 * k;
     });
-    fx.sfx('reverse', { gain: 0.5 });
+    fx.sfx('reverse', { gain: 0.5, hitIn: 600 });
     await clock.anim(600, (k, raw) => drawInk(k, raw), E.inQuad);
     fx.audio.openFilter(60);
     fx.sfx('whoosh', { gain: 0.7 });
@@ -1386,7 +1386,7 @@ async function triptych(c: EditCtx): Promise<void> {
     // Tall: the title sits on the seam between the first two panels, clear of the pieces.
     const capY = tall ? bar + bandH : Math.max(H * 0.2, capHigh(fx));
     await fx.caption(c.card?.title ?? (c.heroType === 'n' ? 'KNIGHT FORK' : pick(['DOUBLE TROUBLE', 'TWO FOR ONE', 'CHOOSE.', 'FORKED.'])), pick(['stamp', 'slam', 'impact'] as const), { color: 0xffffff, accent: 0xff9f1c, hold: 700, y: capY });
-  }, 'hard');
+  }, 'hard', 0xffffff);
   done();
 }
 
@@ -1477,7 +1477,7 @@ async function heartMonitor(c: EditCtx): Promise<void> {
     }, E.linear);
     const text = c.card?.title ?? (mate ? pick(['FLATLINE.', 'NO PULSE.', 'TIME OF DEATH']) : pick(['STILL BREATHING', 'HEART RATE RISING', 'PULSE: CRITICAL']));
     await fx.caption(text, mate ? 'whisper' : 'type', { color: C.bone, accent: col, hold: 800, font: 'mono', y: Math.min(capLow(fx), base + amp * 0.9), size: mate ? 1.4 : 1 });
-  }, 'hard');
+  }, 'hard', 0x35ff7a);
   done();
 }
 
@@ -1628,7 +1628,7 @@ async function coronation(c: EditCtx): Promise<void> {
   const eyes = new EyeRig(root, hero, pieceSetOf(fx), promo, 0xffd36b, S * 0.028);
   await cut(fx, root, async () => {
     fx.sfx('choir', { gain: 0.6 });
-    fx.sfx('riser', { gain: 0.4 });
+    fx.sfx('riser', { gain: 0.4, hitIn: 990 });
     const capP = (async () => {
       await clock.wait(500);
       await fx.storyCard(pc.card, 'trailer', { ...cardPos(fx, 'center', pc.y / H), hold: 900, sfx: false, accent: 0xffd36b });
@@ -1638,7 +1638,8 @@ async function coronation(c: EditCtx): Promise<void> {
       corona.alpha = 0.5 + 0.2 * k;
       eyes.update(k > 0.6 ? 1 : 0, k);
     }, E.outCubic);
-    fx.sfx('bell', { gain: 0.7 });
+    // The bell rings when the crown first touches (outBounce: a third of the way in).
+    fx.sfx('bell', { gain: 0.7, delay: 185 });
     await clock.anim(520, (k) => {
       crown.y = mix(-ch * 0.2, crownY, k);
       crown.rotation = (1 - k) * 0.25;
@@ -1684,7 +1685,7 @@ async function ghostPassant(c: EditCtx): Promise<void> {
   ghost.alpha = 0;
   fx.stage.overFx.addChild(ghost);
   const untrack = fx.track(() => !ghost.destroyed && ghost.destroy({ children: true }));
-  fx.sfx('reverse', { gain: 0.5 });
+  fx.sfx('reverse', { gain: 0.5, hitIn: 540 });
   void fx.grade('cold', 1600, 0.8);
   void fx.focus({ x: (pg.x + pc.x) / 2, y: (pg.y + pc.y) / 2 }, 1.45, 320, E.outExpo);
   await clock.anim(240, (k) => {

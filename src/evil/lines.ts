@@ -24,9 +24,10 @@ export type Lang = 'tr' | 'en';
  * idle: the plain look (while he rests it is replaced by a worse one the darker
  * it gets, see panel.ts). stare: the same with pinprick pupils. smile: lips
  * closed. grin, beam: teeth, more and more of them. gape: the mouth wide open,
- * for shouts. lamps: the eyes are lit, before a shot. broken: he lost.
+ * for shouts. lamps: the eyes are lit, before a shot. mad and teacher: when he
+ * wipes the board and asks what a pawn is. broken: he lost.
  */
-export type Face = 'idle' | 'stare' | 'smile' | 'grin' | 'beam' | 'gape' | 'lamps' | 'broken';
+export type Face = 'idle' | 'stare' | 'smile' | 'grin' | 'beam' | 'gape' | 'lamps' | 'mad' | 'teacher' | 'broken';
 
 /**
  * calm: slow and cold. question: quick and sharp. shout: all of it at once,
@@ -131,10 +132,23 @@ const bank = {
   askPiece: L('question', 'stare', 'Bu hangi taş?', 'What piece is this?'),
   pieceRight: L('shout', 'gape', ['O zaman neden orada duruyor?', 'O zaman neden ona öyle davranıyorsun?'], ['Then why is it standing there?', 'Then why do you treat it like that?']),
   pieceWrong: L('disgust', 'stare', ['O bir {piece}. ~ Satranç oynamayı *biliyor* musun sen?', '{piece|Name}. ~ Adını bile *bilmiyorsun.*'], ['That is a {piece}. ~ Can you *even* play chess?', 'A {piece}. ~ You do not *even* know its name.']),
-  askSquare: L('question', 'idle', 'Bu ne?', 'What is that?'),
+  askSquare: L('question', 'idle', ['Bu hangi kare?', 'Bu ne?'], ['What square is this?', 'What is that?']),
   askSquare2: L('question', 'idle', 'Evet. ~ Peki *bu* ne?', 'Yes. ~ And what is *that?*'),
   squareRight: L('calm', 'idle', ['Demek tahtayı görüyorsun. ~ O zaman mazeretin kalmadı.', 'Doğru. ~ Şimdi oraya bakmadan oyna.'], ['So you can see the board. ~ Then you have no excuse.', 'Correct. ~ Now play without looking at it.']),
   squareWrong: L('disgust', 'stare', '{sq}. ~ Kenardaki harfler *süs* değil.', '{sq}. ~ The letters on the edge are not *decoration.*'),
+  // --- He loses his mind: an empty board, a few easy questions, and everything is back ---
+  madStart: L('shout', 'mad', ['Yeter! ~ Bu tahtayı hak etmiyorsun!', 'Dur! ~ En baştan öğreneceksin!', 'Ver şu taşları! ~ Hepsini!'], ['Enough! ~ You do not deserve this board!', 'Stop! ~ We start from nothing!', 'Give me those pieces! ~ All of them!']),
+  madClean: L('calm', 'smile', ['Bak. ~ Ne kadar temiz.', 'Boş. ~ Planın gibi.', 'Böyle daha iyi. ~ Şimdi söyle.'], ['Look. ~ So clean.', 'Empty. ~ Like your plan.', 'Better. ~ Now tell me.']),
+  madPiece: L('question', 'teacher', ['Bu hangi taş?', 'Bu ne?'], ['What piece is this?', 'What is this?']),
+  madPiece2: L('question', 'teacher', ['Peki *bu?*', 'Ya *bu?*'], ['And *this?*', 'And what is *this?*']),
+  madReach: L('question', 'teacher', ['Buradan nereye gidebilir?', 'Nereye gider? ~ Göster.'], ['Where can it go from here?', 'Where does it go? ~ Show me.']),
+  madSquare: L('question', 'teacher', ['Bu hangi kare?', 'Peki bu kare?'], ['What square is this?', 'And this square?']),
+  madCount: L('question', 'teacher', ['Bu tahtada kaç kare var?', 'Kaç kare var? ~ Say.'], ['How many squares are on this board?', 'How many squares? ~ Count.']),
+  madWrong: L('disgust', 'stare', ['Hayır.', 'Yanlış.', '*Tabii* ki hayır.'], ['No.', 'Wrong.', 'Of *course* not.']),
+  madKnows: L('shout', 'gape', ['Hepsini biliyorsun! ~ O zaman neden böyle oynuyorsun?', 'Hepsi doğru! ~ Neden tahtada yapamıyorsun?'], ['You know all of it! ~ Then why do you play like that?', 'All correct! ~ So why not on the board?']),
+  madFails: L('disgust', 'stare', ['Önce bunu öğren. ~ *Sonra* hamle yap.', 'Bunu bilmeden ~ karşıma mı oturdun?'], ['Learn this first. ~ *Then* make a move.', 'You did not know that ~ and you sat down across from me?']),
+  madSilent: L('calm', 'smile', ['Boş tahtada bile ~ hamlen yok.', 'Sustun. ~ Taşlar geri dönsün o zaman.'], ['Even on an empty board ~ you have no move.', 'Nothing. ~ Then the pieces can come back.']),
+  madBack: L('calm', 'idle', ['Nerede kalmıştık?', 'Hiçbir şey olmadı. ~ Devam.', 'Evet. ~ Sıra bendeydi.'], ['Where were we?', 'Nothing happened. ~ Go on.', 'Yes. ~ It was my move.']),
   askShade: L('question', 'idle', 'Bakmadan söyle. ~ {sq} açık mı, ~ koyu mu?', 'Without looking. ~ Is {sq} light ~ or dark?'),
   shadeRight: L('calm', 'idle', ['Doğru. ~ Baktın.', 'Doğru. ~ İşine yaramayacak.'], ['Correct. ~ You looked.', 'Correct. ~ It will not help you.']),
   shadeWrong: L('disgust', 'stare', ['Yanlış. ~ Üstünde *oynuyorsun.*', 'Kareye bak. ~ Şimdi bana bak. ~ *Utan.*'], ['Wrong. ~ You are *playing* on it.', 'Look at the square. ~ Now look at me. ~ *Be ashamed.*']),

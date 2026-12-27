@@ -8,9 +8,9 @@ import type { Color, MotifHit, MotifType, MoveFacts, MoveVerdict, DramaReport, C
 import { novelty } from './edits/novelty.ts';
 import type { AppliedMove } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
-import type { Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
+import type { Lamp, Fx, Pt, CaptionStyle, GradeName } from './kit.ts';
 import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions.ts';
-import { clock, clamp, E, chance, lerp, pick, rand, snapAt, type Ease } from './tween.ts';
+import { clock, clamp, E, chance, lerp, pick, rand, slamAt, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
 import { blackCut, reticle, ribbons } from './shots.ts';
 
@@ -46,6 +46,8 @@ export interface MoveScene {
   bars?: boolean;
   /** Set by approach(): the tracking camera, handed over at the end of impact(). */
   cam?: CamTrack;
+  /** Set by approach(): the light waiting on the landing square; the hit takes it over. */
+  lamp?: Lamp;
   /**
    * Set by the director when a character intro card played right before this
    * move. The card was the build-up: preRoll() skips and the approach is a
@@ -54,7 +56,7 @@ export interface MoveScene {
   introPlayed?: boolean;
 }
 
-export type Approach = 'slide' | 'glide' | 'velocity' | 'hop' | 'snap' | 'dash' | 'blink' | 'float';
+export type Approach = 'slide' | 'glide' | 'velocity' | 'hop' | 'snap' | 'dash' | 'blink' | 'float' | 'tumble';
 export type PreRollKind = 'letterbox' | 'spot' | 'zoom' | 'tension' | 'none' | 'black' | 'predrop' | 'crash3';
 export type Destroy = 'fade' | 'shatter' | 'disintegrate' | 'knockout' | 'crush' | 'burn' | 'explode' | 'vaporize' | 'slice';
 
@@ -72,6 +74,18 @@ function pieceName(fx: Fx, t: string): string {
 function colors(s: MoveScene): readonly number[] {
   return SCHEMES[s.scheme];
 }
+
+/** The light a move throws on the board. A check keeps red for the king it hits. */
+function lightOf(s: MoveScene): number {
+  if (s.facts.isCheck) return LIME;
+  if (s.facts.motifs.some((m) => m.type === 'sacrifice')) return TEAL;
+  return colors(s)[0];
+}
+
+const LIME = 0xb2ff45;
+const TEAL = 0x38ffe8;
+/** Danger: a king in check, a piece under attack. */
+const ALERT = 0xff3226;
 
 const GRADES_BY_SCHEME: Record<SchemeName, GradeName[]> = {
   fire: ['redkeep', 'blood', 'warm', 'tealorange'],
@@ -220,6 +234,12 @@ function shoot(fx: Fx, shot: Shot, dur: number, ease: Ease = E.outExpo, cap = 52
   return fx.camMove({ cx: shot.cx, cy: shot.cy, zoom: shot.zoom, rot: shot.rot }, Math.min(dur, cap), ease);
 }
 
+/** Like shoot, but the camera keeps creeping in after it has arrived (for a shot that is held). */
+function shootHold(fx: Fx, shot: Shot, dur: number, ease: Ease = E.outExpo): void {
+  if (!fx.on.camera) return;
+  void fx.camPush({ cx: shot.cx, cy: shot.cy, zoom: shot.zoom, rot: shot.rot }, Math.min(dur, 520), ease);
+}
+
 /** Hard cut to a shot. Takes the camera: a move still running would pull it off the cut. */
 function cutTo(fx: Fx, shot: Shot): void {
   if (!fx.on.camera) return;
@@ -258,13 +278,16 @@ const TRACK_MAX_MS = 4000;
  * moving piece together with its destination (and the piece it takes, and the
  * castling rook), so it leads the piece instead of trailing it, the landing
  * square is in frame from the first frame, and the shot tightens onto the
- * landing as the gap closes. A frame far from where the camera stands (after
- * punch-ins on the mover, after a black card) is a cut, not a drift.
+ * landing as the gap closes. Only a move after a black card starts on a cut; a
+ * frame far from where the camera stands (after punch-ins on the mover) is a
+ * fast zoom that gathers speed and brakes, so the picture is never torn.
+ *
+ * `ease` (ms) makes the camera sail instead of snapping after the piece.
  *
  * It runs in the camera group (Fx.camAnim): a focus, camReset or shot started
  * meanwhile takes the camera over and ends the track.
  */
-function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boolean } = {}): CamTrack {
+function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boolean; ease?: number } = {}): CamTrack {
   liveTrack?.stop();
   const { fx, view } = s;
   if (!fx.on.camera) return { stop: () => {} };
@@ -279,12 +302,21 @@ function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boole
     return fitShot(fx, pts, maxZoom, { rot: o.rot, bars: s.bars });
   };
   const first = goal();
-  if (o.cut || Math.abs(Math.log(first.zoom / Math.max(0.1, cam.zoom))) > 0.3) cutTo(fx, first);
+  let ease = o.ease;
+  if (o.cut) cutTo(fx, first);
+  else if (!ease && Math.abs(Math.log(first.zoom / Math.max(0.1, cam.zoom))) > 0.3) {
+    ease = 75;
+    void fx.zoomBlur(s.from, 0.05, 200);
+  }
+  let t = 0;
   let live = true;
   void fx.camAnim(TRACK_MAX_MS, () => {
     if (!live) return;
     const g = goal();
-    const k = 1 - Math.exp(-clock.lastScaledDt / 65);
+    // A sailing camera gathers speed first: from rest it must not jump off.
+    t += clock.lastScaledDt;
+    const tau = ease ? ease * (1 + 2.5 * Math.exp(-t / 90)) : 65;
+    const k = 1 - Math.exp(-clock.lastScaledDt / tau);
     cam.cx += (g.cx - cam.cx) * k;
     cam.cy += (g.cy - cam.cy) * k;
     cam.rot += (g.rot - cam.rot) * k;
@@ -297,9 +329,9 @@ function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boole
   const untrack = fx.track(() => {
     live = false;
   });
-  const t: CamTrack = {
+  const track: CamTrack = {
     stop() {
-      if (liveTrack === t) liveTrack = null;
+      if (liveTrack === track) liveTrack = null;
       untrack();
       if (!live) return;
       live = false;
@@ -307,8 +339,8 @@ function trackShot(s: MoveScene, maxZoom: number, o: { rot?: number; cut?: boole
       void shoot(fx, goal(), 140, E.outCubic);
     },
   };
-  liveTrack = t;
-  return t;
+  liveTrack = track;
+  return track;
 }
 
 /** Roll for a shot centered on `p`: smaller when `p` sits near a screen edge, so it can't roll out. */
@@ -333,8 +365,11 @@ export function chooseApproach(s: MoveScene): Approach {
   const quick = !!s.introPlayed;
   if (lv <= 0) return 'slide';
   if (lv === 1) return fresh<Approach>('approach', [['slide', 6], ['velocity', 2], ['hop', knight ? 3 : 0.5]]);
-  if (lv === 2) return fresh<Approach>('approach', [['velocity', 4], ['hop', knight ? 4 : 1], ['snap', 2], ['dash', 2], ['slide', 1]]);
+  // A piece that turns over in the air needs room to do it: not a single step.
+  const far = Math.hypot(s.to.x - s.view.x, s.to.y - s.view.y) / s.fx.sq >= 1.9;
+  if (lv === 2) return fresh<Approach>('approach', [['velocity', 4], ['hop', knight ? 4 : 1], ['snap', 2], ['dash', 2], ['slide', 1], ['tumble', knight ? 6 : 0]]);
   return fresh<Approach>('approach', [
+    ['tumble', quick ? 0 : knight ? 11 : far ? 6 : 1.5],
     ['glide', quick ? 0 : 3],
     // Velocity covers 80% of the way in its first 140 ms: right after a cut (and
     // under the black card's closing flash) the eye has not found the board yet.
@@ -362,7 +397,82 @@ const TRACK_ZOOM: Record<Approach, number> = {
   dash: 1.4,
   blink: 1.45,
   float: 1.35,
+  tumble: 1.5,
 };
+
+/** How long the piece is in the air, and how much of that is the fall (ms). */
+function airTime(lv: number): number {
+  return lv >= 4 ? 1060 : lv === 3 ? 880 : 640;
+}
+const FALL_MS = 66;
+
+/**
+ * The piece leaves the board as a solid object: it rises toward the viewer,
+ * turns over once in the air (slower at the top, so its edge can be seen) while
+ * everything under it sinks into the dark, and then slams down in four frames.
+ */
+async function tumble(s: MoveScene): Promise<void> {
+  const { fx, board, view } = s;
+  const lv = s.level;
+  const S = fx.sq;
+  const dur = airTime(lv);
+  const start = { x: view.x, y: view.y };
+  const away = s.to.x - start.x;
+  const side = Math.sign(away) || (chance(0.5) ? 1 : -1);
+  const rise = lv >= 4 ? 1.25 : lv === 3 ? 1.05 : 0.7;
+  const fall = 1 - FALL_MS / dur;
+  const { piece, shadow, done } = fx.solid(view);
+  piece.edge = mixColor(0x20242c, lightOf(s), 0.35);
+  void fx.dim(lv >= 3 ? 0.66 : 0.42, dur * 0.5, E.inOutSine);
+  fx.burst(start, 'dust', [], 0.6);
+  fx.sfx('swoosh', { gain: 0.5, hitIn: 90, rate: 0.9 });
+  fx.sfx('reverse', { gain: 0.34 + lv * 0.05, hitIn: dur });
+  if (lv >= 3) fx.audio.lowpass(620, dur * 0.4);
+  let bright = false;
+  const base = lv >= 3 ? 0.55 : 0.4;
+  await clock.anim(dur, (_k, raw) => {
+    if (view.destroyed) return done();
+    const fly = Math.min(1, raw / fall);
+    const down = raw <= fall ? 0 : (raw - fall) / (1 - fall);
+    const soft = fly * fly * (3 - 2 * fly);
+    // Up at once, a long float at the top, down in a blink.
+    const up = E.outCubic(Math.min(1, fly / 0.42)) * (0.94 + 0.06 * Math.sin(Math.PI * fly));
+    const h = up * (1 - down * down);
+    const way = E.inOutSine(fly) * 0.88 + 0.12 * down;
+    const x = start.x + (s.to.x - start.x) * way;
+    const y = start.y + (s.to.y - start.y) * way;
+    // One whole turn, half as fast at the top as at the ends.
+    const w = lerp(fly, soft, 0.6);
+    const turn = (w + (0.5 * Math.sin(2 * Math.PI * w)) / (2 * Math.PI)) * 0.93 + 0.07 * down;
+    const hang = Math.sin(Math.PI * fly) * (1 - down);
+    piece.pose({
+      x,
+      y: y - h * S * 0.36,
+      scale: 1 + rise * h,
+      ry: side * Math.PI * 2 * turn,
+      rx: 0.4 * hang,
+      rz: side * 0.24 * hang,
+    }, 0.82 + 0.18 * (1 - hang) + 0.25 * Math.max(0, (fly - 0.8) / 0.2));
+    shadow.position.set(x, y + S * 0.3);
+    shadow.width = S * (0.9 + 0.7 * h);
+    shadow.height = S * (0.4 + 0.25 * h);
+    shadow.alpha = 0.55 * (1 - 0.45 * h) * Math.min(1, fly * 6);
+    view.position.set(x, y - h * S * 0.2);
+    if (!bright && fly > 0.72) {
+      // The light swells in the last moment before the blow.
+      bright = true;
+      void s.lamp?.to(base + 0.4, dur * 0.28, E.inQuad);
+    }
+  }, E.linear);
+  done();
+  board.place(view, s.applied.ply.to);
+  if (lv >= 3) fx.audio.openFilter(60);
+}
+
+function mixColor(a: number, b: number, k: number): number {
+  const ch = (sh: number) => Math.round(((a >> sh) & 255) + (((b >> sh) & 255) - ((a >> sh) & 255)) * k);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
 
 export async function approach(s: MoveScene, style: Approach): Promise<void> {
   const { fx, board, view } = s;
@@ -377,43 +487,62 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
   // track the piece: the landing square is in frame before the piece leaves.
   if (lv >= 3 || moved || (lv === 2 && style === 'snap')) {
     const zoom = lv >= 3 ? TRACK_ZOOM[style] + (style === 'glide' ? lv * 0.03 : 0) : 1.2;
-    const rot = style === 'glide' || style === 'float' ? rand(-0.04, 0.04) : 0;
-    s.cam = trackShot(s, zoom, { rot, cut: s.pre === 'black' || s.pre === 'crash3' || style === 'dash' });
+    // In the air the board leans with the piece, and the roll rights itself on the way down.
+    const rot = style === 'glide' || style === 'float' ? rand(-0.04, 0.04) : style === 'tumble' ? rand(0.05, 0.09) * (chance(0.5) ? 1 : -1) : 0;
+    s.cam = trackShot(s, zoom, { rot, ease: style === 'tumble' ? 150 : undefined, cut: s.pre === 'black' || style === 'dash' });
   }
   const rookP = moveRook(s, style === 'slide' ? 220 : 360);
+  if (lv >= 2) {
+    // The landing square lights up first: the eye is there before the piece.
+    s.lamp = fx.lamp(to, lightOf(s));
+    // Without the dark around it, added light only bleaches a light square: paint the square instead.
+    if (lv === 2 && style !== 'tumble') s.lamp.sink();
+    void s.lamp.to(lv >= 3 ? 0.55 : 0.4, style === 'tumble' ? 420 : 200, E.outQuad);
+    if (lv >= 3 && style !== 'tumble') void fx.dim(0.34, 220);
+  }
   switch (style) {
+    case 'tumble':
+      await tumble(s);
+      break;
     case 'slide':
-      await board.moveView(view, to, { dur: Math.min(260, 140 + dist * 22), ease: E.outCubic, lift: 0.15 });
+      await board.moveView(view, to, { dur: Math.min(260, 140 + dist * 22), ease: lv >= 2 ? E.charge : E.outCubic, lift: 0.15 });
       break;
     case 'velocity': {
       const stop = fx.trail(view, cols[0], 22, 220, 0.4);
       fx.sfx('swoosh', { gain: 0.6 });
-      await board.moveView(view, to, { dur: 400, ease: E.velocity, lift: 0.5 });
+      await board.moveView(view, to, { dur: 330, ease: E.charge, lift: 0.5 });
       stop();
       break;
     }
     case 'hop': {
       fx.burst(s.from, 'dust', [], 0.6);
       fx.sfx('whoosh', { gain: 0.45, rate: 1.2 });
-      await board.moveView(view, to, { dur: Math.min(560, 400 + dist * 20), ease: E.inOutCubic, arc: 0.9 + dist * 0.1, lift: 1 });
+      await board.moveView(view, to, { dur: Math.min(560, 400 + dist * 20), ease: E.inOutSine, arc: 0.9 + dist * 0.1, lift: 1 });
       break;
     }
     case 'glide': {
       // Speed ramp: the piece crosses the board at full speed and the last
       // stretch into the landing plays in slow motion, with the camera already on it.
       fx.audio.lowpass(700, 300);
-      fx.sfxScaled('riser', { gain: 0.5 });
+      // The slow motion near the end stretches the 420 ms to about 600.
+      fx.sfx('riser', { gain: 0.5, hitIn: 600 });
       const stop = fx.trail(view, cols[1] ?? cols[0], 30, 380, 0.35);
       let ramped = false;
+      let released = false;
       await board.moveView(view, to, {
         dur: 420,
-        ease: E.inOutSine,
+        ease: E.charge,
         lift: 0.9,
         arc: 0.25,
         onFrame: (_x, _y, k) => {
-          if (!ramped && k > 0.55) {
+          if (!ramped && k > 0.4) {
             ramped = true;
             void fx.slowmo(0.45, 90);
+          }
+          // Out of the slow motion again for the last stretch: it lands at speed.
+          if (ramped && !released && k > 0.72) {
+            released = true;
+            void fx.speed(1, 60);
           }
         },
       });
@@ -423,10 +552,9 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
       break;
     }
     case 'snap': {
-      fx.sfx('reverse', { gain: 0.6 });
-      // A short creep (E.snap creeps for 70% of the time), then the snap.
-      await board.moveView(view, to, { dur: 420, ease: (t) => snapAt(t, 0.5), lift: 0.8 });
-      fx.hitStop(70);
+      fx.sfx('reverse', { gain: 0.6, hitIn: 420 });
+      // A creep, then the snap: it hits the square at full speed.
+      await board.moveView(view, to, { dur: 420, ease: (t) => slamAt(t, 0.7), lift: 0.8 });
       break;
     }
     case 'dash': {
@@ -435,7 +563,7 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
       void fx.whip(-dx * 0.15, -dy * 0.15, 240);
       fx.sfx('swoosh', { gain: 0.8, rate: 1.15 });
       if (fx.on.particles) fx.wp.emit({ shape: 'streak', x: view.x, y: view.y, toX: s.to.x, toY: s.to.y, count: 18, speed: [10, 60], life: [200, 380], size: [0.6, 1.1], colors: [...cols], align: true, angle: Math.atan2(dy, dx), cone: 0.1 });
-      await board.moveView(view, to, { dur: 150, ease: E.outExpo, lift: 0.3 });
+      await board.moveView(view, to, { dur: 130, ease: E.inQuad, lift: 0.3 });
       break;
     }
     case 'blink': {
@@ -453,7 +581,7 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
       break;
     }
     case 'float': {
-      fx.sfx('reverse', { gain: 0.55 });
+      fx.sfx('reverse', { gain: 0.55, hitIn: 730 });
       const start = { x: view.x, y: view.y };
       const rise = fx.sq * 0.5;
       view.zIndex = 60;
@@ -466,13 +594,18 @@ export async function approach(s: MoveScene, style: Approach): Promise<void> {
         if (view.destroyed) return;
         view.position.set(start.x + (s.to.x - start.x) * k, start.y - rise + (s.to.y - start.y) * k);
       }, E.inOutCubic);
-      await clock.wait(60);
+      // A last small rise over the square, never a hang: then the drop.
+      const top = rise + fx.sq * 0.07;
+      await clock.anim(90, (k) => {
+        if (view.destroyed) return;
+        view.position.set(s.to.x, s.to.y - rise - (top - rise) * k);
+      }, E.outSine);
       // Drop from the hover (the lift eases out with the fall instead of popping).
-      await clock.anim(120, (k) => {
+      await clock.anim(100, (k) => {
         if (view.destroyed) return;
         view.setLift(1.3 * (1 - k));
-        view.position.set(s.to.x, s.to.y - rise * (1 - k));
-      }, E.inQuad);
+        view.position.set(s.to.x, s.to.y - top * (1 - k));
+      }, E.inCubic);
       await board.moveView(view, to, { dur: 1 });
       break;
     }
@@ -518,7 +651,7 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       fx.burst(at, 'sparks', cols, 0.8);
       break;
     case 'disintegrate':
-      fx.sfx('reverse', { gain: 0.4, rate: 1.4 });
+      fx.sfx('reverse', { gain: 0.4, rate: 1.4, hitIn: 260 });
       void fx.disintegrate(v, { x: dir.x || 1, y: -0.7 });
       break;
     case 'knockout':
@@ -562,8 +695,7 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       const a = rand(-0.8, 0.8);
       const len = fx.sq * 1.6;
       void fx.beam({ x: at.x - Math.cos(a) * len, y: at.y - Math.sin(a) * len }, { x: at.x + Math.cos(a) * len, y: at.y + Math.sin(a) * len }, 0xffffff, 260, 0.08);
-      fx.hitStop(60);
-      await clock.wait(60);
+      await clock.wait(50);
       if (!v.destroyed) fx.shards.shatter(v.sprite.texture, at.x, at.y, v.baseSize, { grid: 2, power: 0.6, dirX: Math.sin(a), dirY: -Math.cos(a), life: 700 });
       if (!v.destroyed) v.destroy({ children: true });
       break;
@@ -635,32 +767,40 @@ export async function impact(s: MoveScene): Promise<void> {
     fx.burst(s.to, 'dust', [], 0.5 + lv * 0.15);
     signatureLanding(s);
     if (lv >= 2) {
+      const light = lightOf(s);
+      // Dark, then all of the light in one frame, then both die away.
+      fx.strike(s.to, light, 0.35 + lv * 0.17);
+      const lamp = s.lamp;
+      s.lamp = undefined;
+      if (lamp) {
+        lamp.sink();
+        void lamp.to(1 + lv * 0.08, 1).then(() => lamp.off(620 + lv * 80));
+      } else if (lv >= 3 && !s.view.destroyed) fx.squareLight(s.view, light, { intensity: 0.5, holdMs: 620 });
       fx.kick(0, fx.sq * 0.06 * lv);
       fx.shake(0.12 + lv * 0.06);
       void fx.ring(s.to, colors(s)[0], 1.5 + lv * 0.4, 420);
       if (cap || lv >= 3) fx.sfx(big ? 'boom' : 'impact', { gain: 0.45 + lv * 0.08 });
+      // Every big hit stands on a low note.
+      if (lv >= 4 && !big) fx.sfx('boom', { gain: 0.35 + lv * 0.05, rate: 0.85 });
     }
     if (lv >= 3) {
-      fx.hitStop(55 + lv * 15);
+      // The brightest frame stands for a blink; longer reads as the picture hanging.
+      fx.hitStop(20 + lv * 6);
       // A light, short radial blur: the landing and the piece it takes must stay
       // readable (on a phone a stronger one smears the whole board for two frames).
       void fx.zoomBlur(s.to, 0.05 + lv * 0.012, 200);
       // A zoom pulse on top of the camera (Fx.bump never touches the tracking shot's zoom).
       void fx.bump(0.04 + lv * 0.01, 260);
-      if (chance(0.5)) void fx.rgbSplit(6 + lv * 2, 260);
-      else void fx.bulge(s.to, 0.28, 260);
       // The pre-roll ducked the music for the build-up: the hit releases it.
       fx.audio.unduck(350);
     }
     if (lv >= 4) {
       // In proportion to the board: a fixed 40 px wave swallows a phone's 46 px
       // square, and the piece that just landed shrinks to a dot under it.
-      void fx.shockwave(s.to, { amplitude: fx.sq * (0.28 + lv * 0.05), dur: 700 });
+      void fx.shockwave(s.to, { amplitude: fx.sq * (0.2 + lv * 0.04), dur: 700 });
       // A mate's finale plays its own impact frames: stacking both blanks the board
       // for about 300 ms right when the mating piece lands.
-      if (facts.isMate) { /* the finale flashes */ }
-      else if (chance(0.45)) void fx.impactFrames(2 + (lv === 5 ? 1 : 0));
-      else void fx.flash(colors(s)[0], 0.35, 220);
+      if (!facts.isMate && chance(0.35)) void fx.impactFrames(2);
       fx.burst(s.to, chance(0.5) ? 'sparks' : 'rays', colors(s), 1);
     }
     await destroyP;
@@ -669,6 +809,8 @@ export async function impact(s: MoveScene): Promise<void> {
   } finally {
     track?.stop();
     s.cam = undefined;
+    s.lamp?.off(260);
+    s.lamp = undefined;
   }
 }
 
@@ -680,37 +822,83 @@ function motif(s: MoveScene, ...types: MotifType[]): MotifHit | undefined {
   return s.facts.motifs.find((m) => types.includes(m.type));
 }
 
+/**
+ * The fork as one picture: the board goes dark, and in a single frame the
+ * attacker's square and the square of everything it attacks are the only lights.
+ */
+async function forkLamps(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork' | 'familyFork'): Promise<void> {
+  const { fx } = s;
+  const royal = kind !== 'fork';
+  const targets = hit.targets.map((t) => fx.center(t));
+  const all = [s.to, ...targets];
+  const wide = fitShot(fx, all, royal ? 1.55 : 1.45, { rot: rollFor(fx, s.to, rand(0.03, 0.06) * (chance(0.5) ? 1 : -1)), bars: s.bars });
+  fx.audio.duck(0.5, 160);
+  fx.sfx('reverse', { gain: 0.5, hitIn: 300 });
+  // The push carries on under the light, it does not stop for it.
+  void shoot(fx, wide, 520, E.inOutCubic);
+  await fx.dim(0.78, 300, E.inOutSine);
+  // The pieces of the fork stand above the dark and the light: crisp on their squares.
+  const raised = [s.applied.ply.to, ...hit.targets].map((q) => s.board.pieceAt(q)).filter((v): v is PieceView => !!v).map((v) => fx.raise(v));
+  const own = fx.lamp(s.applied.ply.to, TEAL);
+  void own.to(1.3, 1).then(() => own.to(0.8, 380));
+  const lights = hit.targets.map((t) => fx.lamp(t, ALERT));
+  for (const l of lights) void l.to(1.35, 1).then(() => l.to(0.85, 380));
+  void fx.jolt(s.to, 0.8, 420);
+  fx.shake(0.35);
+  fx.sfx('impact', { gain: 0.8 });
+  fx.sfx('boom', { gain: 0.6, rate: 0.85 });
+  if (royal) fx.sfx('braam', { gain: 0.6 });
+  for (const t of hit.targets) {
+    const v = s.board.pieceAt(t);
+    if (v) void fx.recoil(v, s.to, 0.8);
+  }
+  void fx.danger(targets[0], ALERT, 900, 2);
+  await fx.wait(260);
+  // Still pushing in while the word stands.
+  void shoot(fx, { ...wide, zoom: wide.zoom * 1.05, rot: wide.rot * 0.5 }, 1400, E.outQuad, 1400);
+  const { color } = captionColor(s);
+  const pos = captionPos(s, s.to, wide);
+  await fx.caption(cap(s, kind), royal ? freshStyle(['trailer', 'impact', 'stack', 'split'] as CaptionStyle[]) : freshStyle(AGGRESSIVE), { color, accent: ALERT, hold: royal ? 700 : 480, y: pos.y });
+  own.off(380);
+  for (const l of lights) l.off(380);
+  void fx.dim(0, 380).then(() => raised.forEach((down) => down()));
+  fx.audio.unduck(400);
+}
+
 async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork' | 'familyFork'): Promise<void> {
   const { fx } = s;
   const cols = colors(s);
   const targets = hit.targets.map((t) => fx.center(t));
   const royal = kind !== 'fork';
-  const variant = fresh<'freeze' | 'pullback' | 'spot' | 'strobe'>('fork-variant', [
+  const variant = fresh<'lamps' | 'freeze' | 'pullback' | 'spot' | 'strobe'>('fork-variant', [
+    ['lamps', 6],
     ['freeze', 3],
     ['pullback', 3],
     ['spot', royal ? 3 : 1.5],
     ['strobe', fx.safe ? 0 : 1.5],
   ]);
+  if (variant === 'lamps') return forkLamps(s, hit, kind);
   fx.audio.duck(0.55, 160);
   // The light must reach every target, or the beams end in the dark.
   const reach = Math.max(0, ...targets.map((t) => Math.hypot(t.x - s.to.x, t.y - s.to.y) / fx.sq));
   if (variant === 'spot') void fx.spotlightOn(s.to, 0.85, Math.max(1.4, reach + 0.9));
   if (variant === 'freeze') {
     void fx.grade(royal ? 'redkeep' : gradeFor(s), 1500, 1, 80, 300);
-    fx.hitStop(160);
+    fx.hitStop(40);
   }
   // The attacker and every target in frame (the pull-back variant starts tight on the attacker).
   const all = [s.to, ...targets];
   const rot = rollFor(fx, s.to, rand(-0.05, 0.05));
   const wide = fitShot(fx, all, royal ? 1.55 : 1.4, { rot, bars: s.bars });
-  void shoot(fx, variant === 'pullback' ? fitShot(fx, [s.to], royal ? 1.8 : 1.6, { rot, bars: s.bars }) : wide, 260, E.outExpo);
+  shootHold(fx, variant === 'pullback' ? fitShot(fx, [s.to], royal ? 1.8 : 1.6, { rot, bars: s.bars }) : wide, 260, E.outExpo);
   fx.sfx('impact', { gain: 0.8 });
   fx.shake(0.4);
   const eyesOff = s.view.destroyed ? () => {} : fx.eyeGlow(s.view, royal ? 0xff2a2a : cols[0], { intensity: 1.1 });
   await fx.wait(180);
-  if (variant === 'pullback') void shoot(fx, fitShot(fx, all, 1.25, { bars: s.bars }), 380, E.inOutCubic);
+  if (variant === 'pullback') shootHold(fx, fitShot(fx, all, 1.25, { bars: s.bars }), 380, E.inOutCubic);
   // Beams (or a coach's marker) to every target, one by one.
   const markers = chance(0.35);
+  const lights: Lamp[] = [];
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     fx.sfx('zap', { gain: 0.55, rate: 1 + i * 0.12 });
@@ -718,9 +906,13 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
       void fx.markerArrow(s.applied.ply.to, hit.targets[i], i % 2 ? 0xff9f1c : 0xf03a3a, 1500, s.facts.piece === 'n');
       void fx.markerCircle(hit.targets[i], 0xf03a3a, 1500);
     } else void fx.beam(s.to, t, cols[0], 1100 - i * 120, 0.2);
-    void fx.squareFlash(hit.targets[i], C.red, 900, 0.55);
+    // The square lights up when the beam gets there and stays lit until the word is gone.
+    const lit = fx.lamp(hit.targets[i], ALERT);
+    lit.sink();
+    void lit.to(1.25, 60).then(() => lit.to(0.8, 420));
+    lights.push(lit);
     const tv = s.board.pieceAt(hit.targets[i]);
-    if (tv) void fx.throb(tv, 0.2, 500, 2);
+    if (tv) void fx.recoil(tv, s.to, 0.8);
     fx.burst(t, 'electric', cols, 0.6);
     if (variant === 'strobe') void fx.flash(i % 2 ? C.white : cols[0], 0.35, 90);
     await fx.wait(170);
@@ -737,6 +929,7 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
   // The eye light colors the piece: it goes with the reveal, or a set piece
   // that snapshots the hero next shows it tinted (Fx.reset removes it on a skip).
   eyesOff();
+  for (const l of lights) l.off(380);
   fx.audio.unduck(400);
   if (variant === 'spot') void fx.spotlightOff(300);
 }
@@ -748,7 +941,7 @@ async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise
   const lines = (hit.lines.length ? hit.lines : [[hit.focus[0] ?? s.applied.ply.to, hit.targets[0]] as [string, string]]).filter(([a, b]) => !!a && !!b);
   // The whole line in frame: the slider, the piece in front and the one behind.
   const shot = fitShot(fx, [s.to, ...lines.flat().map((q) => fx.center(q)), ...hit.targets.map((t) => fx.center(t))], 1.3, { bars: s.bars });
-  void shoot(fx, shot, 300, E.outExpo);
+  shootHold(fx, shot, 300, E.outExpo);
   const markers = chance(0.4);
   for (const [a, b] of lines) {
     if (markers) void fx.markerArrow(a, b, 0x3a8dff, 1400);
@@ -779,18 +972,27 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
     fx.sfx(kind === 'doubleCheck' ? 'braam' : 'metal', { gain: 0.7 });
     // The king and whoever checks it, both in frame (a beam from off screen means nothing).
     shot = fitShot(fx, [kp, ...rays.map(([a]) => fx.center(a))], 1.4, { rot: rollFor(fx, kp, rand(-0.06, 0.06)), bars: s.bars });
-    void shoot(fx, shot, 300, E.outExpo);
+    shootHold(fx, shot, 300, E.outExpo);
     void fx.grade(chance(0.5) ? 'redkeep' : 'blood', 900, 0.9);
-    for (const [a] of rays) void fx.beam(fx.center(a), kp, C.red, 900, 0.16);
-    if (kind === 'doubleCheck') void fx.strobe(C.red, 2, 90);
+    const beams = chance(0.3);
+    for (const [a] of rays) {
+      if (beams) void fx.beam(fx.center(a), kp, C.red, 900, 0.16);
+      else void fx.lane(fx.center(a), kp, ALERT, 760);
+    }
+    if (kind === 'doubleCheck') void fx.flash(C.red, 0.3, 260);
   } else {
     void fx.bump(0.035, 240);
+    for (const [a] of rays) void fx.lane(fx.center(a), kp, ALERT, 520, 0.6);
   }
+  // The light reaches the king and he feels it: his square burns red, he is
+  // thrown back and rocks to rest.
   const kv = kingSq ? s.board.pieceAt(kingSq) : undefined;
   if (kv) {
-    void fx.throb(kv, 0.14, 420, 2);
+    fx.squareLight(kv, ALERT, { intensity: strong ? 1.1 : 0.8, holdMs: strong ? 1100 : 520 });
+    void fx.recoil(kv, rays[0] ? fx.center(rays[0][0]) : s.to, strong ? 1.1 : 0.7);
     void fx.pieceFlash(kv, C.red, 400);
   }
+  if (strong) void fx.danger(kp, ALERT, 820, 2);
   void fx.ring(kp, C.red, 2.4, 520, 0.1);
   if (s.level >= 2 || kind !== 'check') {
     await fx.caption(cap(s, kind), pick(strong ? ALARM : ['pop', 'slam'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: strong ? 450 : 300, size: strong ? 0.9 : 0.7, y: captionPos(s, kp, shot).y });
@@ -812,7 +1014,7 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   fx.sfx(under ? 'glitch' : 'chime', { gain: 0.8 });
   void fx.pillar(s.to, cols[0], 1200, 1.3);
   const shot = fitShot(fx, [s.to], 1.5, { bars: s.bars });
-  void shoot(fx, shot, 420, E.outExpo);
+  shootHold(fx, shot, 420, E.outExpo);
   fx.burst(s.to, 'magic', cols, 1.2);
   await fx.wait(250);
   if (!s.view.destroyed && s.facts.promotion) {
@@ -858,10 +1060,10 @@ async function sacrificeReveal(s: MoveScene, hit: MotifHit): Promise<void> {
   const tp = taker ? fx.center(taker) : null;
   const queen = (offered?.type ?? s.facts.piece) === 'q';
   fx.audio.lowpass(500, 200);
-  fx.sfx('reverse', { gain: 0.7 });
+  fx.sfx('reverse', { gain: 0.7, hitIn: 390 });
   void fx.grade(chance(0.5) ? 'noir' : 'redkeep', 1400, 1);
   const shot = fitShot(fx, tp ? [at, tp] : [at], 1.45, { rot: rollFor(fx, at, rand(-0.05, 0.05)), bars: s.bars });
-  void shoot(fx, shot, 400, E.outCubic);
+  shootHold(fx, shot, 400, E.outCubic);
   const reach = tp ? Math.hypot(tp.x - at.x, tp.y - at.y) / fx.sq : 0;
   void fx.spotlightOn(at, 0.7, clamp(reach + 0.9, 1.6, 4.5));
   const stop = offered && !offered.destroyed ? fx.aura(offered, colors(s)[0], 2.5, true) : () => {};
@@ -884,7 +1086,7 @@ async function queenCaptureReveal(s: MoveScene): Promise<void> {
   fx.sfx('braam', { gain: 0.7 });
   void fx.grade('mono', 1200, 1);
   const shot = fitShot(fx, [s.to], 1.45, { rot: rollFor(fx, s.to, rand(-0.06, 0.06)), bars: s.bars });
-  void shoot(fx, shot, 300, E.outExpo);
+  shootHold(fx, shot, 300, E.outExpo);
   void fx.godrays(null, 1300, 0.4, rand(15, 40));
   await fx.caption(cap(s, 'queenCapture'), freshStyle(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650, y: captionPos(s, s.to, shot).y });
 }
@@ -931,7 +1133,7 @@ export async function motifReveal(s: MoveScene): Promise<void> {
   if (f('first-blood') && lv >= 2) return smallTag(s, 'firstBlood', C.bone, C.red);
   if (f('desperado') && lv >= 2) return smallTag(s, 'desperado');
   if (f('passed-pawn') && lv >= 2) {
-    s.fx.sfx('riser', { gain: 0.4 });
+    s.fx.sfx('riser', { gain: 0.4, hitIn: 500 });
     return smallTag(s, 'passedPawn');
   }
   if (f('king-walk') && lv >= 2) return smallTag(s, 'kingWalk');
@@ -974,14 +1176,13 @@ export async function preRoll(s: MoveScene): Promise<void> {
   const moveShot = (zoom: number, rot = 0) => fitShot(fx, movePoints(s), zoom, { rot, bars: s.bars });
   if (variant === 'black') {
     // The card plays before the piece moves; the cut back lands on the move, already framed.
-    await blackCut(fx, undefined, 460);
-    cutTo(fx, moveShot(1.3));
+    await blackCut(fx, undefined, 460, () => cutTo(fx, moveShot(1.3)));
     return;
   }
   if (variant === 'predrop') {
     // Hold: a push onto the move, color drains, the music sinks under a riser. Release on the move.
     fx.audio.lowpass(320, 500);
-    fx.sfx('riser', { gain: 0.55 });
+    fx.sfx('riser', { gain: 0.55, hitIn: 420 });
     void fx.grade('mono', 900, 0.6, 350, 200);
     void fx.vignetteTo(0.5, 400);
     await shoot(fx, moveShot(1.3, rand(-0.04, 0.04)), 420, E.inOutQuad);
@@ -992,14 +1193,17 @@ export async function preRoll(s: MoveScene): Promise<void> {
     return;
   }
   if (variant === 'crash3') {
-    // Three hard punch-ins on the mover: wide, medium, extreme close-up. The
-    // approach then cuts back out to the whole move.
+    // Three hard punch-ins on the mover: wide, medium, extreme close-up. Each one
+    // lands already moving and keeps pushing, so the next cut catches the camera
+    // in motion; the approach then flies back out to the whole move. Only the
+    // last one flashes: more would be a strobe.
     for (const [i, z] of [1.35, 1.8, 2.4].entries()) {
-      cutTo(fx, fitShot(fx, [s.from], z, { pad: 0.6 }));
+      const shot = fitShot(fx, [s.from], z, { pad: 0.6 });
+      cutTo(fx, shot);
       fx.shake(0.25);
-      void fx.flash(0xffffff, 0.3, 70);
+      if (i === 2) void fx.flash(0xffffff, 0.3, 90);
       fx.sfx('impact', { gain: 0.5 + i * 0.15, rate: 0.9 + i * 0.12 });
-      await fx.wait(150);
+      await shoot(fx, { ...shot, zoom: shot.zoom * 1.07 }, 150, E.linear);
     }
     return;
   }
@@ -1060,8 +1264,12 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
   switch (cls) {
     case 'brilliant': {
       fx.audio.duck(0.7, 100);
-      fx.hitStop(120);
-      void fx.flash(col, 0.6, 260);
+      // Sparks run together on the piece while the board goes dark, then the light.
+      fx.sfx('reverse', { gain: 0.55, hitIn: 380 });
+      void fx.gather(v.at, SCHEMES.teal, 400);
+      void shoot(fx, fitShot(fx, [v.at], 1.25, { bars: true }), 420, E.inQuad);
+      await fx.dim(0.7, 380, E.inOutSine);
+      fx.strike(v.at, col, 1.2);
       fx.sfx('sparkle', { gain: 0.9 });
       fx.sfx(chance(0.5) ? 'choir' : 'boom', { gain: 0.8, delay: 80 });
       void fx.letterbox(true, 260);
@@ -1123,14 +1331,14 @@ export async function verdictReveal(v: VerdictScene): Promise<void> {
       break;
     }
     case 'mistake': {
-      fx.sfx('reverse', { gain: 0.5 });
+      fx.sfx('reverse', { gain: 0.5, hitIn: 220 });
       void fx.grade('bleach', 900, 0.6);
       void fx.bump(0.05, 280);
       await fx.caption(cap({ fx }, 'mistake'), freshStyle(['pop', 'type', 'stamp'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
       break;
     }
     case 'miss': {
-      fx.sfx('reverse', { gain: 0.5 });
+      fx.sfx('reverse', { gain: 0.5, hitIn: 220 });
       void fx.grade('sepia', 900, 0.6);
       await fx.caption(cap({ fx }, 'miss'), freshStyle(['whisper', 'type', 'pop'] as CaptionStyle[]), { color: C.bone, accent: col, hold: 450, size: 0.8 });
       break;
@@ -1229,7 +1437,7 @@ export async function drawFinale(fx: Fx, reason: string): Promise<void> {
   fx.audio.music.tapeStop(1100);
   void fx.letterbox(true, 300);
   void fx.grade('mono', 2600, 1);
-  fx.sfx('reverse', { gain: 0.6 });
+  fx.sfx('reverse', { gain: 0.6, hitIn: 900 });
   // Nothing to chase: the camera eases back until the whole board sits between the bars.
   void shoot(fx, fitShot(fx, boardCorners(fx), 1, { bars: true }), 900, E.inOutSine, 900);
   const key: CaptionKey = reason === 'stalemate' ? 'stalemate' : 'draw';
@@ -1243,7 +1451,7 @@ export async function timeoutFinale(fx: Fx, loserKing: Pt | null): Promise<void>
   void fx.letterbox(true, 300);
   void fx.grade('blood', 2400, 1);
   const shot = loserKing ? fitShot(fx, [loserKing], 1.5, { rot: rollFor(fx, loserKing, rand(-0.07, 0.07)), bars: true }) : undefined;
-  if (shot) void shoot(fx, shot, 480, E.outExpo);
+  if (shot) shootHold(fx, shot, 480, E.outExpo);
   void fx.vhs(1400, 1);
   await fx.caption(captionLine('timeout', fx.captionLang), freshStyle(['stamp', 'glitch', 'impact'] as CaptionStyle[]), { color: C.bone, accent: C.red, hold: 1100, y: loserKing ? captionY(fx, loserKing, shot) : undefined });
 }
@@ -1253,7 +1461,7 @@ export async function resignFinale(fx: Fx, loserKing: Pt | null, loserKingView?:
   void fx.letterbox(true, 300);
   void fx.grade('noir', 2600, 1);
   const shot = loserKing ? fitShot(fx, [loserKing], 1.45, { bars: true }) : undefined;
-  if (shot) void shoot(fx, shot, 520, E.inOutCubic);
+  if (shot) shootHold(fx, shot, 520, E.inOutCubic);
   if (loserKingView && !loserKingView.destroyed) {
     const v = loserKingView;
     const y0 = v.y;
@@ -1287,7 +1495,8 @@ export async function introSequence(fx: Fx, names: { w: string; b: string }, sub
   const L = fx.stage.layout;
   void fx.letterbox(true, 400);
   cutTo(fx, { ...restShot(fx), zoom: 1.25, rot: rand(-0.06, 0.06) });
-  fx.sfx('riser', { gain: 0.6 });
+  // It peaks as the names come in.
+  fx.sfx('riser', { gain: 0.6, hitIn: 1500 });
   // Pull out to the whole board, between the bars (no rank under a bar).
   void shoot(fx, fitShot(fx, boardCorners(fx), 1, { bars: true }), 1500, E.inOutCubic, 1500);
   void fx.godrays(null, 1800, 0.45, 25);

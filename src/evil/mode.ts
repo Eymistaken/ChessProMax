@@ -14,13 +14,14 @@ import type { Game, PlyRecord } from '../core/game.ts';
 import { settings } from '../core/settings.ts';
 import { t } from '../core/i18n.ts';
 import { audio } from '../audio/audio.ts';
-import type { BoardView } from '../render/board.ts';
+import type { BoardView, PieceView } from '../render/board.ts';
 import type { Stage } from '../render/stage.ts';
 import type { Fx } from '../fx/kit.ts';
+import { clock, E } from '../fx/tween.ts';
 import { trOpening } from '../gpt/lines.ts';
-import { EvilBrain, restoreEvil, type Answer, type Beat, type LaserPlan, type Moment, type Question } from './brain.ts';
-import { hitFx } from './laser.ts';
-import { answerLabel, pieceLabel, speak, type Face, type Lang } from './lines.ts';
+import { EvilBrain, restoreEvil, type Answer, type Beat, type LaserPlan, type Moment, type Question, type Show } from './brain.ts';
+import { hitFx, LASER_RED } from './laser.ts';
+import { answerLabel, pieceLabel, speak, type Face, type Lang, type LineKey } from './lines.ts';
 import { memory, newGame } from './memory.ts';
 import { EvilPanel } from './panel.ts';
 import { mateFor, sameAgain } from './rules.ts';
@@ -55,6 +56,10 @@ export interface EvilHost {
   /** Brings the board back to the game's position. */
   restore(g: Game): void;
   clearBadge(): void;
+  /** His scene has the board: no browsing, no premoves, nothing in hand until he gives it back. */
+  take(on: boolean): void;
+  /** Paints the board from the game: pieces, last move, check, badge, premove. */
+  repaint(g: Game): void;
   persist(): void;
 }
 
@@ -290,6 +295,9 @@ export class EvilMode {
         case 'scare':
           await this.scene.scare(b.kind);
           break;
+        case 'mad':
+          if (this.game) await this.madness(this.game, b.sq, b.shows, alive);
+          break;
         case 'say':
           if (b.line.key === 'behindYou') this.scene.murmur();
           await this.panel.say(speak(b.line, this.lang), { hold: list[0]?.do === 'wait' || list[0]?.do === 'ask' ? 420 : undefined });
@@ -334,7 +342,7 @@ export class EvilMode {
       if (!alive()) return undefined;
       if (typeof first === 'string') return this.settle(first, alive);
       // Some questions he does not have to repeat.
-      if (first === LATE && q.id !== 'closer') {
+      if (first === LATE && q.id !== 'closer' && !q.once) {
         const second = 3800;
         panel.wait(second);
         void panel.say(speak({ key: 'answerNow' }, this.lang), { hold: 0, over: line.text }).then(() => alive() && this.open === q && panel.wait(second));
@@ -589,15 +597,17 @@ export class EvilMode {
   }
 
   /** A salvo: one shot after the other, and the next one before the last one has faded. It gets faster. */
-  private async salvo(shots: Shot[]): Promise<void> {
+  private async salvo(shots: Shot[], alive: Alive, face: Face = 'lamps'): Promise<void> {
     const many = shots.length > 6;
     this.panel.wake();
-    this.panel.setFace('lamps');
+    this.panel.setFace(face);
     this.panel.charge(true);
     await new Promise((r) => setTimeout(r, 70));
     const end = many ? RATE * 0.5 : RATE * 0.9;
     let at = performance.now();
     for (const [i, s] of shots.entries()) {
+      // The board belongs to another game by now.
+      if (!alive()) break;
       this.shootAt(s.sq, 80, many ? 0.8 : 1);
       s.hit?.();
       hitFx(this.host.fx(), s.sq, many ? 0.5 : 0.8);
@@ -636,7 +646,7 @@ export class EvilMode {
         shots.push(back(ep ? p.to[0] + p.from[1] : p.to, mine, p.captured));
       }
       shots.push(back(p.from, p.color, p.promotion ? 'p' : p.piece));
-      await this.salvo(shots);
+      await this.salvo(shots, alive);
       await new Promise((r) => setTimeout(r, 90));
     });
     if (alive()) this.host.undo(g);
@@ -648,7 +658,7 @@ export class EvilMode {
       const board = this.host.board();
       this.scene.mark(plan.sq);
       await new Promise((r) => setTimeout(r, 160));
-      if (!this.scene.safe) await this.salvo([{ sq: plan.sq }, { sq: plan.sq }, { sq: plan.sq }]);
+      if (!this.scene.safe) await this.salvo([{ sq: plan.sq }, { sq: plan.sq }, { sq: plan.sq }], () => this.host.live(g));
       await this.shot(plan.sq, plan.kind === 'erase' ? 1.9 : 1.2, () => {
         if (plan.kind === 'erase') board.detach(plan.sq)?.destroy();
         else if (!board.pieceAt(plan.sq)) board.addPiece(plan.sq, plan.color, plan.piece);
@@ -656,6 +666,193 @@ export class EvilMode {
       this.scene.unmark();
       this.panel.relax();
     });
+  }
+
+  // ------------------------------------------------------------------
+  // He loses his mind
+  // ------------------------------------------------------------------
+
+  /**
+   * He wipes the board clean, asks what a pawn is, and then everything is back
+   * exactly as it was. Only the picture changes: the game (position, moves,
+   * clocks) is never touched, so however the scene ends, the board is painted
+   * from the game again.
+   */
+  private async madness(g: Game, at: string, shows: Show[], alive: Alive): Promise<void> {
+    const { host, panel, scene } = this;
+    const speed = panel.speed;
+    let back = false;
+    host.take(true);
+    try {
+      await host.queue(async () => {
+        if (!alive()) return;
+        panel.speed = Math.max(speed, 1.4);
+        back = await this.lesson(g, at, shows, alive);
+      });
+    } finally {
+      panel.speed = speed;
+      scene.hush(false);
+      scene.unmark();
+      scene.hands(false);
+      host.take(false);
+      if (!back && host.shown(g)) host.repaint(g);
+    }
+    if (alive()) await this.playBeats([{ do: 'dark', level: this.brain?.darkness ?? 1 }, { do: 'say', line: { key: 'madBack' } }], alive);
+  }
+
+  /** True once every piece is back where it was. */
+  private async lesson(g: Game, at: string, shows: Show[], alive: Alive): Promise<boolean> {
+    const { host, panel, scene } = this;
+    const brain = this.brain!;
+    const board = host.board();
+    const say = (key: LineKey) => panel.say(speak({ key }, this.lang), { hold: 60 });
+    const c = host.fx().center(at);
+    const far = (sq: string) => {
+      const p = host.fx().center(sq);
+      return Math.hypot(p.x - c.x, p.y - c.y) / host.fx().sq;
+    };
+
+    this.darken(3);
+    panel.setFace('mad');
+    await say('madStart');
+    if (!alive()) return false;
+    // From the square of that move outward, until nothing is left.
+    const order = [...board.pieces.keys()].sort((a, b) => far(a) - far(b));
+    host.clearBadge();
+    board.setLastMove(null);
+    board.setCheck(null);
+    if (scene.safe) await this.fadeAll(board, 0, 900);
+    else await this.salvo(order.map((sq) => ({ sq, hit: () => board.detach(sq)?.destroy({ children: true }) })), alive, 'mad');
+    if (!alive()) return false;
+    for (const sq of [...board.pieces.keys()]) board.detach(sq)?.destroy({ children: true });
+
+    // Nothing. Only the hands that hold the board.
+    scene.hush(true);
+    await this.sleep(380, alive);
+    scene.hands(true);
+    await this.sleep(520, alive);
+    if (!alive()) return false;
+    scene.hush(false);
+    await say('madClean');
+    await this.sleep(160, alive);
+
+    let right = 0;
+    let silent = false;
+    for (const s of shows) {
+      if (!alive()) return false;
+      const gone = s.piece ? this.exhibit(s.sq, s.piece.color, s.piece.type) : null;
+      const a = await this.ask(s.q, alive);
+      if (a === undefined || !alive()) return false;
+      if (a !== null && a === s.q.right) right++;
+      await this.playBeats(brain.answered(s.q, a), alive);
+      if (!alive()) return false;
+      gone?.();
+      silent = a === null;
+      if (silent) break;
+      await this.sleep(gone ? 240 : 60, alive);
+    }
+    if (!silent) await this.playBeats(brain.lessonOver(right, shows.length), alive);
+    if (!alive()) return false;
+
+    // One blast where it all began, and the position is back.
+    scene.mark(at);
+    if (scene.safe) {
+      scene.hands(false);
+      host.repaint(g);
+      for (const v of board.pieces.values()) v.alpha = 0;
+      await this.fadeAll(board, 1, 900);
+      return true;
+    }
+    panel.setFace('lamps');
+    panel.charge(true);
+    audio.play('reverse', { gain: 0.6, hitIn: 620 });
+    void host.fx().gather(c, [0xffffff, 0xff6a4d, LASER_RED], 620, 4);
+    await this.sleep(550, alive);
+    if (!alive()) return false;
+    await this.shot(at, 1.9, () => {
+      scene.unmark();
+      scene.hands(false);
+      host.repaint(g);
+      void host.fx().shockwave(c, { amplitude: host.fx().sq * 0.35, dur: 700 });
+      void this.arrive(board, at, far);
+    });
+    return true;
+  }
+
+  /** The pieces come back with the wave: the nearer to the blast, the sooner. */
+  private async arrive(board: BoardView, at: string, far: (sq: string) => number): Promise<void> {
+    const all = [...board.pieces].map(([sq, v]) => ({ v, d: sq === at ? 0 : far(sq) }));
+    const reach = Math.max(1, ...all.map((x) => x.d));
+    const show = (k: number) => {
+      for (const { v, d } of all) {
+        if (v.destroyed) continue;
+        const own = Math.max(0, Math.min(1, k * 2 - d / reach));
+        v.visible = own > 0;
+        v.scale.set(1 + 0.45 * (1 - E.outCubic(own)));
+      }
+    };
+    show(0.02);
+    await clock.anim(420, show, E.linear, { scaled: false });
+    show(1);
+  }
+
+  private async fadeAll(board: BoardView, to: number, ms: number): Promise<void> {
+    const all = [...board.pieces.values()];
+    await clock.anim(ms, (k) => {
+      for (const v of all) if (!v.destroyed) v.alpha = to ? k : 1 - k;
+    }, E.inOutSine, { scaled: false });
+  }
+
+  /**
+   * One piece for him to ask about: the beams burn it onto the empty board, and
+   * it hangs over its square, turning, so it can be seen from all sides. The
+   * returned function burns it away again.
+   */
+  private exhibit(sq: string, color: Color, type: PieceType): () => void {
+    const board = this.host.board();
+    const fx = this.host.fx();
+    const safe = this.scene.safe;
+    const view: PieceView = board.pieceAt(sq) ?? board.addPiece(sq, color, type);
+    const remove = () => {
+      if (board.pieceAt(sq) === view) board.detach(sq);
+      if (!view.destroyed) view.destroy({ children: true });
+    };
+    if (safe) {
+      view.alpha = 0;
+      void clock.anim(420, (k) => !view.destroyed && (view.alpha = k), E.outQuad, { scaled: false });
+      return () => void clock.anim(260, (k) => !view.destroyed && (view.alpha = 1 - k), E.inQuad, { scaled: false }).then(remove);
+    }
+    this.shootAt(sq, 90, 1);
+    hitFx(fx, sq, 1);
+    const lamp = fx.lamp(sq, LASER_RED);
+    lamp.sink();
+    void lamp.to(0.9, 90);
+    const { piece, shadow, done } = fx.solid(view, { thickness: 0.14 });
+    piece.edge = 0x5a1a16;
+    const group = clock.newGroup();
+    const p = fx.center(sq);
+    const S = fx.sq;
+    void clock.anim(60_000, (_k, raw) => {
+      if (view.destroyed || piece.destroyed) return;
+      const t = raw * 60;
+      const up = E.outBack(Math.min(1, t / 0.45));
+      const sway = Math.sin(t * 1.7) * 0.05;
+      piece.pose({ x: p.x, y: p.y - S * (0.42 * up + sway), scale: 1 + 0.95 * up, ry: t * 1.9, rx: 0.12, rz: 0.05 * Math.sin(t * 1.1) }, 1.1);
+      shadow.position.set(p.x, p.y + S * 0.3);
+      shadow.width = S * 1.5;
+      shadow.height = S * 0.6;
+      shadow.alpha = 0.5 * Math.min(1, up);
+    }, E.linear, { scaled: false, group });
+    return () => {
+      clock.cancelGroup(group);
+      if (this.scene.active) {
+        this.shootAt(sq, 80, 0.9);
+        hitFx(this.host.fx(), sq, 0.9);
+      }
+      done();
+      remove();
+      lamp.off(220);
+    };
   }
 
   // ------------------------------------------------------------------

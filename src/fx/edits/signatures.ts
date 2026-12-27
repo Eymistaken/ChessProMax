@@ -256,7 +256,7 @@ async function redLineSlash(c: EditCtx): Promise<void> {
     }
     const cd = card(c, { chapter: mate ? 'THE END' : 'CHECK', title: mate ? 'CUT DOWN.' : pick(['IT SAW THE KING.', 'STRAIGHT THROUGH.', 'NOWHERE TO HIDE.']), line: `${c.facts.san}` });
     await showStory(c, cd, pick(['slam', 'noir'] as const), tall ? cardPos(fx, 'center', 0.24) : cardPos(fx, 'left', 0.2), { hold: 700, accent: 0xff3a2a });
-  }, 'hard');
+  }, 'hard', 0xff2a1a);
   eyes.destroy();
   done();
   fx.audio.unduck(400);
@@ -479,7 +479,7 @@ async function bloom(c: EditCtx): Promise<void> {
   const petals: Sprite[] = [];
   await cut(fx, root, async () => {
     fx.sfx('chime', { gain: 0.5 });
-    fx.sfx('riser', { gain: 0.4 });
+    fx.sfx('riser', { gain: 0.4, hitIn: 1210 });
     await clock.anim(850, (k, raw) => {
       open(raw);
       fl.scale.set(1, 0.56 + raw * 0.44);
@@ -591,7 +591,7 @@ async function orbit(c: EditCtx): Promise<void> {
   // caption, and at 0.95 'night' left a blue queen and a blue title on a blue board.
   const grade = pick(['tealkeep', 'redkeep', 'duoViolet', 'mono', 'duoCyan', 'goldkeep'] as const);
   const dir = chance(0.5) ? 1 : -1;
-  fx.sfx('riser', { gain: 0.35 });
+  fx.sfx('riser', { gain: 0.35, hitIn: 520 });
   void fx.grade(grade, 2300, 0.75, 120, 400);
   void fx.letterbox(true, 300);
   const stopEyes = c.hero && !c.hero.destroyed ? fx.eyeGlow(c.hero, c.eye, { intensity: 1.1 }) : () => {};
@@ -779,7 +779,7 @@ async function execution(c: EditCtx): Promise<void> {
       line.alpha = 1 - raw;
     }, E.outCubic);
     await capP;
-  }, 'hard');
+  }, 'hard', 0xff4a30);
   done();
   destroyGrab(shot);
 }
@@ -1148,7 +1148,7 @@ async function blackHole(c: EditCtx): Promise<void> {
       disk.scale.set(k);
       drawSwirl();
     }, E.outBack);
-    fx.sfx('riser', { gain: 0.5 });
+    fx.sfx('riser', { gain: 0.5, hitIn: 1400 });
     const capP = fx.caption(c.card?.title ?? pick(['EVENT HORIZON', 'SWALLOWED WHOLE', 'GRAVITY WINS', 'THE QUEEN FALLS IN']), 'whisper', { color: C.bone, accent: 0xff8a3a, hold: 900, y: H * (tall ? 0.8 : 0.86), size: tall ? 1.7 : 1.2 });
     await clock.anim(1400, (k, raw) => {
       const a = a0 + raw * Math.PI * 3.2;

@@ -584,8 +584,8 @@ const DICTS = { tr, en };
 export type TKey = keyof Dict;
 
 export function t(key: TKey, vars: Record<string, string | number> = {}): string {
-  const d = DICTS[settings.get().lang] ?? tr;
-  let s = (d[key] ?? tr[key] ?? key) as string;
+  const d = DICTS[settings.get().lang] ?? en;
+  let s = (d[key] ?? en[key] ?? key) as string;
   for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, String(v));
   return s;
 }

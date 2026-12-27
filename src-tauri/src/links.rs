@@ -236,10 +236,10 @@ mod oauth {
 
     const WAIT: Duration = Duration::from_secs(10 * 60);
 
-    const PAGE: &str = r#"<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessProMax</title>
+    const PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessProMax</title>
 <style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#0a0908;color:#efe7d6;font:16px/1.5 system-ui,sans-serif;text-align:center}
 main{max-width:30em;padding:2em}b{display:block;font-size:2.6em;color:#d8b25a;line-height:1}h1{font-size:1.4em;margin:.6em 0 .3em}p{margin:.2em 0;color:#b9b0a0}</style></head>
-<body><main><b>&#9822;</b><h1>ChessProMax</h1><p>Girişi tamamlamak için ChessProMax’e dön.</p><p>Return to ChessProMax to finish signing in.</p></main></body></html>"#;
+<body><main><b>&#9822;</b><h1>ChessProMax</h1><p>Return to ChessProMax to finish signing in.</p></main></body></html>"#;
 
     pub fn listen(app: AppHandle) -> Result<u16, String> {
         #[cfg(mobile)]

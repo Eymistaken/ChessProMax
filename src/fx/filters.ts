@@ -132,6 +132,51 @@ void main(){
   );
 }
 
+/**
+ * A blow on the board: the picture quivers like jelly in rings around the hit
+ * (strongest there, gone a few squares out) and bulges toward the viewer for a
+ * moment. Works in pixels, so it needs high precision on phones.
+ */
+export function joltFilter(): Filter {
+  return makeFilter(
+    'jolt',
+    `
+uniform vec2 uHit;
+uniform float uUnit;
+uniform float uWave;
+uniform float uPhase;
+uniform float uPunch;
+uniform float uSplit;
+void main(){
+  vec2 px = vTextureCoord * uInputSize.xy;
+  vec2 d = px - uHit;
+  float r = length(d) / uUnit;
+  vec2 dir = d / max(1.0, length(d));
+  // The quiver runs outward and weakens; the spot under the piece stays put.
+  float quiver = sin(r * 2.1 - uPhase) * exp(-r * 0.34) * smoothstep(0.1, 1.1, r) * uWave;
+  float swell = exp(-r * r / 14.0) * uPunch;
+  vec2 hi = uOutputFrame.zw - 1.0;
+  vec2 src = px - dir * quiver * uUnit - d * swell;
+  vec4 c = texture(uTexture, clamp(src, vec2(1.0), hi) * uInputSize.zw);
+  if (uSplit > 0.001) {
+    vec2 o = dir * uSplit * uUnit * min(1.0, r * 0.4);
+    c.r = texture(uTexture, clamp(src + o, vec2(1.0), hi) * uInputSize.zw).r;
+    c.b = texture(uTexture, clamp(src - o, vec2(1.0), hi) * uInputSize.zw).b;
+  }
+  finalColor = c;
+}`,
+    {
+      uHit: { value: new Float32Array([0, 0]), type: 'vec2<f32>' },
+      uUnit: { value: 64, type: 'f32' },
+      uWave: { value: 0, type: 'f32' },
+      uPhase: { value: 0, type: 'f32' },
+      uPunch: { value: 0, type: 'f32' },
+      uSplit: { value: 0, type: 'f32' },
+    },
+    'highp',
+  );
+}
+
 /** Procedural anime speed lines radiating from a center. */
 export function speedLinesFilter(): Filter {
   return makeFilter(
@@ -434,6 +479,7 @@ export type FilterName =
   | 'bulge'
   | 'twist'
   | 'shockwave'
+  | 'jolt'
   | 'zoomBlur'
   | 'motionBlur'
   | 'godray'
@@ -456,6 +502,7 @@ const ORDER: FilterName[] = [
   'bulge',
   'twist',
   'shockwave',
+  'jolt',
   'zoomBlur',
   'motionBlur',
   'godray',
@@ -532,6 +579,8 @@ export class FilterBank {
         return new TwistFilter({ radius: 200, angle: 0 });
       case 'shockwave':
         return new ShockwaveFilter({ amplitude: 30, wavelength: 160, speed: 900, brightness: 1.15, radius: -1 });
+      case 'jolt':
+        return joltFilter();
       case 'zoomBlur':
         return new ZoomBlurFilter({ strength: 0, innerRadius: 60 });
       case 'motionBlur':

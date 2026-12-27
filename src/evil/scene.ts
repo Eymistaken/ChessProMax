@@ -20,7 +20,7 @@ import { ART, portrait } from './panel.ts';
 
 type Pt = { x: number; y: number };
 
-const SCENES = ['maw', 'maw2', 'throat', 'lunge', 'dark', 'glass', 'king', 'eye'] as const;
+const SCENES = ['maw', 'maw2', 'throat', 'lunge', 'dark', 'glass', 'king', 'eye', 'hand'] as const;
 const SOUNDS = ['laser', 'blast', 'bam', 'ring', 'scare', 'behind', 'pane', 'hit', 'lights', 'hum', 'sting', 'whisper', 'breath', 'creak', 'teeth', 'crack', 'glass', 'riser', 'heart'].map((s) => `evil-${s}`);
 
 /** His music at each level of darkness. */
@@ -80,6 +80,7 @@ export class EvilScene {
   private lastFaceSound = 0;
   private offResize: (() => void) | null = null;
   private marked: { el: HTMLElement; sq: string }[] = [];
+  private held: HTMLElement[] = [];
   private beams: { from: Pt[]; to: Pt; until: number; born: number; power: number }[] = [];
   private beamRaf = 0;
   /** Bumped by leave(): scares still running stop drawing. */
@@ -125,6 +126,7 @@ export class EvilScene {
     this.offResize = this.stage.onResize(() => {
       this.paintDark();
       this.placeMarks();
+      this.placeHands();
       this.fitCanvas();
     });
     this.fitCanvas();
@@ -141,6 +143,7 @@ export class EvilScene {
     cancelAnimationFrame(this.beamRaf);
     this.beams = [];
     this.marked = [];
+    this.held = [];
     this.offResize?.();
     this.offResize = null;
     this.root?.remove();
@@ -283,6 +286,43 @@ export class EvilScene {
   unmark(): void {
     for (const m of this.marked) m.el.remove();
     this.marked = [];
+  }
+
+  /** Somebody behind the board holds on to it: long fingers over its edges. */
+  hands(on: boolean): void {
+    if (!this.root || on === !!this.held.length) return;
+    if (!on) {
+      for (const el of this.held.splice(0)) {
+        const a = el.firstElementChild!.animate([{}, { transform: 'translateY(-105%)' }], { duration: this.safe ? 500 : 130, easing: 'ease-in', fill: 'forwards' });
+        void a.finished.then(() => el.remove(), () => el.remove());
+      }
+      return;
+    }
+    audio.play('evil-creak', { gain: this.safe ? 0.4 : 0.9 });
+    this.held = [0, 1].map((i) => {
+      const img = this.picture('hand');
+      // One finger settles after the other: the hand sinks in, stops, and takes a better hold.
+      img.animate([{ transform: 'translateY(-105%)' }, { transform: 'translateY(-30%)', offset: 0.45, easing: 'ease-in-out' }, { transform: 'translateY(-34%)', offset: 0.6 }, { transform: 'translateY(0)' }], { duration: this.safe ? 1400 : 620, delay: i * 140, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)', fill: 'backwards' });
+      img.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-3.5%)' }], { duration: 2300 + i * 500, delay: 900, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out', composite: 'add' });
+      const el = h('div', { class: `ev-hand ${i ? 'r' : 'l'}` }, img);
+      this.marks.appendChild(el);
+      return el;
+    });
+    this.placeHands();
+  }
+
+  /** At the sides of the board where there is room beside it, over its top edge where there is none. */
+  private placeHands(): void {
+    if (!this.held.length) return;
+    const L = this.stage.physLayout;
+    const B = L.boardSize;
+    const s = Math.round(B * 0.27);
+    const over = L.boardX < B * 0.12;
+    this.held.forEach((el, i) => {
+      const x = over ? L.boardX + B * (i ? 0.78 : 0.22) : L.boardX + (i ? B : 0);
+      const y = over ? L.boardY : L.boardY + B * 0.3;
+      Object.assign(el.style, { width: `${s}px`, height: `${s}px`, transform: `translate(${x - s / 2}px, ${y}px) rotate(${over ? 0 : i ? 90 : -90}deg)${i ? ' scaleX(-1)' : ''}` });
+    });
   }
 
   private placeMarks(): void {

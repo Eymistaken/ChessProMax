@@ -192,7 +192,7 @@ export async function silhouetteDuel(c: EditCtx): Promise<void> {
           s.alpha = 1 - t ** 3;
         }
       }, E.linear);
-    }, 'hard');
+    }, 'hard', 0xffe3c0);
   } finally {
     eyes.destroy();
     done();
@@ -256,7 +256,7 @@ async function galacticFork(c: EditCtx): Promise<void> {
   const eyes = new EyeRig(root, hero, pieceSetOf(fx), 'n', 0x47fbff, u * 0.018);
   try {
     await cut(fx, root, async () => {
-      fx.sfx('riser', { gain: 0.65 });
+      fx.sfx('riser', { gain: 0.65, hitIn: 2300 });
       let hit = -1;
       await clock.anim(2350, t => {
         drift(t);
@@ -292,7 +292,7 @@ async function galacticFork(c: EditCtx): Promise<void> {
           else bolts.moveTo(x, y).lineTo(group.x, group.y).stroke({ color: 0x8bceff, width: u * 0.002, alpha: 0.65 });
         });
       }, E.linear);
-    }, 'hard');
+    }, 'hard', 0x8a7bff);
   } finally {
     eyes.destroy();
     done();
@@ -364,7 +364,7 @@ async function moonGarden(c: EditCtx): Promise<void> {
           p.scale.set(scale, scale * Math.cos(a + k * 9));
         }
       }, E.linear);
-    }, 'hard');
+    }, 'hard', 0xb8ccff);
   } finally {
     eyes.destroy();
     done();

@@ -20,7 +20,7 @@ export interface ShapesDelegate {
   enabled(): boolean;
   /**
    * A right-button press on the board. The app drops the selection and any
-   * premove; returning false (it cancelled a drag instead) draws nothing.
+   * premove; returning false (it canceled a drag instead) draws nothing.
    */
   onStart(): boolean;
 }

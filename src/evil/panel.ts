@@ -14,7 +14,7 @@ import type { Delivery, Face, Spoken } from './lines.ts';
 export const ART = (import.meta.env?.BASE_URL || './') + 'assets/evil/';
 /** The picture of a face. Go through this and not a file name: a face that is gone then fails the type check. */
 export const portrait = (f: Face): string => `${ART}${f}.webp`;
-export const FACES: Face[] = ['idle', 'stare', 'smile', 'grin', 'beam', 'gape', 'lamps', 'broken'];
+export const FACES: Face[] = ['idle', 'stare', 'smile', 'grin', 'beam', 'gape', 'lamps', 'mad', 'teacher', 'broken'];
 
 /** The face he waits with at each level of darkness. Nothing announces the change. */
 export const RESTING: Face[] = ['idle', 'stare', 'smile', 'grin'];

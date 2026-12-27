@@ -134,7 +134,7 @@ export async function playRegenerate(ctx: AnimCtx, from: string, to: string): Pr
   const { fx } = ctx;
   const arrow = fx.markerArrow(from, to, C.bone, 900);
   await clock.wait(520, false);
-  fx.sfx('reverse', { gain: 0.45 });
+  fx.sfx('reverse', { gain: 0.45, hitIn: 200 });
   void fx.glitch(240, 0.7);
   await arrow;
 }
@@ -231,7 +231,7 @@ export async function playForced(ctx: AnimCtx, f: ForcedAnim, after: Parameters<
       case 'shapeshift': {
         const v = f.realFrom ? board.pieceAt(f.realFrom) : undefined;
         if (!v || !f.realFrom) break;
-        fx.sfx('reverse', { gain: 0.4 });
+        fx.sfx('reverse', { gain: 0.4, hitIn: quick ? 240 : 380 });
         void fx.rgbSplit(9, 360);
         const victim = removeVictim(ctx, f.captured?.sq, center(ctx, f.realFrom), 'crush');
         const stop = fx.trail(v, VIOLET, 28, 280, 0.4);

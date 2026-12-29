@@ -1224,6 +1224,73 @@
         "gain": 1.0,
         "durationMs": 1650
       }
+    ],
+    "stage-bolt": [
+      {
+        "file": "sfx/stage-bolt/stage-bolt-1.ogg",
+        "gain": 0.96,
+        "durationMs": 1700
+      },
+      {
+        "file": "sfx/stage-bolt/stage-bolt-2.ogg",
+        "gain": 1.05,
+        "durationMs": 1700
+      }
+    ],
+    "stage-ignite": [
+      {
+        "file": "sfx/stage-ignite/stage-ignite-1.ogg",
+        "gain": 1.02,
+        "durationMs": 2500
+      },
+      {
+        "file": "sfx/stage-ignite/stage-ignite-2.ogg",
+        "gain": 0.98,
+        "durationMs": 2500
+      }
+    ],
+    "stage-rubble": [
+      {
+        "file": "sfx/stage-rubble/stage-rubble-1.ogg",
+        "gain": 0.93,
+        "durationMs": 1600
+      },
+      {
+        "file": "sfx/stage-rubble/stage-rubble-2.ogg",
+        "gain": 1.01,
+        "durationMs": 1600
+      },
+      {
+        "file": "sfx/stage-rubble/stage-rubble-3.ogg",
+        "gain": 1.06,
+        "durationMs": 1600
+      }
+    ],
+    "stage-blast": [
+      {
+        "file": "sfx/stage-blast/stage-blast-1.ogg",
+        "gain": 1.0,
+        "durationMs": 5200
+      }
+    ],
+    "stage-column": [
+      {
+        "file": "sfx/stage-column/stage-column-1.ogg",
+        "gain": 0.98,
+        "durationMs": 3200
+      },
+      {
+        "file": "sfx/stage-column/stage-column-2.ogg",
+        "gain": 1.02,
+        "durationMs": 3200
+      }
+    ],
+    "stage-void": [
+      {
+        "file": "sfx/stage-void/stage-void-1.ogg",
+        "gain": 1.0,
+        "durationMs": 4300
+      }
     ]
   },
   "music": [

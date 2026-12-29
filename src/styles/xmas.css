@@ -37,6 +37,26 @@ html.xmas .home {
   background: linear-gradient(90deg, rgba(7, 11, 20, 0.97) 0%, rgba(7, 11, 20, 0.88) 30%, rgba(7, 11, 20, 0.22) 44%, rgba(7, 11, 20, 0) 52%);
 }
 
+/* Portrait: the board is above the menu, not beside it (see the title screen in main.css). */
+@media (max-aspect-ratio: 112/100) {
+  html.xmas .home {
+    background: linear-gradient(
+      180deg,
+      rgba(7, 11, 20, 0.55) 0,
+      rgba(7, 11, 20, 0.1) calc(var(--mb) * 0.3),
+      rgba(7, 11, 20, 0.25) calc(var(--mb) * 0.6),
+      rgba(7, 11, 20, 0.9) calc(var(--mb) * 0.94),
+      #070b14 calc(var(--mb) + 24px)
+    );
+  }
+  html.xmas .brand {
+    background: linear-gradient(180deg, rgba(7, 11, 20, 0) 0, rgba(7, 11, 20, 0.86) 56px, rgba(7, 11, 20, 0.94) 100%);
+  }
+  html.xmas .menu-list {
+    background: rgba(7, 11, 20, 0.94);
+  }
+}
+
 /* A pine garland with glass baubles and warm lights, swagged along the top of the screen. */
 html.xmas .home::before {
   content: var(--xmas-decor, none);
@@ -58,6 +78,16 @@ html.xmas .home::before {
 
 html.xmas.calm .home::before {
   background-image: var(--garland-still);
+}
+
+/* Phones in landscape have no room for it above the title. */
+@media (min-aspect-ratio: 112/100) and (max-height: 539px) {
+  html.xmas .home::before {
+    height: 24px;
+  }
+  html.xmas .home-left {
+    padding-top: calc(var(--sat) + 26px);
+  }
 }
 
 html.xmas .brand-kicker {

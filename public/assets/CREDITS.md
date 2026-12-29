@@ -272,6 +272,17 @@ Loudness-normalized (EBU R128, -16 LUFS) and re-encoded as Ogg Vorbis; otherwise
 
 The rotating Earth uses [Blue Marble](https://svs.gsfc.nasa.gov/2915/) by Reto Stöckli, NASA Earth Observatory (NASA/GSFC). The paper figures are original AI-generated artwork for ChessProMax.
 
+### 3D stage
+
+The `stage-*` sounds are layered by `scripts/assets/stage_sfx.py` from recordings listed in this file (all CC0 1.0); the sub sweeps, the crackle and the room around them are synthesized there.
+
+- `stage-bolt` (2): from `explosion-3`, `thunder-1`, `thunder-3`, `zap-2`
+- `stage-ignite` (2): from `fire-2`, `whoosh-2`
+- `stage-rubble` (3): from `capture-1`, `capture-2`, `capture-4`, `castle-1`, `castle-2`, `glass-3`, `move-2`, `move-3`, `punch-4`
+- `stage-blast` (1): from `boom-3`, `explosion-1`, `explosion-2`, `thunder-2`
+- `stage-column` (2): from `choir-1`, `explosion-3`
+- `stage-void` (1): from `explosion-4`
+
 ## Evil Gotham mode
 
 The portraits and scenes in `evil/` are original AI-generated cartoon artwork for ChessProMax, a parody of an internet meme; some of them are composed from the others by `scripts/assets/evil_images.py`.

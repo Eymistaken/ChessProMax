@@ -272,6 +272,19 @@ export class BoardView {
     return this.textures?.canvases.get(pieceCode(color, type));
   }
 
+  /** The sharpest drawing of a piece there is, for making a solid of it. `final`: no sharper one will come. */
+  drawing(color: Color, type: PieceType): { art: HTMLCanvasElement; final: boolean } | null {
+    const sharp = this.hiRes?.canvases.get(pieceCode(color, type));
+    if (sharp) return { art: sharp, final: true };
+    const small = this.canvasFor(color, type);
+    return small ? { art: small, final: false } : null;
+  }
+
+  /** Every drawing in use (solids of other sets can go). */
+  drawings(): Set<HTMLCanvasElement> {
+    return new Set([...(this.hiRes?.canvases.values() ?? []), ...(this.textures?.canvases.values() ?? [])]);
+  }
+
   setTheme(id: string): void {
     this.theme = themeById(id);
     this.drawBoard();

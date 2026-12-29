@@ -1,17 +1,19 @@
-import { Container, Graphics, PerspectiveMesh, RenderTexture, Sprite, Text, TextStyle, Texture, type Filter } from 'pixi.js';
+import { Container, Graphics, PerspectiveMesh, Rectangle, RenderTexture, Sprite, Text, TextStyle, Texture, type Filter } from 'pixi.js';
 import { GlowFilter, type GlitchFilter, type RGBSplitFilter, type ZoomBlurFilter, type ShockwaveFilter, type BulgePinchFilter, type GodrayFilter, type AdvancedBloomFilter, type TwistFilter, type MotionBlurFilter, type PixelateFilter } from 'pixi-filters';
 import type { ColorMatrixFilter } from 'pixi.js';
 import type { CamPose, Stage } from '../render/stage.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { AudioEngine, PlayOpts } from '../audio/audio.ts';
 import type { FxToggles } from '../core/settings.ts';
-import type { Classification } from '../analysis/types.ts';
+import type { Classification, PieceType } from '../analysis/types.ts';
 import { clock, E, momentum, rand, pick, chance, lerp, type Ease } from './tween.ts';
-import { FilterBank, pieceLightFilter, uniforms, type FilterName } from './filters.ts';
+import { FilterBank, nightFilter, pieceLightFilter, uniforms, type FilterName } from './filters.ts';
 import { Particles, Shards } from './particles.ts';
 import { beamTexture, holeTexture, laserTexture, radialTexture, vignetteTexture } from '../render/textures.ts';
 import { EyeRig } from './eyes.ts';
-import { SolidPiece } from './solid.ts';
+import { Fragments, SolidPiece, type SolidPose } from './solid.ts';
+import { axisAngle, norm } from './solid3d/math.ts';
+import { Studio, type Shot } from './solid3d/studio.ts';
 import { C, CLASS_COLOR, CLASS_SYMBOL } from './palette.ts';
 
 export type Pt = { x: number; y: number };
@@ -105,6 +107,53 @@ export interface Lamp {
   off(ms?: number): void;
 }
 
+/** How a piece goes to pieces (see `crumble`). */
+interface Crumble {
+  power: number;
+  /** Where the blow goes (a unit vector as on the screen). */
+  dir: Pt;
+  /** Cut in two along this line instead of broken into many (radians, y up). */
+  cut?: number;
+  up?: number;
+  spin?: number;
+  /** Height the blow comes from: under the piece (it bursts upward) or above it (it is pressed flat). */
+  from?: number;
+  gravity?: number;
+  drag?: number;
+  /** What glows in the breaks. */
+  core?: number;
+  coreLight?: number;
+  heat?: number;
+  life?: number;
+  /** Reach of the picture, in sizes of the piece. */
+  span?: number;
+}
+
+/** Fragments of a broken piece, by quality. */
+const CRUMBS = [10, 18, 28] as const;
+export const crumbsOf = (type: PieceType, quality: number): number => Math.round(CRUMBS[quality as 0 | 1 | 2] * (type === 'p' ? 0.6 : 1));
+
+/** Shells of light around a bolt: width in squares, strength, white or in its color. */
+const BOLT_SHELLS: readonly [number, number, boolean][] = [[0.62, 0.05, false], [0.38, 0.08, false], [0.22, 0.14, false], [0.13, 0.28, false], [0.075, 0.6, false], [0.036, 1, true]];
+
+/** The way a bolt takes: halved again and again, each middle pushed aside by less. */
+function boltPath(a: Pt, b: Pt, rough: number, steps = 5): Pt[] {
+  let path: Pt[] = [a, b];
+  let push = Math.hypot(b.x - a.x, b.y - a.y) * rough;
+  for (let s = 0; s < steps; s++) {
+    const next: Pt[] = [path[0]];
+    for (let i = 1; i < path.length; i++) {
+      const p = path[i - 1], q = path[i];
+      const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const off = (Math.random() * 2 - 1) * push;
+      next.push({ x: (p.x + q.x) / 2 - ((q.y - p.y) / l) * off, y: (p.y + q.y) / 2 + ((q.x - p.x) / l) * off }, q);
+    }
+    path = next;
+    push *= 0.54;
+  }
+  return path;
+}
+
 /** 3D tilt of the whole board plane (the world rendered into a texture). */
 export interface TiltPose {
   rx: number;
@@ -170,6 +219,7 @@ export class Fx {
   captionLang: 'tr' | 'en' | 'mix' = 'mix';
 
   private flashG = new Graphics();
+  private flashLight = new Sprite(radialTexture(256, 0, 1.2));
   private letterTop = new Graphics();
   private letterBot = new Graphics();
   private letterAmt = 0;
@@ -197,6 +247,11 @@ export class Fx {
   private worldUnder = new Container();
   /** Full-screen cutaway shots live here (above the board, below captions). */
   cutLayer = new Container();
+  /** Scenes of the 3D stage, under the cutaways: they have a camera of their own, so nothing else moves them. */
+  private shotLayer = new Container();
+  private shots = new Set<Shot>();
+  /** Solids and 3D scenes. */
+  readonly studio: Studio;
   /** Called when a full-screen shot starts/ends (the HUD hides). */
   onShot: ((on: boolean) => void) | null = null;
   /**
@@ -253,11 +308,17 @@ export class Fx {
     this.vignette = new Sprite(vignetteTexture());
     this.vignette.alpha = 0;
     stage.scene.addChildAt(this.cutLayer, stage.scene.getChildIndex(stage.screenFx));
+    stage.scene.addChildAt(this.shotLayer, stage.scene.getChildIndex(this.cutLayer));
+    this.studio = new Studio(stage, board);
+    this.studio.crumbs = (type) => crumbsOf(type, this.quality);
     stage.screenFx.addChild(this.vignette);
     this.sp = new Particles(stage.screenFx);
     // Captions sit above the post-processing (a color grade turned a title blue,
     // a blur smeared it), under the letterbox bars and the flash.
-    stage.top.addChild(this.captionLayer, this.letterTop, this.letterBot, this.flashG);
+    this.flashLight.anchor.set(0.5);
+    this.flashLight.blendMode = 'add';
+    this.flashLight.visible = false;
+    stage.top.addChild(this.captionLayer, this.letterTop, this.letterBot, this.flashG, this.flashLight);
     stage.onResize(() => this.layoutScreen());
     this.layoutScreen();
   }
@@ -285,6 +346,31 @@ export class Fx {
     this.breathe();
     this.bank.update(clock.time, clock.lastRealDt);
     this.updateTilt();
+    this.follow();
+    for (const s of this.shots) s.frame(dt);
+  }
+
+  /**
+   * Opens a scene of the 3D stage over the board (null: this device has none, or
+   * it was turned off). It is drawn every frame until it is closed.
+   */
+  shot3d(): Shot | null {
+    const s = this.studio.open(() => this.quality);
+    if (!s) return null;
+    // Nobody has to look at a scene that is not there: the rest of it is skipped.
+    s.onBroken = () => (clock.skipping = true);
+    s.density = s.scene.motes.density = this.on.particles ? (this.quality === 0 ? 0.35 : this.quality === 1 ? 0.7 : 1) : 0;
+    s.show(this.shotLayer);
+    this.shots.add(s);
+    const close = () => {
+      if (!this.shots.delete(s)) return;
+      this.cleanups.delete(close);
+      end();
+    };
+    const end = s.close.bind(s);
+    s.close = close;
+    this.cleanups.add(close);
+    return s;
   }
 
   /**
@@ -318,15 +404,19 @@ export class Fx {
 
   private cold: (() => void)[] | null = null;
   private warmT = 0;
+  private warmN = 0;
 
   /** Called while nothing plays: gets one more shader ready every now and then (see FilterBank.warmSteps). */
   warmUp(dtMs: number): void {
     this.warmT += dtMs;
-    if (this.warmT < 180) return;
-    this.warmT = 0;
     this.cold ??= this.bank.warmSteps();
+    // The 3D stage hands its shaders to the driver, which compiles them on the side: that can go quickly.
+    const quick = this.warmN++ % 3 !== 0;
+    if (this.warmT < (this.cold.length && !quick ? 140 : 70)) return;
+    this.warmT = 0;
     try {
-      this.cold.shift()?.();
+      if (quick || !this.cold.length) this.studio.warm();
+      else this.cold.shift()!();
     } catch (err) {
       console.debug('[fx] warm-up', err);
     }
@@ -639,12 +729,21 @@ export class Fx {
     const a = this.m(alpha, 0.35);
     const g = this.flashG;
     const L = this.stage.layout;
+    const light = this.flashLight;
+    light.tint = color;
+    light.position.set(L.w / 2, L.h / 2);
+    light.width = light.height = Math.hypot(L.w, L.h) * 1.25;
+    // Light dies away from the edges in: a flat veil over a dark picture is only gray.
+    const bright = Math.max((color >> 16) & 255, (color >> 8) & 255, color & 255) / 255;
     await clock.anim(dur, (k) => {
       g.clear();
       const v = a * (1 - k);
-      if (v > 0.003) g.rect(0, 0, L.w, L.h).fill({ color, alpha: v });
+      if (v > 0.003) g.rect(0, 0, L.w, L.h).fill({ color, alpha: v * (1 - 0.7 * bright * (1 - v)) });
+      light.visible = v > 0.003;
+      light.alpha = v * 0.6 * bright * (1 - v * 0.5);
     }, ease, { scaled: false });
     g.clear();
+    light.visible = false;
   }
 
   /** Strobe: a few rapid flashes (disabled in safe mode). */
@@ -1377,27 +1476,40 @@ export class Fx {
   /** Jagged lightning bolt between two points. */
   async lightning(a: Pt, b: Pt, color = 0x9fe6ff, dur = 260): Promise<void> {
     this.onHeat?.(b, 1.3, 0.7);
+    if (!this.on.lights) return;
+    const S = this.sq;
     const g = new Graphics();
     g.blendMode = 'add';
     this.worldTop.addChild(g);
-    const segs = 10;
-    const draw = (alpha: number) => {
+    const long = Math.max(dur, 260) + 160;
+    // The stroke, a second one down almost the same way, and what is left of it in the air.
+    const strokes = this.safe ? [0] : [0, 95];
+    const main = boltPath(a, b, 0.13);
+    const draw = (again: boolean) => {
       g.clear();
-      const pts: number[] = [a.x, a.y];
-      for (let i = 1; i < segs; i++) {
-        const t = i / segs;
-        const nx = -(b.y - a.y);
-        const ny = b.x - a.x;
-        const nl = Math.hypot(nx, ny) || 1;
-        const off = (Math.random() - 0.5) * this.sq * 0.7;
-        pts.push(lerp(a.x, b.x, t) + (nx / nl) * off, lerp(a.y, b.y, t) + (ny / nl) * off);
+      const path = again ? main.map((p, i) => (i && i < main.length - 1 ? { x: p.x + rand(-0.05, 0.05) * S, y: p.y + rand(-0.05, 0.05) * S } : p)) : main;
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const way = Math.atan2(b.y - a.y, b.x - a.x);
+      const twigs = Array.from({ length: 3 + Math.round(len / S / 2) }, () => {
+        const at = path[Math.floor(rand(0.12, 0.86) * path.length)];
+        const w = way + rand(0.35, 1) * (Math.random() < 0.5 ? -1 : 1), l = Math.min(len * 0.4, S * rand(0.5, 1.5));
+        return boltPath(at, { x: at.x + Math.cos(w) * l, y: at.y + Math.sin(w) * l }, 0.2, 3);
+      });
+      // Light around it in thin shells, then the white core.
+      for (const [w, alpha, white] of BOLT_SHELLS) {
+        g.poly(path.flatMap((p) => [p.x, p.y]), false).stroke({ color: white ? 0xffffff : color, width: S * w, alpha, join: 'round', cap: 'round' });
+        for (const t of twigs) g.poly(t.flatMap((p) => [p.x, p.y]), false).stroke({ color: white ? 0xffffff : color, width: S * w * 0.45, alpha: alpha * 0.8, join: 'round', cap: 'round' });
       }
-      pts.push(b.x, b.y);
-      g.poly(pts, false).stroke({ color, width: this.sq * 0.16, alpha: alpha * 0.45 });
-      g.poly(pts, false).stroke({ color: 0xffffff, width: this.sq * 0.05, alpha });
     };
-    await clock.repeat(45, dur, () => draw(0.6 + Math.random() * 0.4));
-    g.destroy();
+    let n = 0;
+    await clock.anim(long, (_, raw) => {
+      if (g.destroyed) return;
+      const ms = raw * long;
+      if (n < strokes.length && ms >= strokes[n]) draw(n++ > 0);
+      const since = ms - strokes[Math.max(0, n - 1)];
+      g.alpha = Math.min(1, 1.15 * Math.exp(-since / (n === strokes.length ? 110 : 45))) * (1 - raw * raw);
+    }, E.linear);
+    if (!g.destroyed) g.destroy();
   }
 
   /** Ghost copies trailing a piece while it moves. Returns a stop function. */
@@ -1628,9 +1740,64 @@ export class Fx {
     return stop;
   }
 
-  /** Shatter a captured piece into fragments. */
-  shatter(view: PieceView, power = 1, dir: Pt = { x: 0, y: 0 }): void {
+  /**
+   * A captured piece breaks for real: its solid falls apart over the board. The
+   * view is used up. False where there is no 3D stage (nothing happened then).
+   */
+  private crumble(view: PieceView, o: Crumble): boolean {
+    const painter = this.studio.painter;
+    if (!this.on.particles || !painter?.prepared || view.destroyed) return false;
+    const model = this.studio.solid(view.color, view.type);
+    if (!model) return false;
+    const q = this.quality;
+    let f: Fragments;
+    try {
+      const cut = o.cut === undefined ? null : model.cleft(o.cut);
+      f = new Fragments(painter, model, cut ?? model.shattered(crumbsOf(view.type, q)), view.baseSize, { span: o.span ?? 2.7, density: this.stage.app.renderer.resolution * 1.3, maxPx: q === 0 ? 448 : q === 1 ? 768 : 1152, soft: q === 0 ? 1 : q === 1 ? 4 : 7 });
+      if (cut) {
+        // Two halves: they slide along the cut, fall apart and lie down.
+        const [x, y] = cut.along;
+        f.debris.scatter((c) => {
+          const side = c.x * -y + c.y * x > ((model.box.left + model.box.right) * -y + (model.box.top + model.box.foot) * x) / 2 ? 1 : -1;
+          const v = o.power * rand(0.85, 1.15);
+          return { v: [(-y * 0.8 + x * 0.65) * side * v + o.dir.x * v * 0.5, (x * 0.8 + y * 0.65) * side * v - o.dir.y * v * 0.5, v * 1.3], axis: [x, y, 0.15 * side], w: -side * rand(4.5, 6.5) };
+        });
+      } else f.debris.burst([-o.dir.x * 0.34, o.dir.y * 0.34, o.from ?? -0.22], o.power, { up: o.up ?? 1, spin: o.spin ?? 9, along: [o.dir.x * 0.7, -o.dir.y * 0.7, 0] });
+      f.debris.gravity = o.gravity ?? 9;
+      f.debris.drag = o.drag ?? 0.9;
+    } catch (err) {
+      console.debug('[fx] crumble', err);
+      return false;
+    }
+    f.position.set(view.x, view.y + view.sprite.y);
+    // Over the other pieces, under the one that did it.
+    f.zIndex = 45;
+    this.stage.pieceLayer.addChild(f);
+    view.destroy({ children: true });
+    const end = () => {
+      this.cleanups.delete(end);
+      f.destroy();
+    };
+    this.cleanups.add(end);
+    const life = o.life ?? 1250;
+    let last = 0;
+    void clock.anim(life, (_, raw) => {
+      if (f.destroyed) return;
+      const t = (raw * life) / 1000;
+      const dt = Math.min(0.05, Math.max(0, t - last));
+      last = t;
+      const hot = Math.exp(-t * 4.5);
+      f.step(dt, { flat: Math.max(0, 1 - t * 16), light: 1 + 0.5 * hot, core: o.core ?? 0x8d8478, coreLight: (o.coreLight ?? 0.5) * (0.25 + 0.75 * hot), heat: o.core ?? 0xffffff, heatK: (o.heat ?? 0) * Math.exp(-t * 11) });
+      f.alpha = 1 - Math.pow(Math.max(0, (raw - 0.62) / 0.38), 1.6);
+    }, E.linear).then(end);
+    return true;
+  }
+
+  /** Shatter a captured piece into fragments. `hot`: it bursts from inside. */
+  shatter(view: PieceView, power = 1, dir: Pt = { x: 0, y: 0 }, hot?: number): void {
     if (view.destroyed) return;
+    const l = Math.hypot(dir.x, dir.y) || 1;
+    if (this.crumble(view, { power: this.m(1.7 + power * 1.3, 0.6), up: hot === undefined ? 1.15 : 1.5, dir: { x: dir.x / l, y: dir.y / l }, core: hot, coreLight: hot === undefined ? undefined : 3.4, heat: hot === undefined ? 0 : 0.9 })) return;
     const size = view.baseSize * (view.sprite.scale.x / (view.baseSize / view.sprite.texture.width));
     if (this.on.particles) {
       this.shards.shatter(view.sprite.texture, view.x, view.y + view.sprite.y, size, {
@@ -1682,15 +1849,50 @@ export class Fx {
         }
       }
     }
+    if (await this.consume(view, 0xa8dcff, Math.min(dur, 620))) return;
     await clock.anim(Math.min(dur, 420), (k) => {
       if (!view.destroyed) view.alpha = 1 - k;
     }, E.inQuad);
     if (!view.destroyed) view.destroy({ children: true });
   }
 
+  /** Cuts a captured piece in two along a line (radians, as on the screen). */
+  slice(view: PieceView, angle: number, dir: Pt = { x: 0, y: 0 }): void {
+    if (view.destroyed) return;
+    const l = Math.hypot(dir.x, dir.y) || 1;
+    if (this.crumble(view, { cut: -angle, power: this.m(1.75, 0.6), dir: { x: dir.x / l, y: dir.y / l }, gravity: 7, core: 0xffffff, coreLight: 2.2, life: 1350 })) return;
+    if (this.on.particles) this.shards.shatter(view.sprite.texture, view.x, view.y, view.baseSize, { grid: 2, power: 0.6, dirX: Math.sin(angle), dirY: -Math.cos(angle), life: 700 });
+    view.destroy({ children: true });
+  }
+
   /** Knock a captured piece off the board, spinning out of frame. */
   async knockOut(view: PieceView, dir: Pt, dur = 700): Promise<void> {
     if (view.destroyed) return;
+    if (this.studio.painter?.handy && this.studio.ready) {
+      // A solid thing, hit hard: it tumbles over the other pieces and off the board.
+      const { piece, done } = this.solid(view);
+      const l = Math.hypot(dir.x, dir.y) || 1;
+      const dx = dir.x / l, dy = dir.y / l;
+      const S = view.baseSize;
+      const x0 = view.x, y0 = view.y;
+      const axis = norm([-dy + rand(-0.3, 0.3), -dx + rand(-0.3, 0.3), rand(-0.35, 0.35)]);
+      const spin = rand(9, 13);
+      const long = Math.max(dur, 820);
+      await clock.anim(long, (_, raw) => {
+        if (piece.destroyed) return;
+        const t = (raw * long) / 1000;
+        // Up toward the viewer and down again beside the board.
+        const h = 5.4 * t - 6.2 * t * t;
+        const at = { x: x0 + dx * S * 8.5 * t, y: y0 + dy * S * 8.5 * t };
+        const pose: SolidPose = { x: at.x, y: at.y - Math.max(-0.4, h) * S * 0.3, scale: Math.max(0.35, 1 + 0.5 * h), ry: 0, rx: 0, rz: 0, turn: axisAngle(axis, spin * t) };
+        piece.pose(pose, 1);
+        piece.cast(pose, at.x, at.y, Math.max(0, h), 0.55);
+        piece.alpha = piece.shadow.alpha = 1 - Math.max(0, raw - 0.72) / 0.28;
+      }, E.linear);
+      done();
+      if (!view.destroyed) view.destroy({ children: true });
+      return;
+    }
     view.zIndex = 60;
     const vx = dir.x * this.sq * 14;
     const vy = dir.y * this.sq * 14 - this.sq * 6;
@@ -1710,6 +1912,8 @@ export class Fx {
   /** Crush: squash flat and vanish. */
   async crush(view: PieceView, dur = 260): Promise<void> {
     if (view.destroyed) return;
+    // Pressed into the board from above: it goes to pieces that slide out on all sides.
+    if (this.crumble(view, { power: this.m(3.1, 0.6), up: 0.55, from: 0.03, dir: { x: 0, y: 0 }, drag: 2.4, spin: 6, gravity: 9, life: 1200 })) return;
     const sx = view.sprite.scale.x;
     const sy = view.sprite.scale.y;
     await clock.anim(dur, (k) => {
@@ -1726,6 +1930,7 @@ export class Fx {
     if (view.destroyed) return;
     this.burst({ x: view.x, y: view.y }, 'embers', [0xff7a2a, 0xffc04d, 0xff3b2f], 1.4);
     this.burst({ x: view.x, y: view.y }, 'smoke', [], 0.8);
+    if (await this.consume(view, 0xff6a1e, dur + 150)) return;
     await clock.anim(dur, (k) => {
       if (view.destroyed) return;
       const r = 255;
@@ -1736,6 +1941,26 @@ export class Fx {
       view.sprite.y = -view.baseSize * 0.2 * k;
     }, E.inQuad);
     if (!view.destroyed) view.destroy({ children: true });
+  }
+
+  /** Fire eats a piece from its edges in, with a glowing brink. False where there is no 3D stage. */
+  private async consume(view: PieceView, color: number, dur: number): Promise<boolean> {
+    if (!this.studio.painter?.handy || !this.studio.ready || view.destroyed) return false;
+    const { piece, done } = this.solid(view, { low: true });
+    piece.burnColor = color;
+    piece.edge = color;
+    const x = view.x, y = view.y, S = view.baseSize;
+    const lean = rand(-0.25, 0.25);
+    await clock.anim(dur, (k, raw) => {
+      if (piece.destroyed) return;
+      piece.burn = 0.02 + 0.98 * k;
+      const pose: SolidPose = { x, y: y - S * 0.12 * raw, scale: 1 + 0.06 * raw, ry: lean * raw, rx: 0.12 * raw, rz: 0 };
+      piece.pose(pose, 1);
+      piece.cast(pose, x, y, 0.12 * raw, 0.5 * (1 - k));
+    }, E.inOutSine);
+    done();
+    if (!view.destroyed) view.destroy({ children: true });
+    return true;
   }
 
   /** Squash & stretch landing. */
@@ -1783,27 +2008,75 @@ export class Fx {
 
   /**
    * Darkens the board and its pieces to `amount` (0..1); lights and a piece in
-   * the air stay bright. Everything a blow does shows against this.
+   * the air stay bright. Everything a blow does shows against this. From about
+   * one half on it is night: the board also loses its color and its focus.
    */
   dim(amount: number, dur: number, ease: Ease = E.inOutQuad): Promise<void> {
-    const d = this.dimmer;
-    const goal = this.on.lights ? this.m(amount, 0.55) * (this.safe ? 0.5 : 1) : 0;
-    if (!d.visible && goal <= 0) return Promise.resolve();
-    const L = this.stage.layout;
-    d.visible = true;
-    d.position.set(L.w / 2, L.h / 2);
-    d.width = L.w * 4;
-    d.height = L.h * 4;
-    const from = d.alpha;
-    return clock.anim(dur, (k) => {
-      d.alpha = from + (goal - from) * k;
-      d.visible = d.alpha > 0.002 || goal > 0;
-    }, ease, { group: this.take('dim') });
+    const goal = this.on.lights ? this.m(amount, 0.62) * (this.safe ? 0.5 : 1) : 0;
+    if (!this.dimmer.visible && goal <= 0) return Promise.resolve();
+    if (dur <= 0) {
+      this.take('dim');
+      this.darken(goal);
+      return Promise.resolve();
+    }
+    const from = this.dimmed;
+    return clock.anim(dur, (k) => this.darken(from + (goal - from) * k), ease, { group: this.take('dim') });
   }
 
   /** How dark the board is right now (0 = not at all). */
   get dimmed(): number {
     return this.dimmer.visible ? this.dimmer.alpha : 0;
+  }
+
+  private night: Filter | null = null;
+  private pool: { at: () => Pt; color: number; power: number } | null = null;
+
+  private darken(v: number): void {
+    const d = this.dimmer;
+    const L = this.stage.layout;
+    d.alpha = v;
+    d.visible = v > 0.002;
+    d.position.set(L.w / 2, L.h / 2);
+    d.width = L.w * 4;
+    d.height = L.h * 4;
+    const deep = this.quality >= 1 && this.on.colorGrade ? Math.max(0, Math.min(1, (v - 0.42) / 0.26)) : 0;
+    const ground = this.stage.ground;
+    if (deep <= 0) {
+      if (ground.filters?.length) ground.filters = null;
+      return;
+    }
+    if (!this.night) {
+      this.night = nightFilter();
+      this.night.resolution = 'inherit';
+    }
+    if (!ground.filters?.length) {
+      ground.filterArea = new Rectangle(-L.w * 2, -L.h * 2, L.w * 5, L.h * 5);
+      ground.filters = [this.night];
+    }
+    const u = uniforms(this.night);
+    u.uAmount = deep;
+    u.uKeep = 0.9;
+    u.uBlur = Math.max(1.5, Math.min(L.w, L.h) * (this.quality === 2 ? 0.0044 : 0.0036)) * (this.on.camera ? 1 : 0.4);
+  }
+
+  /**
+   * The light that a piece in the air throws on the dark board under it. It
+   * follows `at` until it is given another one (null: gone).
+   */
+  poolOf(at: (() => Pt) | null, color = 0xffffff, power = 1): void {
+    this.pool = at ? { at, color, power } : null;
+  }
+
+  private follow(): void {
+    if (!this.night || !this.stage.ground.filters?.length) return;
+    const u = uniforms(this.night);
+    const p = this.pool;
+    u.uUnit = this.sq * this.stage.camera.zoom;
+    u.uPool = p ? p.power : 0;
+    if (!p) return;
+    const s = this.toScreen(p.at());
+    u.uAt = new Float32Array([s.x, s.y]);
+    u.uColor = new Float32Array([((p.color >> 16) & 255) / 255, ((p.color >> 8) & 255) / 255, (p.color & 255) / 255]);
   }
 
   /**
@@ -1857,7 +2130,8 @@ export class Fx {
       this.cleanups.delete(end);
     };
     this.cleanups.add(end);
-    const to = (goal: number, ms: number, ease: Ease = E.outCubic) => {
+    let leaving = false;
+    const glide = (goal: number, ms: number, ease: Ease = E.outCubic) => {
       if (dead) return Promise.resolve();
       if (group) clock.cancelGroup(group);
       group = clock.newGroup();
@@ -1868,7 +2142,8 @@ export class Fx {
       }, ease, { group });
     };
     return {
-      to,
+      // A step of its old timeline that comes late (a skipped scene) does not light it again.
+      to: (goal, ms, ease) => (leaving ? Promise.resolve() : glide(goal, ms, ease)),
       color: (c) => {
         if (!dead) for (const d of parts) d.tint = c;
       },
@@ -1880,7 +2155,8 @@ export class Fx {
         draw();
       },
       off: (ms = 420) => {
-        const mine = to(0, ms, E.outQuad);
+        leaving = true;
+        const mine = glide(0, ms, E.outQuad);
         const g = group;
         void mine.then(() => g === group && end());
       },
@@ -1948,10 +2224,10 @@ export class Fx {
   strike(p: Pt, color: number, power = 1): void {
     this.hitAt = { x: p.x, y: p.y };
     // Not all the way at once: the rest of the board follows while the light dies away.
-    const rest = Math.min(this.dimmer.alpha, 0.2);
+    this.poolOf(null);
     if (this.safe || !this.dimmed) void this.dim(0, 260, E.outQuad);
     else {
-      this.dimmer.alpha = rest;
+      this.darken(Math.min(this.dimmed, 0.2));
       void this.dim(0, 620, E.inOutSine);
     }
     void this.wash(p, color, 0.16 + 0.12 * power, 380 + 160 * power);
@@ -2028,6 +2304,17 @@ export class Fx {
     if (view.destroyed) return;
     s.rotation = 0;
     s.x = 0;
+  }
+
+  /** A piece that came down askew rocks upright on its square. */
+  async upright(view: PieceView, from: number, dur = 460): Promise<void> {
+    if (view.destroyed || Math.abs(from) < 0.01) return;
+    const s = view.sprite;
+    s.rotation = from;
+    await clock.anim(dur, (_k, raw) => {
+      if (!view.destroyed) s.rotation = from * Math.exp(-raw * 4.2) * Math.cos(raw * 9.4) * (1 - raw * raw);
+    }, E.linear);
+    if (!view.destroyed) s.rotation = 0;
   }
 
   /** Sparks drawn in from around a point: something is about to happen there. */
@@ -2130,13 +2417,22 @@ export class Fx {
    * Lifts a piece off the board as a solid object (see SolidPiece). The piece on
    * the board hides until `done` is called.
    */
-  solid(view: PieceView, opts: { thickness?: number } = {}): { piece: SolidPiece; shadow: Sprite; done: () => void } {
-    const piece = new SolidPiece(this.board.texHi(view.color, view.type), view.baseSize, { slices: this.quality === 0 ? 5 : 10, ...opts });
-    const shadow = new Sprite(radialTexture(128, 0, 1.4));
-    shadow.anchor.set(0.5);
-    shadow.tint = 0x000000;
-    shadow.alpha = 0;
-    this.airLayer.addChild(shadow, piece);
+  solid(view: PieceView, opts: { thickness?: number; low?: boolean } = {}): { piece: SolidPiece; done: () => void } {
+    const model = this.studio.solid(view.color, view.type);
+    const piece = new SolidPiece(this.board.texHi(view.color, view.type), view.baseSize, {
+      painter: model ? this.studio.painter : null,
+      model,
+      density: this.stage.app.renderer.resolution * 1.5,
+      maxPx: this.quality === 0 ? 384 : this.quality === 1 ? 704 : 1088,
+      blur: this.quality === 0 ? 1 : this.quality === 1 ? 4 : 8,
+      ...opts,
+    });
+    if (opts.low) {
+      // Among the pieces on the board: under the one that takes it.
+      piece.zIndex = 45;
+      piece.shadow.zIndex = 44;
+      this.stage.pieceLayer.addChild(piece.shadow, piece);
+    } else this.airLayer.addChild(piece.shadow, piece);
     view.visible = false;
     let over = false;
     const done = () => {
@@ -2144,11 +2440,10 @@ export class Fx {
       over = true;
       this.cleanups.delete(done);
       if (!view.destroyed) view.visible = true;
-      if (!piece.destroyed) piece.destroy({ children: true });
-      if (!shadow.destroyed) shadow.destroy();
+      if (!piece.destroyed) piece.destroy();
     };
     this.cleanups.add(done);
-    return { piece, shadow, done };
+    return { piece, done };
   }
 
   // ------------------------------------------------------------------
@@ -2796,10 +3091,11 @@ export class Fx {
     this.letterRun = Promise.resolve();
     this.drawLetterbox();
     this.flashG.clear();
+    this.flashLight.visible = false;
     this.spot.visible = false;
     this.spot.alpha = 0;
-    this.dimmer.visible = false;
-    this.dimmer.alpha = 0;
+    this.poolOf(null);
+    this.darken(0);
     this.vigBase = this.vigPulse = 0;
     this.drawVignette();
     this.captionLayer.removeChildren().forEach((c) => c.destroy({ children: true }));

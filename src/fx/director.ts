@@ -3,7 +3,7 @@ import type { AppliedMove, GameResult } from '../core/game.ts';
 import type { BoardView, PieceView } from '../render/board.ts';
 import type { Mood } from '../audio/audio.ts';
 import type { Fx, CardText } from './kit.ts';
-import { introCard, pickShot, playShot, ribbons, sacrificeMeme, shotRedDoom, type IntroInfo, type ShotContext, type ShotKind } from './shots.ts';
+import { introCard, pickShot, playShot, ribbons, sacrificeMeme, type IntroInfo, type ShotContext, type ShotKind } from './shots.ts';
 import { clock, chance, pick } from './tween.ts';
 import { C, SCHEMES, type SchemeName } from './palette.ts';
 import { caption as captionLine } from './captions.ts';
@@ -179,6 +179,8 @@ export class Director {
       focusSq: f.isCheck ? kingSq : f.to,
       extras,
       card,
+      accent: SCHEMES[scene.scheme][0],
+      facts: f,
     };
   }
 
@@ -527,18 +529,15 @@ export class Director {
     for (const v of this.board.pieces.values()) if (v.type === 'k' && v.color === loser) kingView = v;
     fx.audio.music.tapeStop(900);
     fx.hitStop(180);
-    void fx.impactFrames(3);
+    // The staged shot cuts in under a flash of its own: more light before it would be a strobe.
+    if (!fx.studio.painter?.prepared) void fx.impactFrames(3);
     fx.sfx('boom', { gain: 1 });
     fx.shake(0.7);
     const card = p.card ?? { chapter: 'THE END', title: captionLine('checkmate', fx.captionLang), line: `THE ${PIECE_EN[p.facts.piece]} DELIVERS MATE ON ${p.facts.to.toUpperCase()}` };
     const ctx = this.shotContext(p, scene, card);
-    if (chance(0.4)) void ribbons(fx, 'CHECKMATE', 2400);
-    fx.onShot?.(true);
-    try {
-      await shotRedDoom(fx, { ...ctx, kingView, focusSq: undefined });
-    } finally {
-      fx.onShot?.(false);
-    }
+    // The tape is for the flat board: over the staged shot it would only hide the king.
+    if (!fx.studio.painter?.prepared && chance(0.4)) void ribbons(fx, 'CHECKMATE', 2400);
+    await playShot(fx, 'redDoom', { ...ctx, kingView, focusSq: undefined });
     const winner = scene.view;
     if (!winner.destroyed) {
       const stop = fx.aura(winner, C.gold, 4);
@@ -690,6 +689,7 @@ export class Director {
           card,
           accent: cls === 'brilliant' ? 0x1fc7b6 : 0x5c8bb0,
           eye: cls === 'brilliant' ? 0x2ef2d8 : 0x6fa8ff,
+          facts,
         });
       }
       await settle(360);

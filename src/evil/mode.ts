@@ -827,8 +827,8 @@ export class EvilMode {
     const lamp = fx.lamp(sq, LASER_RED);
     lamp.sink();
     void lamp.to(0.9, 90);
-    const { piece, shadow, done } = fx.solid(view, { thickness: 0.14 });
-    piece.edge = 0x5a1a16;
+    const { piece, done } = fx.solid(view, { thickness: 0.19 });
+    piece.edge = LASER_RED;
     const group = clock.newGroup();
     const p = fx.center(sq);
     const S = fx.sq;
@@ -837,11 +837,9 @@ export class EvilMode {
       const t = raw * 60;
       const up = E.outBack(Math.min(1, t / 0.45));
       const sway = Math.sin(t * 1.7) * 0.05;
-      piece.pose({ x: p.x, y: p.y - S * (0.42 * up + sway), scale: 1 + 0.95 * up, ry: t * 1.9, rx: 0.12, rz: 0.05 * Math.sin(t * 1.1) }, 1.1);
-      shadow.position.set(p.x, p.y + S * 0.3);
-      shadow.width = S * 1.5;
-      shadow.height = S * 0.6;
-      shadow.alpha = 0.5 * Math.min(1, up);
+      const pose = { x: p.x, y: p.y - S * (0.42 * up + sway), scale: 1 + 0.95 * up, ry: t * 1.9, rx: 0.12, rz: 0.05 * Math.sin(t * 1.1) };
+      piece.pose(pose, 1.05);
+      piece.cast(pose, p.x, p.y, 1 * up);
     }, E.linear, { scaled: false, group });
     return () => {
       clock.cancelGroup(group);

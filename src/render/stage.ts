@@ -412,6 +412,8 @@ export class Stage {
   scene = new Container();
   bg = new Container();
   world = new Container();
+  /** The board with everything that lies or stands on it (what goes dark when a piece takes off). */
+  ground = new Container();
   boardLayer = new Container();
   hlLayer = new Container();
   underFx = new Container();
@@ -474,7 +476,8 @@ export class Stage {
 
     this.app.stage.addChild(this.scene, this.top);
     this.scene.addChild(this.bg, this.world, this.screenFx);
-    this.world.addChild(this.boardLayer, this.hlLayer, this.underFx, this.pieceLayer, this.drawLayer, this.overFx);
+    this.ground.addChild(this.boardLayer, this.hlLayer, this.underFx, this.pieceLayer);
+    this.world.addChild(this.ground, this.drawLayer, this.overFx);
     this.pieceLayer.sortableChildren = true;
 
     this.backdrop = new Sprite(backdropTexture());

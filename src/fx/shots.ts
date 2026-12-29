@@ -9,7 +9,7 @@
  */
 import { BlurFilter, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
 import { GlowFilter, OutlineFilter } from 'pixi-filters';
-import type { Color, PieceType } from '../analysis/types.ts';
+import type { Color, MoveFacts, PieceType } from '../analysis/types.ts';
 import type { PieceView } from '../render/board.ts';
 import type { Fx, Pt, CardText, CardStyle } from './kit.ts';
 import { makeSigil } from './sigils.ts';
@@ -43,6 +43,8 @@ export interface ShotContext {
   accent?: number;
   /** Color of the eye glint (danger red, brilliant teal, gold...). */
   eye?: number;
+  /** The move itself, when there is one. */
+  facts?: MoveFacts;
 }
 
 // ---------------------------------------------------------------------
@@ -69,10 +71,22 @@ export function pickShot(type: PieceType, hint?: 'check' | 'mate' | 'brilliant' 
   return novelty.pick('shot', pool);
 }
 
+/** Shots that have a version on the 3D stage; null when this one has none here. Set by the edit library. */
+type StagedShot = (fx: Fx, kind: ShotKind, ctx: ShotContext) => Promise<void> | null;
+let staged: StagedShot | null = null;
+export function stageShots(play: StagedShot): void {
+  staged = play;
+}
+
 export async function playShot(fx: Fx, kind: ShotKind, ctx: ShotContext): Promise<void> {
   fx.onShot?.(true);
   try {
-    await runShot(fx, kind, ctx);
+    const film = staged?.(fx, kind, ctx);
+    if (film) {
+      fx.endDistortions();
+      fx.endEyeGlows();
+    }
+    await (film ?? runShot(fx, kind, ctx));
   } finally {
     fx.onShot?.(false);
   }
@@ -1680,7 +1694,7 @@ export async function reticle(fx: Fx, at: Pt, label: string, dur = 1300, color =
 
 const ONE_WORDS = ['BUT...', 'THEN.', 'WAIT.', 'SILENCE.', 'AND THEN...', 'NOBODY SAW IT.', 'HE KNEW.', 'ONE MOVE.'];
 
-export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650, under?: () => void): Promise<void> {
+export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650, under?: () => void, flash = 0.8): Promise<void> {
   if (!fx.on.captions) return under?.();
   fx.onShot?.(true);
   const { root, done } = cutRoot(fx);
@@ -1707,6 +1721,6 @@ export async function blackCut(fx: Fx, word = pick(ONE_WORDS), ms = 650, under?:
     fx.onShot?.(false);
   }
   fx.audio.unduck(20);
-  void fx.flash(0xffffff, 0.8, 90);
+  if (flash > 0) void fx.flash(0xffffff, flash, 90);
   fx.shake(0.4);
 }

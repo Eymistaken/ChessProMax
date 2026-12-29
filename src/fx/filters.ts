@@ -177,6 +177,57 @@ void main(){
   );
 }
 
+/**
+ * Night over the board while a piece is in the air: everything that stands
+ * there sinks into the dark, loses its color and goes out of focus. A pool of
+ * the piece's own light follows it over the squares.
+ */
+export function nightFilter(): Filter {
+  return makeFilter(
+    'night',
+    `
+uniform float uAmount;
+uniform float uBlur;
+uniform float uKeep;
+uniform vec2 uAt;
+uniform float uUnit;
+uniform float uPool;
+uniform vec3 uColor;
+void main(){
+  vec2 px = vTextureCoord * uInputSize.xy;
+  vec2 hi = uOutputFrame.zw - 1.0;
+  float r = uBlur * uAmount;
+  vec4 c = texture(uTexture, vTextureCoord);
+  if (r > 0.3) {
+    for (int i = 1; i < 13; i++) {
+      float a = float(i) * 2.39996;
+      vec2 o = vec2(cos(a), sin(a)) * sqrt(float(i) / 12.0) * r;
+      c += texture(uTexture, clamp(px + o, vec2(1.0), hi) * uInputSize.zw);
+    }
+    c /= 13.0;
+  }
+  float l = luma(c.rgb);
+  vec3 dark = mix(vec3(l), c.rgb, 0.3) * vec3(0.93, 0.97, 1.08);
+  // White pieces must not stay lamps in the night: the bright end comes down further.
+  dark *= uKeep / (1.0 + 0.8 * l);
+  float d = length(px - uAt) / uUnit;
+  float pool = exp(-d * d * 0.16) * uPool;
+  dark += (l * 0.75 + 0.03 * c.a) * uColor * pool;
+  finalColor = vec4(mix(c.rgb, dark, uAmount), c.a);
+}`,
+    {
+      uAmount: { value: 0, type: 'f32' },
+      uBlur: { value: 3, type: 'f32' },
+      uKeep: { value: 0.2, type: 'f32' },
+      uAt: { value: new Float32Array([0, 0]), type: 'vec2<f32>' },
+      uUnit: { value: 64, type: 'f32' },
+      uPool: { value: 0, type: 'f32' },
+      uColor: { value: new Float32Array([1, 1, 1]), type: 'vec3<f32>' },
+    },
+    'highp',
+  );
+}
+
 /** Procedural anime speed lines radiating from a center. */
 export function speedLinesFilter(): Filter {
   return makeFilter(

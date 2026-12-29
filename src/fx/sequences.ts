@@ -13,6 +13,8 @@ import { caption as captionLine, type CaptionKey, PIECE_NAMES } from './captions
 import { clock, clamp, E, chance, lerp, pick, rand, slamAt, type Ease } from './tween.ts';
 import { C, CLASS_COLOR, SCHEMES, type SchemeName } from './palette.ts';
 import { blackCut, reticle, ribbons } from './shots.ts';
+import { axisAngle, type Vec3 } from './solid3d/math.ts';
+import type { SolidPose } from './solid.ts';
 
 /** Novelty-aware choices: the same variant never plays twice in a row. */
 function fresh<T extends string>(cat: string, pool: [T, number][]): T {
@@ -125,6 +127,19 @@ function captionY(fx: Fx, p: Pt, shot?: Shot): number {
 
 function captionPos(s: MoveScene, p: Pt, shot?: Shot): { x: number; y: number } {
   return { x: s.fx.stage.layout.w / 2, y: captionY(s.fx, p, shot) };
+}
+
+/** A height for words that keeps away from all of these points in a shot. */
+function freeY(fx: Fx, pts: readonly Pt[], shot: Shot): number {
+  const L = fx.stage.layout;
+  const ys = pts.map((p) => (p.y - shot.cy) * shot.zoom + L.h / 2);
+  let best = 0.72, most = -Infinity;
+  for (const k of [0.72, 0.28, 0.8, 0.2, 0.5]) {
+    const room = Math.min(...ys.map((y) => Math.abs(y - L.h * k)));
+    // The first ones are the usual places: another one has to be clearly better.
+    if (room > most + L.sq * 0.3) (most = room), (best = k);
+  }
+  return best * L.h;
 }
 
 /** World points of the board's corners (a frame of the whole board). */
@@ -407,9 +422,23 @@ function airTime(lv: number): number {
 const FALL_MS = 66;
 
 /**
- * The piece leaves the board as a solid object: it rises toward the viewer,
- * turns over once in the air (slower at the top, so its edge can be seen) while
- * everything under it sinks into the dark, and then slams down in four frames.
+ * How a piece turns over in the air: once around an axis of its own (x right,
+ * y up, z toward the viewer), so it always comes down upright. The names say
+ * what the eye sees.
+ */
+const FLIGHTS: Record<string, Vec3> = {
+  coin: [0.16, 1, 0.1],
+  somersault: [1, 0.22, 0.12],
+  diagonal: [0.74, 0.66, 0.2],
+  corkscrew: [0.42, 0.62, 0.66],
+  cartwheel: [0.62, -0.28, 0.74],
+};
+
+/**
+ * The piece leaves the board as a solid object: it rises toward the viewer and
+ * turns over once, slower at the top, so its edge can be seen, while everything
+ * under it sinks into the night. Then it slams down in four frames, a little
+ * askew, and rights itself on its square.
  */
 async function tumble(s: MoveScene): Promise<void> {
   const { fx, board, view } = s;
@@ -419,12 +448,18 @@ async function tumble(s: MoveScene): Promise<void> {
   const start = { x: view.x, y: view.y };
   const away = s.to.x - start.x;
   const side = Math.sign(away) || (chance(0.5) ? 1 : -1);
-  const rise = lv >= 4 ? 1.25 : lv === 3 ? 1.05 : 0.7;
+  const rise = lv >= 4 ? 1.55 : lv === 3 ? 1.3 : 0.75;
   const fall = 1 - FALL_MS / dur;
-  const { piece, shadow, done } = fx.solid(view);
-  piece.edge = mixColor(0x20242c, lightOf(s), 0.35);
-  void fx.dim(lv >= 3 ? 0.66 : 0.42, dur * 0.5, E.inOutSine);
-  fx.burst(start, 'dust', [], 0.6);
+  const light = lightOf(s);
+  const [ax, ay, az] = FLIGHTS[novelty.pickOf('flight', Object.keys(FLIGHTS))];
+  const axis: Vec3 = [ax, ay * side, az * -side];
+  const askew = side * rand(0.2, 0.36) * (lv >= 3 ? 1 : 0.5);
+  const { piece, done } = fx.solid(view);
+  piece.edge = light;
+  const at = { ...start };
+  void fx.dim(lv >= 3 ? 0.94 : 0.5, dur * 0.42, E.inOutSine);
+  fx.poolOf(() => at, light, 0.9);
+  if (lv < 3) fx.burst(start, 'dust', [], 0.6);
   fx.sfx('swoosh', { gain: 0.5, hitIn: 90, rate: 0.9 });
   fx.sfx('reverse', { gain: 0.34 + lv * 0.05, hitIn: dur });
   if (lv >= 3) fx.audio.lowpass(620, dur * 0.4);
@@ -439,25 +474,24 @@ async function tumble(s: MoveScene): Promise<void> {
     const up = E.outCubic(Math.min(1, fly / 0.42)) * (0.94 + 0.06 * Math.sin(Math.PI * fly));
     const h = up * (1 - down * down);
     const way = E.inOutSine(fly) * 0.88 + 0.12 * down;
-    const x = start.x + (s.to.x - start.x) * way;
-    const y = start.y + (s.to.y - start.y) * way;
+    at.x = start.x + (s.to.x - start.x) * way;
+    at.y = start.y + (s.to.y - start.y) * way;
     // One whole turn, half as fast at the top as at the ends.
     const w = lerp(fly, soft, 0.6);
-    const turn = (w + (0.5 * Math.sin(2 * Math.PI * w)) / (2 * Math.PI)) * 0.93 + 0.07 * down;
+    const turn = (w + (0.5 * Math.sin(2 * Math.PI * w)) / (2 * Math.PI)) * 0.94 + 0.06 * down;
     const hang = Math.sin(Math.PI * fly) * (1 - down);
-    piece.pose({
-      x,
-      y: y - h * S * 0.36,
+    const pose: SolidPose = {
+      x: at.x,
+      y: at.y - h * S * 0.36,
       scale: 1 + rise * h,
-      ry: side * Math.PI * 2 * turn,
-      rx: 0.4 * hang,
-      rz: side * 0.24 * hang,
-    }, 0.82 + 0.18 * (1 - hang) + 0.25 * Math.max(0, (fly - 0.8) / 0.2));
-    shadow.position.set(x, y + S * 0.3);
-    shadow.width = S * (0.9 + 0.7 * h);
-    shadow.height = S * (0.4 + 0.25 * h);
-    shadow.alpha = 0.55 * (1 - 0.45 * h) * Math.min(1, fly * 6);
-    view.position.set(x, y - h * S * 0.2);
+      ry: 0,
+      rx: 0.16 * hang,
+      rz: askew * E.inQuad(fly),
+      turn: axisAngle(axis, Math.PI * 2 * turn),
+    };
+    piece.pose(pose, 0.78 + 0.22 * (1 - hang) + 0.3 * Math.max(0, (fly - 0.8) / 0.2));
+    piece.cast(pose, at.x, at.y, h * 1.25, 0.62 * Math.min(1, fly * 6));
+    view.position.set(at.x, at.y - h * S * 0.2);
     if (!bright && fly > 0.72) {
       // The light swells in the last moment before the blow.
       bright = true;
@@ -466,12 +500,8 @@ async function tumble(s: MoveScene): Promise<void> {
   }, E.linear);
   done();
   board.place(view, s.applied.ply.to);
+  void fx.upright(view, askew);
   if (lv >= 3) fx.audio.openFilter(60);
-}
-
-function mixColor(a: number, b: number, k: number): number {
-  const ch = (sh: number) => Math.round(((a >> sh) & 255) + (((b >> sh) & 255) - ((a >> sh) & 255)) * k);
-  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }
 
 export async function approach(s: MoveScene, style: Approach): Promise<void> {
@@ -638,6 +668,14 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
   const v = s.captured;
   if (!v || v.destroyed) return;
   const { fx } = s;
+  // The piece that takes stays in front of what is left of the other one.
+  const own = s.view;
+  if (!own.destroyed && own.zIndex < 49) {
+    own.zIndex = 49;
+    void clock.wait(1400).then(() => {
+      if (!own.destroyed && own.zIndex === 49) own.zIndex = 10;
+    });
+  }
   const at = { x: v.x, y: v.y };
   const dir = { x: Math.sign(at.x - s.from.x) || 0, y: Math.sign(at.y - s.from.y) || -1 };
   const cols = colors(s);
@@ -646,7 +684,7 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       await s.board.fadeOut(v, 160);
       break;
     case 'shatter':
-      fx.sfx(chance(0.5) ? 'glass' : 'impact', { gain: 0.7 });
+      fx.sfx('stage-rubble', { gain: 0.75 });
       fx.shatter(v, 1, dir);
       fx.burst(at, 'sparks', cols, 0.8);
       break;
@@ -660,17 +698,19 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       void fx.knockOut(v, dir);
       break;
     case 'crush':
-      fx.sfx('slam', { gain: 0.7 });
+      fx.sfx('slam', { gain: 0.6 });
+      fx.sfx('stage-rubble', { gain: 0.6, rate: 0.9 });
       void fx.crush(v);
       fx.burst(at, 'debris', [0x6b5a45, 0x3b3128, 0xcab89a], 0.8);
       break;
     case 'burn':
-      fx.sfx('fire', { gain: 0.7 });
+      fx.sfx('stage-ignite', { gain: 0.6, rate: 1.1 });
       void fx.burn(v);
       break;
     case 'explode':
-      fx.sfx('explosion', { gain: 0.9 });
-      fx.shatter(v, 1.6, dir);
+      fx.sfx('explosion', { gain: 0.85 });
+      fx.sfx('stage-rubble', { gain: 0.5, delay: 60 });
+      fx.shatter(v, 1.6, dir, 0xff9a3a);
       fx.burst(at, 'sparks', [0xffc04d, 0xff7a2a, 0xffffff], 1.4);
       fx.burst(at, 'smoke', [], 1);
       fx.burst(at, 'glow', [0xffb347], 1);
@@ -696,8 +736,7 @@ async function destroyCaptured(s: MoveScene, style: Destroy): Promise<void> {
       const len = fx.sq * 1.6;
       void fx.beam({ x: at.x - Math.cos(a) * len, y: at.y - Math.sin(a) * len }, { x: at.x + Math.cos(a) * len, y: at.y + Math.sin(a) * len }, 0xffffff, 260, 0.08);
       await clock.wait(50);
-      if (!v.destroyed) fx.shards.shatter(v.sprite.texture, at.x, at.y, v.baseSize, { grid: 2, power: 0.6, dirX: Math.sin(a), dirY: -Math.cos(a), life: 700 });
-      if (!v.destroyed) v.destroy({ children: true });
+      fx.slice(v, a, dir);
       break;
     }
   }
@@ -713,7 +752,10 @@ function signatureLanding(s: MoveScene): void {
     case 'n':
       fx.burst(s.to, 'electric', [0x9fe6ff, 0xffffff], pw);
       fx.sfx('zap', { gain: 0.35 + lv * 0.05 });
-      if (lv >= 3 && chance(0.5)) void fx.lightning({ x: s.to.x, y: s.to.y - fx.sq * 3 }, s.to, 0x9fe6ff, 220);
+      if (lv >= 3 && chance(0.5)) {
+        fx.sfx('stage-bolt', { gain: 0.45, rate: 1.1 });
+        void fx.lightning({ x: s.to.x, y: s.to.y - fx.sq * 3 }, s.to, 0x9fe6ff, 220);
+      }
       break;
     case 'r':
       fx.kick(0, fx.sq * 0.12 * lv);
@@ -857,10 +899,60 @@ async function forkLamps(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork'
   // Still pushing in while the word stands.
   void shoot(fx, { ...wide, zoom: wide.zoom * 1.05, rot: wide.rot * 0.5 }, 1400, E.outQuad, 1400);
   const { color } = captionColor(s);
-  const pos = captionPos(s, s.to, wide);
-  await fx.caption(cap(s, kind), royal ? freshStyle(['trailer', 'impact', 'stack', 'split'] as CaptionStyle[]) : freshStyle(AGGRESSIVE), { color, accent: ALERT, hold: royal ? 700 : 480, y: pos.y });
+  const pos = { y: freeY(fx, all, wide) };
+  // No style whose echoes would lie over the lit pieces.
+  await fx.caption(cap(s, kind), royal ? freshStyle(['trailer', 'impact', 'split'] as CaptionStyle[]) : freshStyle(AGGRESSIVE.filter((x) => x !== 'stack')), { color, accent: ALERT, hold: royal ? 700 : 480, y: pos.y });
   own.off(380);
   for (const l of lights) l.off(380);
+  void fx.dim(0, 380).then(() => raised.forEach((down) => down()));
+  fx.audio.unduck(400);
+}
+
+/**
+ * A line as one picture: the board goes dark, the pieces that hold the line
+ * stand lit, and in a single frame the light jumps from one to the other. Used
+ * for checks (a bolt to the king), pins, skewers and discovered attacks (a beam).
+ */
+async function lineLamps(s: MoveScene, o: { from: string[]; to: string[]; through?: string[]; link: 'bolt' | 'beam'; hue: number; key: CaptionKey; styles: CaptionStyle[]; size?: number; braam?: boolean }): Promise<void> {
+  const { fx } = s;
+  const holders = [...new Set(o.from)], hits = [...new Set(o.to)], between = (o.through ?? []).filter((q) => !holders.includes(q) && !hits.includes(q));
+  const at = (q: string) => fx.center(q);
+  const main = at(hits[0]);
+  const wide = fitShot(fx, [...holders, ...between, ...hits].map(at), 1.5, { rot: rollFor(fx, main, rand(0.03, 0.06) * (chance(0.5) ? 1 : -1)), bars: s.bars });
+  fx.audio.duck(0.5, 140);
+  fx.sfx('reverse', { gain: 0.5, hitIn: 330 });
+  void shoot(fx, wide, 480, E.inOutCubic);
+  // The one that strikes is lit first; the rest of the board sinks into the night.
+  const own = holders.map((q) => fx.lamp(q, o.hue));
+  for (const l of own) void l.to(0.75, 260, E.inQuad);
+  await fx.dim(0.78, 250, E.inOutSine);
+  const raised = [...holders, ...between, ...hits].map((q) => s.board.pieceAt(q)).filter((v): v is PieceView => !!v).map((v) => fx.raise(v));
+  await fx.wait(80);
+  const lights = hits.map((q) => fx.lamp(q, ALERT));
+  const dimly = between.map((q) => fx.lamp(q, o.hue));
+  for (const l of own) void l.to(1.4, 1).then(() => l.to(0.8, 380));
+  for (const l of lights) void l.to(1.4, 1).then(() => l.to(0.9, 380));
+  for (const l of dimly) void l.to(0.6, 1).then(() => l.to(0.4, 380));
+  for (const [i, q] of holders.entries()) {
+    const goal = at(hits[Math.min(i, hits.length - 1)]);
+    if (o.link === 'bolt') void fx.lightning(at(q), goal, 0xff5a48, 420);
+    else void fx.beam(at(q), goal, o.hue, 900, 0.16);
+  }
+  void fx.jolt(main, 0.8, 420);
+  fx.shake(0.32);
+  fx.sfx(o.link === 'bolt' ? 'stage-bolt' : 'metal', { gain: 0.8 });
+  fx.sfx('impact', { gain: 0.75 });
+  fx.sfx(o.braam ? 'braam' : 'boom', { gain: 0.55, rate: o.braam ? 1 : 0.85 });
+  fx.burst(main, 'electric', [0xffffff, ALERT], 1);
+  for (const q of hits) {
+    const v = s.board.pieceAt(q);
+    if (v) void fx.recoil(v, at(holders[0]), 1);
+  }
+  void fx.danger(main, ALERT, 900, 2);
+  await fx.wait(240);
+  void shoot(fx, { ...wide, zoom: wide.zoom * 1.05, rot: wide.rot * 0.5 }, 1300, E.outQuad, 1300);
+  await fx.caption(cap(s, o.key), freshStyle(o.styles), { color: C.bone, accent: ALERT, hold: 460, size: o.size ?? 0.9, y: freeY(fx, [...holders, ...hits].map(at), wide) });
+  for (const l of [...own, ...lights, ...dimly]) l.off(380);
   void fx.dim(0, 380).then(() => raised.forEach((down) => down()));
   fx.audio.unduck(400);
 }
@@ -937,8 +1029,11 @@ async function forkReveal(s: MoveScene, hit: MotifHit, kind: 'fork' | 'royalFork
 async function lineReveal(s: MoveScene, hit: MotifHit, key: CaptionKey): Promise<void> {
   const { fx } = s;
   const cols = colors(s);
-  fx.sfx('metal', { gain: 0.7 });
   const lines = (hit.lines.length ? hit.lines : [[hit.focus[0] ?? s.applied.ply.to, hit.targets[0]] as [string, string]]).filter(([a, b]) => !!a && !!b);
+  if (lines.length && s.level >= 2 && fresh<'lamps' | 'day'>('line-variant', [['lamps', 5], ['day', 2]]) === 'lamps') {
+    return lineLamps(s, { from: lines.map(([a]) => a), to: lines.map(([, b]) => b), through: hit.targets, link: 'beam', hue: TEAL, key, styles: ['slam', 'glitch', 'split', 'stamp'], size: 0.85 });
+  }
+  fx.sfx('metal', { gain: 0.7 });
   // The whole line in frame: the slider, the piece in front and the one behind.
   const shot = fitShot(fx, [s.to, ...lines.flat().map((q) => fx.center(q)), ...hit.targets.map((t) => fx.center(t))], 1.3, { bars: s.bars });
   shootHold(fx, shot, 300, E.outExpo);
@@ -959,6 +1054,11 @@ async function checkReveal(s: MoveScene, kind: 'check' | 'doubleCheck' | 'discov
   const kingSq = kingSquareOf(s, s.mover === 'w' ? 'b' : 'w');
   const kp = kingSq ? fx.center(kingSq) : s.to;
   const strong = kind !== 'check' || s.level >= 3;
+  const givers = (motif(s, 'double-check', 'discovered-check', 'check')?.lines ?? []).filter(([, b]) => b === kingSq).map(([a]) => a);
+  if (strong && kingSq && givers.length && s.level >= 2 && fresh<'lamps' | 'day'>('check-variant', [['lamps', 6], ['day', 2]]) === 'lamps') {
+    fx.sfx('heartbeat', { gain: 0.7 });
+    return lineLamps(s, { from: givers, to: [kingSq], link: 'bolt', hue: TEAL, key: kind, styles: ALARM, braam: kind === 'doubleCheck' });
+  }
   void fx.vignettePulse(0.75, 700, 0x5a0000);
   fx.sfx('heartbeat', { gain: 0.8 });
   if (strong && chance(0.45)) void reticle(fx, kp, kind === 'doubleCheck' ? 'DOUBLE LOCK: KING' : 'TARGET LOCKED: KING', 1400);
@@ -1012,6 +1112,11 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   const under = s.facts.promotion !== 'q';
   const cols = under ? SCHEMES.violet : SCHEMES.gold;
   fx.sfx(under ? 'glitch' : 'chime', { gain: 0.8 });
+  // The rest of the board goes dark: the column of light is all there is.
+  const night = lv2(s);
+  if (night) void fx.dim(0.66, 320, E.inOutSine);
+  const lamp = fx.lamp(s.applied.ply.to, cols[0]);
+  void lamp.to(0.8, 220);
   void fx.pillar(s.to, cols[0], 1200, 1.3);
   const shot = fitShot(fx, [s.to], 1.5, { bars: s.bars });
   shootHold(fx, shot, 420, E.outExpo);
@@ -1026,10 +1131,17 @@ async function promotionReveal(s: MoveScene): Promise<void> {
   void fx.ring(s.to, cols[0], 3, 600);
   void fx.sweep(cols[0], 700, 0.45);
   const stopAura = fx.aura(s.view, cols[0], 3, true);
+  const down = night && !s.view.destroyed ? fx.raise(s.view) : () => {};
+  void lamp.to(1.5, 1).then(() => lamp.to(0.8, 420));
   await fx.caption(cap(s, under ? 'underpromotion' : 'promotion'), under ? freshStyle(PLAYFUL) : freshStyle(['trailer', 'slam', 'split'] as CaptionStyle[]), { color: under ? C.bone : C.gold, accent: cols[0], hold: 600, y: captionPos(s, s.to, shot).y });
   // Off with the reveal: a set piece that snapshots the piece next would show the glow.
   stopAura();
+  lamp.off(380);
+  if (night) void fx.dim(0, 380).then(down);
 }
+
+/** Big enough for the board to go dark for it. */
+const lv2 = (s: MoveScene): boolean => s.level >= 2;
 
 async function castleReveal(s: MoveScene): Promise<void> {
   const { fx } = s;
@@ -1087,8 +1199,15 @@ async function queenCaptureReveal(s: MoveScene): Promise<void> {
   void fx.grade('mono', 1200, 1);
   const shot = fitShot(fx, [s.to], 1.45, { rot: rollFor(fx, s.to, rand(-0.06, 0.06)), bars: s.bars });
   shootHold(fx, shot, 300, E.outExpo);
-  void fx.godrays(null, 1300, 0.4, rand(15, 40));
+  // What is left of her lies in the only light there is.
+  const lamp = fx.lamp(s.applied.ply.to, C.gold);
+  void lamp.to(0.9, 200);
+  void fx.dim(0.62, 420, E.inOutSine);
+  const down = s.view.destroyed ? () => {} : fx.raise(s.view);
+  void fx.godrays(null, 1300, 0.3, rand(15, 40));
   await fx.caption(cap(s, 'queenCapture'), freshStyle(['trailer', 'slam', 'stack', 'split'] as CaptionStyle[]), { color: C.bone, accent: C.gold, hold: 650, y: captionPos(s, s.to, shot).y });
+  lamp.off(420);
+  void fx.dim(0, 420).then(down);
 }
 
 async function smallTag(s: MoveScene, key: CaptionKey, color = C.bone, accent = C.gold): Promise<void> {
@@ -1175,8 +1294,12 @@ export async function preRoll(s: MoveScene): Promise<void> {
   // climbing after the piece.
   const moveShot = (zoom: number, rot = 0) => fitShot(fx, movePoints(s), zoom, { rot, bars: s.bars });
   if (variant === 'black') {
-    // The card plays before the piece moves; the cut back lands on the move, already framed.
-    await blackCut(fx, undefined, 460, () => cutTo(fx, moveShot(1.3)));
+    // The card plays before the piece moves; the cut back lands on the move, already framed
+    // and already in the dark: the only light that comes on is the one of the landing.
+    await blackCut(fx, undefined, 460, () => {
+      cutTo(fx, moveShot(1.3));
+      void fx.dim(0.34, 0);
+    }, 0);
     return;
   }
   if (variant === 'predrop') {

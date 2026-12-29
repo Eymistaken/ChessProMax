@@ -3,6 +3,9 @@ import { Container, Graphics, Sprite } from 'pixi.js';
 import { EyeRig } from '../eyes.ts';
 import { clock, E, lerp, rand } from '../tween.ts';
 import { blossom, cloudTexture, cut, cutRoot, fullRect, glowSprite, heroSprite, heroUnit, lightningPath, moonTexture, petalTexture, pieceSetOf, sliceSprite } from './craft.ts';
+import { onStage } from './cine.ts';
+import { galaxy } from './films3dB.ts';
+import { moonPetals } from './films3dC.ts';
 import type { EditCtx, Signature } from './types.ts';
 
 const unit = (x: number) => Math.max(0, Math.min(1, x));
@@ -372,7 +375,7 @@ async function moonGarden(c: EditCtx): Promise<void> {
 }
 
 export const FILMS: Signature[] = [
-  { id: 'galacticFork', events: { fork: 16, royalFork: 22, sacrifice: 14 }, when: c => c.heroType === 'n' && forkTargets(c).length >= 2, run: galacticFork },
-  { id: 'knightmare', events: { check: 8, royalFork: 6, bigCapture: 7, queenCapture: 9, brilliant: 10, mate: 8 }, when: c => c.heroType === 'n', run: moonGarden },
-  { id: 'lastPetal', events: { sacrifice: 14 }, when: c => c.heroType !== 'k', run: moonGarden },
+  { id: 'galacticFork', events: { fork: 16, royalFork: 22, sacrifice: 14 }, when: c => c.heroType === 'n' && forkTargets(c).length >= 2, run: onStage(galaxy, galacticFork, { how: 'none' }) },
+  { id: 'knightmare', events: { check: 8, royalFork: 6, bigCapture: 7, queenCapture: 9, brilliant: 10, mate: 8 }, when: c => c.heroType === 'n', run: onStage(moonPetals, moonGarden, { light: 0xb8ccff }) },
+  { id: 'lastPetal', events: { sacrifice: 14 }, when: c => c.heroType !== 'k', run: onStage(moonPetals, moonGarden, { light: 0xb8ccff }) },
 ];

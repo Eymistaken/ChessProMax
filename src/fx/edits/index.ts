@@ -14,11 +14,15 @@ import { COLLAGES } from './collage.ts';
 import { FILMS } from './films.ts';
 import { SIGNATURES_XMAS } from './signaturesXmas.ts';
 import { season } from '../../core/season.ts';
+import { stageShots } from '../shots.ts';
+import { stagedShot } from './films3dD.ts';
 
 export type { EditCtx, EditEvent, Signature } from './types.ts';
 export { novelty } from './novelty.ts';
 
 const REGISTRY: Signature[] = [...SIGNATURES_A, ...SIGNATURES_B, ...FILMS, ...COLLAGES, ...SIGNATURES_XMAS];
+
+stageShots(stagedShot);
 
 /** How much more often a seasonal set piece is picked while its season runs. */
 const SEASON_BOOST = 2.2;

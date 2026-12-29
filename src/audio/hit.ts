@@ -7,7 +7,7 @@
  */
 
 /** Sounds that grow toward their hit; everything else is a blow with (maybe) a rumble after it. */
-const SWELLS = new Set(['riser', 'reverse', 'whoosh']);
+const SWELLS = new Set(['riser', 'reverse', 'whoosh', 'stage-void']);
 
 /**
  * The share of the loudest moment that already counts as the hit. A blow hits
@@ -54,6 +54,11 @@ export const RUN_UP: Record<string, number> = {
   capture: 10,
   glass: 15,
   zap: 20,
+  'stage-bolt': 10,
+  'stage-rubble': 15,
+  'stage-blast': 20,
+  'stage-column': 25,
+  'stage-ignite': 70,
   metal: 40,
   swoosh: 60,
   braam: 160,

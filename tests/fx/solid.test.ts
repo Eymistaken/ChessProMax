@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { facing, offEdge, projectSlice, type SolidPose } from '../../src/fx/solid.ts';
+import { facing, flatness, projectSlice, turnOf, type SolidPose } from '../../src/fx/solid.ts';
+import { axisAngle, rotate } from '../../src/fx/solid3d/math.ts';
 
 const flat: SolidPose = { x: 100, y: 50, scale: 1, ry: 0, rx: 0, rz: 0 };
 const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
@@ -16,33 +17,40 @@ test('a piece that stands still is drawn exactly like the flat one', () => {
   const want = [60, 10, 140, 10, 140, 90, 60, 90];
   corners.forEach((v, i) => assert.ok(near(v, want[i]), `corner ${i}: ${v}`));
   assert.ok(near(depth, 0));
+  assert.equal(flatness(flat), 1);
 });
 
-test('a turning piece gets narrow and is never a line without width', () => {
-  assert.ok(width({ ...flat, ry: Math.PI / 3 }) < width(flat));
-  for (let i = 0; i <= 720; i++) {
-    const a = (i / 720) * Math.PI * 4 - Math.PI * 2;
-    assert.ok(Math.abs(Math.cos(offEdge(a))) >= 0.0349, `angle ${a}`);
-    assert.ok(width({ ...flat, ry: a }) > 1, `angle ${a}`);
+test('in the air it is a lit solid, and the change back is smooth', () => {
+  assert.equal(flatness({ ...flat, scale: 2 }), 0);
+  assert.equal(flatness({ ...flat, ry: Math.PI }), 0);
+  let last = 1;
+  for (let i = 0; i <= 50; i++) {
+    const f = flatness({ ...flat, ry: i / 50, scale: 1 + i / 100 });
+    assert.ok(f <= last + 1e-9 && last - f < 0.12, `step ${i}: ${last} to ${f}`);
+    last = f;
   }
-});
-
-test('the nudge off the side view keeps the direction of the turn', () => {
-  const turn = Math.PI * 2;
-  const angle = (a: number) => ((a % turn) + turn) % turn;
-  let last = -1;
-  for (let i = 0; i < 720; i++) {
-    const a = angle(offEdge((i / 720) * turn));
-    assert.ok(a >= last - 1e-9, `step ${i}: ${a} after ${last}`);
-    last = a;
-  }
-  assert.equal(offEdge(0.4), 0.4);
 });
 
 test('front, side and back', () => {
-  assert.ok(near(facing({ rx: 0, ry: 0 }), 1));
-  assert.ok(near(facing({ rx: 0, ry: Math.PI / 2 }), 0));
-  assert.ok(near(facing({ rx: 0, ry: Math.PI }), -1));
+  assert.ok(near(facing({ rx: 0, ry: 0, rz: 0 }), 1));
+  assert.ok(near(facing({ rx: 0, ry: Math.PI / 2, rz: 0 }), 0));
+  assert.ok(near(facing({ rx: 0, ry: Math.PI, rz: 0 }), -1));
+  // Rolling in the picture plane does not turn it away.
+  assert.ok(near(facing({ rx: 0, ry: 0, rz: 1.3 }), 1));
+});
+
+test('a whole turn around any axis brings a piece back upright', () => {
+  for (const axis of [[0, 1, 0], [1, 0.2, 0.1], [0.4, 0.6, 0.7]] as const) {
+    const p = { ...flat, turn: axisAngle([...axis], Math.PI * 2) };
+    const up = rotate(turnOf(p), [0, 1, 0]);
+    assert.ok(near(up[1], 1, 1e-9) && near(facing(p), 1, 1e-9), axis.join());
+  }
+});
+
+test('a roll turns it clockwise, as the board pieces do', () => {
+  const { corners } = projectSlice({ ...flat, rz: 0.3 }, 80, 0);
+  // The upper left corner moves up and to the right.
+  assert.ok(corners[0] > 60 && corners[1] < 10);
 });
 
 test('what is nearer is larger, and the slices keep their order', () => {

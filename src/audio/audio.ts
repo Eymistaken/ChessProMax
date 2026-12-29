@@ -130,7 +130,7 @@ export class AudioEngine {
       this.uiBus.connect(this.comp);
       this.comp.connect(this.master).connect(ctx.destination);
       this.applyVolumes();
-      this.preload(['move', 'capture', 'check', 'castle', 'select', 'ui-click', 'impact', 'whoosh', 'swoosh', 'boom']);
+      this.preload(['move', 'capture', 'check', 'castle', 'select', 'ui-click', 'impact', 'whoosh', 'swoosh', 'boom', 'stage-rubble', 'stage-bolt']);
     }
     if (this.ctx.state === 'suspended' && !this.inBackground) void this.ctx.resume();
   }

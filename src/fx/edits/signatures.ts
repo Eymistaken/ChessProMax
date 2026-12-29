@@ -10,6 +10,10 @@
  * orientation, so they stay big, centered and whole on a 393 px wide phone.
  */
 import { silhouetteDuel } from './films.ts';
+import { onStage } from './cine.ts';
+import { bladeCut, flaming, moonlit } from './films3d.ts';
+import { aerial, fortress3d } from './films3dB.ts';
+import { blossoming, cornered, forTheOne, straightThrough, swallowed } from './films3dC.ts';
 import { Chess } from 'chess.js';
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { GlowFilter } from 'pixi-filters';
@@ -1188,21 +1192,21 @@ export const SIGNATURES_A: Signature[] = [
     events: { check: 5, discovered: 4, mate: 4, skewer: 3, royalFork: 2, sacrifice: 1 },
     pieces: LINE_PIECES,
     when: (c) => !(c.heroType === 'q' && c.event === 'mate') && !!c.enemyKingSq && lineBetween(c.to, c.enemyKingSq).length + 1 >= 2 && (c.to[0] === c.enemyKingSq[0] || c.to[1] === c.enemyKingSq[1] || Math.abs(c.to.charCodeAt(0) - c.enemyKingSq.charCodeAt(0)) === Math.abs(c.to.charCodeAt(1) - c.enemyKingSq.charCodeAt(1))),
-    run: redLineSlash,
+    run: onStage(straightThrough, redLineSlash, { light: 0xff2a1a }),
   },
-  { id: 'forLove', events: { fork: 4, royalFork: 4, sacrifice: 4, bigCapture: 3, queenCapture: 3, check: 2, brilliant: 2 }, pieces: ['n', 'b', 'r', 'p'], run: forLove },
-  { id: 'moonSilhouette', events: { fork: 3, royalFork: 3, check: 3, mate: 2, sacrifice: 2, bigCapture: 2, brilliant: 2, great: 2 }, run: moonSilhouette },
-  { id: 'bloom', events: { brilliant: 4, great: 3, promotion: 3, comeback: 3, sacrifice: 2, castle: 1 }, run: bloom },
-  { id: 'stormAura', events: { fork: 3, royalFork: 3, check: 2, sacrifice: 3, brilliant: 3, comeback: 2, queenCapture: 2 }, run: stormAura },
-  { id: 'orbit', events: { check: 2, fork: 2, bigCapture: 2, sacrifice: 2, brilliant: 2, great: 2, pin: 2, skewer: 2, discovered: 2, queenCapture: 2, comeback: 2 }, run: orbit },
+  { id: 'forLove', events: { fork: 4, royalFork: 4, sacrifice: 4, bigCapture: 3, queenCapture: 3, check: 2, brilliant: 2 }, pieces: ['n', 'b', 'r', 'p'], run: onStage(forTheOne, forLove, { light: 0xe8c8ff }) },
+  { id: 'moonSilhouette', events: { fork: 3, royalFork: 3, check: 3, mate: 2, sacrifice: 2, bigCapture: 2, brilliant: 2, great: 2 }, run: onStage(moonlit, moonSilhouette, { light: 0xb8ccff }) },
+  { id: 'bloom', events: { brilliant: 4, great: 3, promotion: 3, comeback: 3, sacrifice: 2, castle: 1 }, run: onStage(blossoming, bloom, { light: 0xffd0e4 }) },
+  { id: 'stormAura', events: { fork: 3, royalFork: 3, check: 2, sacrifice: 3, brilliant: 3, comeback: 2, queenCapture: 2 }, run: onStage(flaming, stormAura, { light: 0xffd0c0 }) },
+  { id: 'orbit', events: { check: 2, fork: 2, bigCapture: 2, sacrifice: 2, brilliant: 2, great: 2, pin: 2, skewer: 2, discovered: 2, queenCapture: 2, comeback: 2 }, run: onStage(aerial, orbit, { how: 'none' }) },
   { id: 'halftoneBloom', events: { check: 2, fork: 3, royalFork: 2, bigCapture: 2, queenCapture: 2, great: 1 }, pieces: ['q', 'n', 'b'], run: halftoneBloom },
-  { id: 'execution', events: { queenCapture: 4, bigCapture: 3, mate: 2, blunder: 2, sacrifice: 1 }, run: execution },
-  { id: 'silhouetteDuel', events: { mate: 8 }, run: silhouetteDuel },
+  { id: 'execution', events: { queenCapture: 4, bigCapture: 3, mate: 2, blunder: 2, sacrifice: 1 }, run: onStage(bladeCut, execution, { light: 0xff5a46 }) },
+  { id: 'silhouetteDuel', events: { mate: 8 }, run: onStage(bladeCut, silhouetteDuel, { light: 0xffe3c0 }) },
   { id: 'calmStorm', events: { brilliant: 4, sacrifice: 3, great: 2, check: 1, comeback: 2 }, run: calmStorm },
-  { id: 'noEscape', events: { mate: 4 }, run: noEscape },
+  { id: 'noEscape', events: { mate: 4 }, run: onStage(cornered, noEscape, { how: 'none' }) },
   { id: 'forge', events: { promotion: 6 }, when: (c) => !!c.facts.promotion, run: forge },
-  { id: 'fortress', events: { castle: 6 }, pieces: ['k'], run: fortress },
-  { id: 'blackHole', events: { queenCapture: 4, bigCapture: 1 }, when: (c) => !!c.victimTex, run: blackHole },
+  { id: 'fortress', events: { castle: 6 }, pieces: ['k'], run: onStage(fortress3d, fortress, { light: 0xd8f0ff }) },
+  { id: 'blackHole', events: { queenCapture: 4, bigCapture: 1 }, when: (c) => !!c.victimTex, run: onStage(swallowed, blackHole, { light: 0xffd8b0 }) },
 ];
 
 void jitter;

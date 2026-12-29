@@ -1,6 +1,6 @@
 # ChessProMax
 
-**Cinematic chess.** Two players on one screen, you against Stockfish, or a game online through Lichess. Every move plays out like a *chess edit*: camera dives, slow motion, shafts of light, shockwaves, glitches, huge captions, bass drops and music. A light Stockfish model in the background judges how serious each move is, and the effects follow its verdict.
+**Cinematic chess.** Two players on one screen, you against Stockfish, or a game online through Lichess. Every move plays out like a *chess edit*: camera dives, slow motion, solid 3D pieces in the dark, fire, lightning, shockwaves, huge captions, bass drops and music. A light Stockfish model in the background judges how serious each move is, and the effects follow its verdict.
 
 It runs in the browser and as an app on Windows, Linux and Android, on anything from a phone to a touch-screen board on the wall.
 
@@ -11,7 +11,8 @@ It runs in the browser and as an app on Windows, Linux and Android, on anything 
 | | |
 |---|---|
 | ![Checkmate](docs/screenshots/checkmate.jpg) | ![A fork](docs/screenshots/fork.jpg) |
-| ![A promotion](docs/screenshots/promotion.jpg) | ![Evil Gotham asks a question](docs/screenshots/evil-gotham.jpg) |
+| ![A sacrifice](docs/screenshots/sacrifice.jpg) | ![A promotion](docs/screenshots/promotion.jpg) |
+| ![A piece in the air](docs/screenshots/leap.jpg) | ![Evil Gotham asks a question](docs/screenshots/evil-gotham.jpg) |
 | ![In a game](docs/screenshots/game.jpg) | ![Game review](docs/screenshots/review.jpg) |
 
 ## Play and download
@@ -54,9 +55,10 @@ The interface and the captions are in English by default. Turkish can be chosen 
 - **A judge for every move:** book, brilliant (!!), great (!), best, excellent, good, inaccuracy (?!), mistake (?), blunder (??), miss and forced, from a local Stockfish 19 with four strengths. The thresholds are careful, so a move is rarely called brilliant or a blunder by mistake.
 - **Motifs:** forks, royal and family forks, pins, skewers, discovered attacks, discovered and double checks, sacrifices, smothered and back-rank mates, promotions and underpromotions, passed pawns, king walks, first blood and more.
 - **An effects director** gives every move a drama score from 0 to 100. Quiet moves stay clean and big moments explode. Each scene is put together from pools of camera moves, color grades, type styles, particles, sounds and ways for a piece to go, so the same motif rarely looks the same twice.
-- **Cinematic shots:** on big moments the game leaves the board for a rim-lit close-up in the dark, a knight with burning eyes among the stars, a silhouette in front of a blood-red moon, a manga page with speed lines and the piece's movement sigil, or neon.
-- **Signature scenes and flourishes:** 37 set pieces, among them the rook that sees the king and cuts straight through him, the knight that crosses the board for the queen he loves, a galactic fork, a heart monitor and a VHS rewind. Moments in between get one-second flourishes from more than a million and a half combinations. What played recently stays out for a while, even from one game to the next.
-- **The board in 3D:** it leans back under a red light while the king topples, in fog, or with the path of the move in neon.
+- **Solid pieces:** every piece of every set becomes a real 3D model, made from its drawing while the game loads. It leaves the board, turns in the air with light and shadow on it, and breaks into real fragments when it is taken.
+- **Light on the board:** when something big is about to land, the board goes dark and only the piece and its target stay lit. The landing brings the light back.
+- **A 3D stage for the big moments:** a reflecting floor, shadows, fog, fire, lightning and a camera with depth of field. A knight burns and changes color, a silhouette opens its eyes in front of the moon, the board breaks up among the stars, and a checkmated king stands in front of the red glow of a blast.
+- **Signature scenes and flourishes:** 38 set pieces, among them the rook that sees the king and cuts straight through him, the knight that crosses the board for the queen he loves, the fortress that rises around a castled king, a page of manga, a heart monitor and a VHS rewind. Moments in between get one-second flourishes from more than a million and a half combinations. What played recently stays out for a while, even from one game to the next.
 - **Every piece has a story:** the game remembers where a piece came from, what it captured and how long it waited, and tells it on chapter cards. On its first big moment a piece is introduced like a fighter.
 - **Eyes and light:** pieces have eyes, measured for every set. When they burn, the light falls on the piece, and a lit square lights the board around it like a lamp.
 - **Sound and music:** hundreds of sounds that hit on the same frame as the picture, and adaptive music by Kevin MacLeod that moves between calm, tense, intense and epic.
@@ -134,8 +136,9 @@ The desktop files are signed with the update key (the secrets `TAURI_SIGNING_PRI
 | Rules, clock, saving | `src/core/` (chess.js; atomic file writes on the Tauri side) |
 | Analysis | `src/analysis/` (Stockfish worker, motifs, static exchange evaluation, classification, drama score, opening book) |
 | Rendering | `src/render/` (PixiJS 8 on WebGL: stage, camera, board, touch input) |
-| Effects | `src/fx/` (toolkit, filters, solid pieces, particles, sequences, director, captions, eyes and light) |
-| Edit library | `src/fx/edits/` (signature scenes, parts of the flourishes, freshness memory) |
+| Effects | `src/fx/` (toolkit, filters, particles, sequences, director, captions, eyes and light) |
+| 3D | `src/fx/solid3d/` (outlines to solids, breaking them up, the renderer: shadows, reflections, fire, sky, depth of field, bloom), `src/fx/solid.ts` (solids over the flat board) |
+| Edit library | `src/fx/edits/` (signature scenes, `cine.ts` and `films3d*.ts` for the 3D stage, parts of the flourishes, freshness memory) |
 | New Year mode | `src/core/season.ts`, `src/fx/winter/`, `src/fx/edits/signaturesXmas.ts`, `src/ui/uiSnow.ts`, `src/ui/xmasDecor.ts` |
 | Computer opponent | `src/analysis/bot.ts` (eight levels, its own worker) |
 | ChatGPT and Evil Gotham | `src/gpt/`, `src/evil/` |

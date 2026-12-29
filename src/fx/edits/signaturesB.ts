@@ -19,6 +19,10 @@ import { rimLightFilter, uniforms } from '../filters.ts';
 import { EyeRig } from '../eyes.ts';
 import { laserTexture } from '../../render/textures.ts';
 import type { EditCtx, Signature } from './types.ts';
+import { onStage } from './cine.ts';
+import { beamShot, dusk, kingSees } from './films3d.ts';
+import { adrift, ascension, gift, pillar } from './films3dB.ts';
+import { breakOut, comet, embers } from './films3dC.ts';
 import { cardPos, cut, cutRoot, destroyGrab, frameOn, fullRect, glowSprite, grabWorld, heroSprite, lightningPath, moonTexture, pieceSetOf, sliceSprite } from './craft.ts';
 
 // ---------------------------------------------------------------------
@@ -1716,20 +1720,21 @@ async function ghostPassant(c: EditCtx): Promise<void> {
 }
 
 export const SIGNATURES_B: Signature[] = [
-  { id: 'crownEyes', events: { check: 3, discovered: 3, mate: 2, royalFork: 2 }, run: crownEyes },
-  { id: 'judgment', events: { queenCapture: 3, mate: 3, sacrifice: 2, bigCapture: 2 }, run: judgment },
-  { id: 'sunrise', events: { mate: 4 }, run: sunrise },
+  { id: 'crownEyes', events: { check: 3, discovered: 3, mate: 2, royalFork: 2 }, run: onStage(kingSees, crownEyes, { light: 0xaab4d8 }) },
+  { id: 'judgment', events: { queenCapture: 3, mate: 3, sacrifice: 2, bigCapture: 2 }, run: onStage(pillar, judgment, { light: 0xffd0d0 }) },
+  { id: 'sunrise', events: { mate: 5 }, run: onStage(dusk, sunrise, { light: 0xffc8b8 }) },
   { id: 'ledAlarm', events: { fork: 4, royalFork: 4, skewer: 2, discovered: 2 }, when: (c) => c.targets.length >= 2, run: ledAlarm },
-  { id: 'breakout', events: { brilliant: 4, great: 2, royalFork: 2, comeback: 2 }, run: breakout },
-  { id: 'laser', events: { bigCapture: 3, queenCapture: 3, sacrifice: 1 }, when: (c) => !!c.victimTex, run: laser },
-  { id: 'floatIsolate', events: { sacrifice: 4, brilliant: 3, great: 1 }, run: floatIsolate },
-  { id: 'vengeance', events: { bigCapture: 2, queenCapture: 2, capture: 1, check: 1, comeback: 3 }, pieces: ['n', 'r', 'b', 'q'], run: vengeance },
-  { id: 'omen', events: { check: 2, discovered: 2, mate: 1, blunder: 2 }, run: omen },
+  { id: 'breakout', events: { brilliant: 4, great: 2, royalFork: 2, comeback: 2 }, run: onStage(breakOut, breakout, { how: 'none' }) },
+  { id: 'laser', events: { bigCapture: 3, queenCapture: 3, sacrifice: 1 }, when: (c) => !!c.victimTex, run: onStage(beamShot, laser, { light: 0xffd8d0 }) },
+  { id: 'floatIsolate', events: { sacrifice: 4, brilliant: 3, great: 1 }, run: onStage(gift, floatIsolate, { light: 0xd8fff8 }) },
+  { id: 'vengeance', events: { bigCapture: 2, queenCapture: 2, capture: 1, check: 1, comeback: 3 }, pieces: ['n', 'r', 'b', 'q'], run: onStage(embers, vengeance, { light: 0xffc0a8 }) },
+  { id: 'omen', events: { check: 2, discovered: 2, mate: 1, blunder: 2 }, run: onStage(comet, omen, { light: 0xffb8b0 }) },
   { id: 'inkDream', events: { sacrifice: 3, great: 2, comeback: 2, castle: 1 }, run: inkDream },
-  { id: 'spaceBreakup', events: { fork: 2, royalFork: 3, brilliant: 3, comeback: 1 }, run: spaceBreakup },
+  { id: 'spaceBreakup', events: { fork: 2, royalFork: 3, brilliant: 3, comeback: 1 }, run: onStage(adrift, spaceBreakup, { how: 'none' }) },
   { id: 'triptych', events: { fork: 4, royalFork: 4 }, when: (c) => c.targets.length >= 2, run: triptych },
   { id: 'heartMonitor', events: { mate: 3, check: 2, discovered: 1 }, run: heartMonitor },
   { id: 'rewind', events: { blunder: 5 }, run: rewind },
   { id: 'coronation', events: { promotion: 4 }, when: (c) => !!c.facts.promotion, run: coronation },
+  { id: 'ascension', events: { promotion: 6 }, when: (c) => !!c.facts.promotion, run: onStage(ascension, coronation, { light: 0xffe8b0 }) },
   { id: 'ghostPassant', events: { enPassant: 6 }, run: ghostPassant },
 ];
